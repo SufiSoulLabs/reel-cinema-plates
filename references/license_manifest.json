@@ -1,5 +1,5 @@
 {
-  "schema_version": 2,
+  "schema_version": 3,
   "allowed_spdx": ["Apache-2.0", "MIT", "BSD-3-Clause", "CC0-1.0", "OFL-1.1"],
   "models": [
     {
@@ -71,6 +71,13 @@
       "spdx": "MIT",
       "commercial_ok": true,
       "url": "https://github.com/JanLohse/spectral_film_lut"
+    },
+    {
+      "id": "onnx-community/depth-anything-v2-small::onnx/model_int8.onnx",
+      "role": "Local CPU ($0.00) temporally stabilized monocular depth for universal 3D occluded titles on any video",
+      "spdx": "Apache-2.0",
+      "commercial_ok": true,
+      "url": "https://huggingface.co/onnx-community/depth-anything-v2-small"
     }
   ]
 }

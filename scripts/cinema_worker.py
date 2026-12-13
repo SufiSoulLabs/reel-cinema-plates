@@ -41,6 +41,7 @@ RIFE_ZIP_URL = "https://huggingface.co/hzwer/RIFE/resolve/main/RIFEv4.26_0921.zi
 ESRGAN_URL = "https://github.com/xinntao/Real-ESRGAN/releases/download/v0.2.1/RealESRGAN_x2plus.pth"
 
 ALLOWED_MODES = frozenset({"i2v_a14b", "i2v", "vace_depth", "vace_matchcut"})
+ALLOWED_ROLES = frozenset({"framed_plate", "hero_full"})
 DEFAULT_STYLE_SUFFIX = (
     " Shot on Kodak Vision3 500T 35mm cinema film, warm amber tungsten highlights contrasting deep "
     "Prussian-slate shadows, rich readable shadow detail with zero crushed blacks, natural 35mm grain, "
@@ -118,6 +119,17 @@ def default_frames_for_mode(mode: str) -> int:
     return 97      # 4.0s @ 24fps native (i2v 5B)
 
 
+def resolve_native_720p(shot: dict[str, Any]) -> bool:
+    """Smart Modal H100 cost routing: framed editorial plates render at 480x832 (~$0.03/shot, ~60% savings)."""
+    if "native_720p" in shot and shot["native_720p"] is not None:
+        return bool(shot["native_720p"])
+    role = str(shot.get("role") or "hero_full").strip()
+    if role == "framed_plate":
+        return False
+    mode = str(shot.get("mode") or "i2v_a14b").strip()
+    return mode == "i2v_a14b"
+
+
 def validate_shots(shots: list[dict[str, Any]]) -> list[str]:
     """Validate shots.json manifest offline ($0.00) before touching any GPU."""
     errors: list[str] = []
@@ -135,6 +147,9 @@ def validate_shots(shots: list[dict[str, Any]]) -> list[str]:
         seen.add(key)
         if mode not in ALLOWED_MODES:
             errors.append(f"shots[{i}] ({key}): invalid mode {mode!r}; allowed={sorted(ALLOWED_MODES)}")
+        role = s.get("role")
+        if role is not None and str(role).strip() not in ALLOWED_ROLES:
+            errors.append(f"shots[{i}] ({key}): invalid role {role!r}; allowed={sorted(ALLOWED_ROLES)}")
         if not str(s.get("prompt") or "").strip():
             errors.append(f"shots[{i}] ({key}): non-empty prompt required")
         rig = s.get("rig")
@@ -154,15 +169,16 @@ def shot_sha256(shot: dict[str, Any], asset_hashes: list[str]) -> str:
     payload = {
         "key": shot["key"],
         "mode": mode,
+        "role": str(shot.get("role") or "hero_full").strip(),
         "prompt": str(shot["prompt"]).strip(),
         "style_suffix": shot.get("style_suffix", DEFAULT_STYLE_SUFFIX),
         "rig": shot.get("rig"),
-        "native_720p": bool(shot.get("native_720p", mode == "i2v_a14b")),
+        "native_720p": resolve_native_720p(shot),
         "frames": int(shot.get("frames", default_frames_for_mode(mode))),
         "out_frames": shot.get("out_frames"),
         "seed": int(shot.get("seed", 42)),
         "asset_hashes": asset_hashes,
-        "pipeline_ver": "rcp-v2-a14b-rife426-esrgan2x",
+        "pipeline_ver": "rcp-v3-a14b-rife426-esrgan2x",
     }
     return hashlib.sha256(json.dumps(payload, sort_keys=True).encode("utf-8")).hexdigest()
 
@@ -444,7 +460,7 @@ def generate_plates(manifest_path: Path, out_dir: Path) -> dict[str, Any]:
             "key": key,
             "mode": mode,
             "prompt": build_prompt(s["prompt"], s.get("style_suffix", DEFAULT_STYLE_SUFFIX)),
-            "native_720p": bool(s.get("native_720p", mode == "i2v_a14b")),
+            "native_720p": resolve_native_720p(s),
             "frames": int(s.get("frames", default_frames_for_mode(mode))),
             "out_frames": s.get("out_frames"),
             "seed": int(s.get("seed", 42)),

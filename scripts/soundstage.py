@@ -191,16 +191,24 @@ def render_score(
 
 
 def mix_cinema_soundtrack(
-    foley_segments: list[tuple[Path, float]],
+    foley_segments: list[tuple[Path, float] | dict[str, Any]],
     score_wav: Path | None,
     out_wav: Path,
     *,
     total_duration_s: float,
     foley_gain: float = 0.88,
     score_gain: float = 0.42,
-    crossfade_s: float = 0.14,
+    crossfade_s: float = 0.16,
+    default_j_cut_s: float = 0.0,
+    default_l_cut_s: float = 0.0,
 ) -> dict[str, Any]:
-    """Assemble shot-aligned diegetic Foley + original film score and two-pass loudnorm to -14.0 LUFS / -1.2 dBTP."""
+    """Assemble shot-aligned diegetic Foley with optional J-cut / L-cut cinema overlaps + original film score,
+    then two-pass loudnorm to -14.0 LUFS / -1.2 dBTP ($0.00 local CPU).
+
+    Each item in `foley_segments` can be either `(wav_path, dur_s)` or a dict:
+      {"wav": Path, "dur": float, "lead_s": 0.50, "tail_s": 0.35, "gain": 1.0}
+    where `lead_s` starts the incoming shot's sound early (J-cut) and `tail_s` lets outgoing sound trail (L-cut).
+    """
     out_wav.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory() as td:
         tmp = Path(td)
@@ -209,22 +217,51 @@ def mix_cinema_soundtrack(
         fc: list[str] = []
         foley_labels: list[str] = []
 
-        for idx, (wp, dur) in enumerate(foley_segments):
+        cursor_s = 0.0
+        j_l_cuts = 0
+        for idx, item in enumerate(foley_segments):
+            if isinstance(item, dict):
+                wp = Path(item["wav"])
+                dur = float(item["dur"])
+                lead_s = max(0.0, float(item.get("lead_s", default_j_cut_s)))
+                tail_s = max(0.0, float(item.get("tail_s", default_l_cut_s)))
+                seg_gain = float(item.get("gain", 1.0))
+            else:
+                wp, dur = Path(item[0]), float(item[1])
+                lead_s = max(0.0, float(default_j_cut_s)) if idx > 0 else 0.0
+                tail_s = max(0.0, float(default_l_cut_s)) if idx < len(foley_segments) - 1 else 0.0
+                seg_gain = 1.0
+            if lead_s > 0.0 or tail_s > 0.0:
+                j_l_cuts += 1
+
+            vis_start = cursor_s
+            cursor_s += dur
+            aud_start = max(0.0, vis_start - lead_s)
+            aud_end = min(total_duration_s, vis_start + dur + tail_s)
+            aud_dur = max(0.08, aud_end - aud_start)
+            fade_in = min(aud_dur * 0.35, max(crossfade_s, lead_s))
+            fade_out = min(aud_dur * 0.35, max(crossfade_s, tail_s))
+            delay_ms = int(round(aud_start * 1000.0))
+
             cmd.extend(["-i", str(wp)])
-            fade_out_t = max(0.0, dur - crossfade_s)
             fc.append(
                 f"[{idx}:a]aresample=48000,aformat=channel_layouts=stereo,"
-                f"atrim=0:{dur:.3f},asetpts=PTS-STARTPTS,"
-                f"afade=t=in:st=0:d={min(crossfade_s, dur * 0.25):.3f},"
-                f"afade=t=out:st={fade_out_t:.3f}:d={min(crossfade_s, dur * 0.25):.3f}[f{idx}]"
+                f"aloop=loop=-1:size=480000,atrim=0:{aud_dur:.3f},asetpts=PTS-STARTPTS,"
+                f"afade=t=in:st=0:d={fade_in:.3f},"
+                f"afade=t=out:st={max(0.0, aud_dur - fade_out):.3f}:d={fade_out:.3f},"
+                f"volume={seg_gain:.3f},adelay={delay_ms}|{delay_ms},apad=whole_dur={total_duration_s:.3f},"
+                f"atrim=0:{total_duration_s:.3f}[f{idx}]"
             )
             foley_labels.append(f"[f{idx}]")
 
         if foley_labels:
-            fc.append(
-                f"{''.join(foley_labels)}concat=n={len(foley_labels)}:v=0:a=1,"
-                f"highpass=f=45,volume={foley_gain:.3f}[foley]"
-            )
+            if len(foley_labels) == 1:
+                fc.append(f"{foley_labels[0]}highpass=f=45,equalizer=f=90:t=q:w=1.0:g=1.2,volume={foley_gain:.3f}[foley]")
+            else:
+                fc.append(
+                    f"{''.join(foley_labels)}amix=inputs={len(foley_labels)}:duration=first:normalize=0,"
+                    f"highpass=f=45,equalizer=f=90:t=q:w=1.0:g=1.2,volume={foley_gain:.3f}[foley]"
+                )
         else:
             fc.append(f"anullsrc=r=48000:cl=stereo,atrim=0:{total_duration_s:.3f}[foley]")
 
@@ -268,7 +305,13 @@ def mix_cinema_soundtrack(
             capture_output=True, text=True, check=True,
         )
         j2 = json.loads(p2.stderr[p2.stderr.rfind("{") : p2.stderr.rfind("}") + 1])
-        return {"out_wav": str(out_wav), "lufs": float(j2["input_i"]), "true_peak_db": float(j2["input_tp"]), "lra": float(j2["input_lra"])}
+        return {
+            "out_wav": str(out_wav),
+            "lufs": float(j2["input_i"]),
+            "true_peak_db": float(j2["input_tp"]),
+            "lra": float(j2["input_lra"]),
+            "j_l_cuts": j_l_cuts,
+        }
 
 
 def run_soundstage(spec_path: Path, out_dir: Path) -> dict[str, Any]:
@@ -278,13 +321,19 @@ def run_soundstage(spec_path: Path, out_dir: Path) -> dict[str, Any]:
     out_dir.mkdir(parents=True, exist_ok=True)
 
     foley_items: list[dict[str, Any]] = []
-    foley_durs: list[tuple[str, float]] = []
+    foley_meta: list[dict[str, Any]] = []
     for cl in spec.get("foley_clips") or []:
         mp4 = Path(cl["mp4"])
         if not mp4.is_absolute():
             mp4 = base / mp4
         dur = float(cl["duration"])
-        foley_durs.append((str(cl["key"]), dur))
+        foley_meta.append({
+            "key": str(cl["key"]),
+            "dur": dur,
+            "lead_s": float(cl.get("lead_s", spec.get("default_j_cut_s", 0.0))),
+            "tail_s": float(cl.get("tail_s", spec.get("default_l_cut_s", 0.0))),
+            "gain": float(cl.get("gain", 1.0)),
+        })
         foley_items.append({
             "key": str(cl["key"]),
             "mp4_bytes": mp4.read_bytes(),
@@ -314,18 +363,18 @@ def run_soundstage(spec_path: Path, out_dir: Path) -> dict[str, Any]:
         if s_call is not None:
             score_res = s_call.get()
 
-    segs: list[tuple[Path, float]] = []
-    for key, dur in foley_durs:
-        wp = out_dir / f"foley_{key}.wav"
-        wp.write_bytes(foley_res["wavs"][key])
-        segs.append((wp, dur))
+    segs: list[dict[str, Any]] = []
+    for meta in foley_meta:
+        wp = out_dir / f"foley_{meta['key']}.wav"
+        wp.write_bytes(foley_res["wavs"][meta["key"]])
+        segs.append({"wav": wp, "dur": meta["dur"], "lead_s": meta["lead_s"], "tail_s": meta["tail_s"], "gain": meta["gain"]})
 
     score_wav: Path | None = None
     if score_res is not None:
         score_wav = out_dir / "score_acestep15.wav"
         score_wav.write_bytes(score_res["wav_bytes"])
 
-    total_dur = float(spec.get("total_duration_s", sum(d for _, d in foley_durs)))
+    total_dur = float(spec.get("total_duration_s", sum(m["dur"] for m in foley_meta)))
     mix_stats = mix_cinema_soundtrack(
         segs,
         score_wav,
@@ -333,6 +382,8 @@ def run_soundstage(spec_path: Path, out_dir: Path) -> dict[str, Any]:
         total_duration_s=total_dur,
         foley_gain=float(spec.get("foley_gain", 0.88)),
         score_gain=float(spec.get("score_gain", 0.42)),
+        default_j_cut_s=float(spec.get("default_j_cut_s", 0.0)),
+        default_l_cut_s=float(spec.get("default_l_cut_s", 0.0)),
     )
     return {
         "status": "OK",

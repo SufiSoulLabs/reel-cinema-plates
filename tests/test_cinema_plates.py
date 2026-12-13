@@ -11,16 +11,17 @@ import numpy as np
 from PIL import Image
 
 from scripts.blender_rigs import ALLOWED_RIGS, build_blender_rig_script, eval_rig_camera, normalize_depth_sequence
-from scripts.cinema_worker import generate_plates, shot_sha256, validate_shots
+from scripts.cinema_worker import generate_plates, resolve_native_720p, shot_sha256, validate_shots
 from scripts.composite_helpers import (
     extract_contact_strip,
     make_paper_aperture_overlay,
     probe_reel_mp4,
     render_fullbleed_to_frame_morph,
 )
-from scripts.depth_title import find_perspective_coeffs, render_3d_occluded_title
+from scripts.depth_title import find_perspective_coeffs, render_3d_occluded_title, render_video_depth_title
 from scripts.film_emulsion import STOCK_LUTS, apply_film_emulsion
 from scripts.soundstage import mix_cinema_soundtrack
+from scripts.video_depth import temporal_smooth_depths
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -54,7 +55,7 @@ def _make_dummy_wav(path: Path, *, freq: int = 220, dur: float = 2.0) -> Path:
 def test_license_manifest_strictly_commercial_clean() -> None:
     mf = json.loads((ROOT / "references" / "license_manifest.json").read_text(encoding="utf-8"))
     allowed = set(mf["allowed_spdx"])
-    assert len(mf["models"]) >= 10
+    assert len(mf["models"]) >= 11
     for m in mf["models"]:
         assert m["commercial_ok"] is True
         assert m["spdx"] in allowed, f"Disallowed SPDX license: {m}"
@@ -85,17 +86,21 @@ def test_normalize_depth_sequence_preserves_midas_contrast(tmp_path: Path) -> No
     assert d1.max() > 235 and d1.min() < 30
 
 
-def test_validate_shots_and_sha256_cache_hit(tmp_path: Path) -> None:
+def test_validate_shots_role_routing_and_sha256_cache_hit(tmp_path: Path) -> None:
     img = tmp_path / "hero.png"
     Image.new("RGB", (64, 64), (20, 30, 40)).save(img)
     shots = [
         {"key": "hook", "mode": "vace_depth", "rig": "window_dive", "prompt": "Dive through arched window"},
         {"key": "bridge", "mode": "vace_matchcut", "frame_start": str(img), "frame_end": str(img), "prompt": "Match cut"},
-        {"key": "hero_a14b", "mode": "i2v_a14b", "hero_image": str(img), "prompt": "27B MoE pour-over steam"},
+        {"key": "hero_a14b", "mode": "i2v_a14b", "role": "hero_full", "hero_image": str(img), "prompt": "27B MoE pour-over steam"},
+        {"key": "framed_a14b", "mode": "i2v_a14b", "role": "framed_plate", "hero_image": str(img), "prompt": "Inset editorial plate"},
         {"key": "broll", "mode": "i2v", "hero_image": str(img), "prompt": "5B fallback steam"},
     ]
     assert validate_shots(shots) == []
-    assert len(validate_shots([{"key": "bad key!", "mode": "unknown", "prompt": ""}])) >= 3
+    assert resolve_native_720p(shots[2]) is True
+    assert resolve_native_720p(shots[3]) is False
+    assert resolve_native_720p({**shots[3], "native_720p": True}) is True
+    assert len(validate_shots([{"key": "bad key!", "mode": "unknown", "role": "weird", "prompt": ""}])) >= 4
 
     manifest = tmp_path / "shots.json"
     manifest.write_text(json.dumps({"shots": [shots[2]]}), encoding="utf-8")
@@ -108,6 +113,33 @@ def test_validate_shots_and_sha256_cache_hit(tmp_path: Path) -> None:
     assert res == {"status": "CACHE_HIT", "generated": [], "cached": ["hero_a14b"]}
 
 
+def test_video_depth_smoothing_and_universal_occluded_title(tmp_path: Path) -> None:
+    # Zero-phase temporal smoothing dampens single-frame jitter
+    noisy = [np.full((16, 16), v, dtype=np.float32) for v in (0.2, 0.2, 0.9, 0.2, 0.2)]
+    sm = temporal_smooth_depths(noisy, alpha=0.4)
+    assert len(sm) == 5 and float(sm[2].mean()) < 0.75
+
+    plate = _make_dummy_reel_mp4(tmp_path / "plate.mp4", frames=10)
+    vdepth_dir = tmp_path / "vdepth"
+    vdepth_dir.mkdir()
+    for i in range(1, 6):
+        # Left half is near foreground (245), right half is far background (30)
+        arr = np.full((64, 36), 30, dtype=np.uint8)
+        arr[:, :18] = 245
+        Image.fromarray(arr, mode="L").save(vdepth_dir / f"vdepth_{i:04d}.png")
+
+    out = render_video_depth_title(
+        plate, tmp_path / "vdepth_titled.mp4", depth_dir=vdepth_dir,
+        eyebrow="CHAPTER II", line1="Rain", line2="on Glass",
+        depth_cutoff=0.52, fade_in_s=0.0, fade_out_s=0.0,
+        out_strip=tmp_path / "vdepth_strip.png",
+    )
+    info = probe_reel_mp4(out)
+    assert (info["width"], info["height"]) == (1080, 1920)
+    assert info["r_frame_rate"] == "30/1" and info["color_space"] == "bt709"
+    assert (tmp_path / "vdepth_strip.png").is_file()
+
+
 def test_depth_title_emulsion_soundstage_and_composite_real_ffmpeg(tmp_path: Path) -> None:
     # 1. Identity homography + baked MIT Kodak spectral LUT existence
     pts = [(0.0, 0.0), (100.0, 0.0), (100.0, 100.0), (0.0, 100.0)]
@@ -116,7 +148,7 @@ def test_depth_title_emulsion_soundstage_and_composite_real_ffmpeg(tmp_path: Pat
     for lut_p in STOCK_LUTS.values():
         assert lut_p.is_file() and lut_p.stat().st_size > 500_000
 
-    # 2. Real 1080x1920 @ 30fps BT.709 3D occluded title pass
+    # 2. Real 1080x1920 @ 30fps BT.709 3D occluded title pass (Blender rig mode)
     plate = _make_dummy_reel_mp4(tmp_path / "plate.mp4", frames=12)
     depth_dir = tmp_path / "depth"
     depth_dir.mkdir()
@@ -133,13 +165,24 @@ def test_depth_title_emulsion_soundstage_and_composite_real_ffmpeg(tmp_path: Pat
     assert (info["width"], info["height"]) == (1080, 1920)
     assert info["r_frame_rate"] == "30/1" and info["color_space"] == "bt709"
 
-    # 3. Soundstage EBU R128 -14 LUFS cinema mixer + Kodak 5219->2383 physical film emulsion finisher!
-    f1 = _make_dummy_wav(tmp_path / "f1.wav", freq=220, dur=1.5)
-    sc = _make_dummy_wav(tmp_path / "score.wav", freq=330, dur=2.0)
-    mix = mix_cinema_soundtrack([(f1, 1.0)], sc, tmp_path / "master.wav", total_duration_s=1.0)
+    # 3. Soundstage EBU R128 -14 LUFS cinema mixer with J-cut & L-cut overlaps + v3.0 physical 35mm emulsion!
+    f1 = _make_dummy_wav(tmp_path / "f1.wav", freq=220, dur=2.0)
+    f2 = _make_dummy_wav(tmp_path / "f2.wav", freq=440, dur=2.0)
+    sc = _make_dummy_wav(tmp_path / "score.wav", freq=330, dur=3.0)
+    mix = mix_cinema_soundtrack(
+        [
+            {"wav": f1, "dur": 1.0, "tail_s": 0.35},
+            {"wav": f2, "dur": 1.0, "lead_s": 0.45},
+        ],
+        sc, tmp_path / "master.wav", total_duration_s=2.0,
+    )
     assert -15.5 <= mix["lufs"] <= -12.5 and mix["true_peak_db"] <= -0.8
+    assert mix["j_l_cuts"] == 2
 
-    graded = apply_film_emulsion(titled, tmp_path / "graded.mp4", audio_wav=tmp_path / "master.wav", preset="ultrafast")
+    graded = apply_film_emulsion(
+        titled, tmp_path / "graded.mp4", audio_wav=tmp_path / "master.wav",
+        midtone_grain=True, gate_weave=True, edge_ca=True, preset="ultrafast",
+    )
     ginfo = probe_reel_mp4(graded)
     assert (ginfo["width"], ginfo["height"]) == (1080, 1920)
     assert ginfo["r_frame_rate"] == "30/1" and ginfo["color_space"] == "bt709"

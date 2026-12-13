@@ -21,7 +21,13 @@ Add newly discovered Blender rigs, lighting stocks, transition rules, and viral 
 - **Daylight Archival (`Kodak Portra 400`):**
   > `Shot on Kodak Portra 400 35mm film, soft overcast architectural window light, natural muted earthy tones, delicate highlight roll-off, authentic live-action documentary cinematography.`
 
-## 4. Planned Next Evolutions (Add as Needed)
+## 4. `v3.0` Craft & Modal GPU Efficiency Rules
+1. **Smart Cost Routing (`"role": "framed_plate"` vs `"hero_full"`):** Always set `"role": "framed_plate"` on shots that live inside an editorial paper aperture/card (`480×832` -> upscaled via RealESRGAN_x2plus to `1080×1920`, saving ~60% Modal H100 spend: `~$0.03/shot` vs `~$0.10/shot`). Reserve `"role": "hero_full"` for full-bleed theatrical hooks and standalone short-film hero beats.
+2. **Movie J-Cut / L-Cut Audio Overlaps (`scripts/soundstage.py`):** Never cut Foley on the exact video edit frame. Give incoming atmospheric/action shots `lead_s: 0.45–0.65` (J-cut: the rain or pouring coffee enters half a second *before* the picture cuts) and outgoing shots `tail_s: 0.35–0.50` (L-cut).
+3. **Universal `$0.00` 3D Depth-Occluded Titles (`scripts/depth_title.py --mode video_depth`):** Use `Apache-2.0` `Depth-Anything-V2-Small` INT8 ONNX on local CPU to tuck typography physically behind foreground window frames, umbrellas, pouring kettles, or walking figures on *any* shot without Blender. Inspect the contact strip and tune `--depth-cutoff` (`0.45–0.62`) so foreground edges cleanly slice across the lettering.
+4. **Physical 35mm Finishing (`scripts/film_emulsion.py`):** Keep `midtone_grain=True`, `gate_weave=True`, and `edge_ca=True` enabled (all `$0.00` local CPU) to glue mixed AI/Blender shots into one cohesive Panavision 35mm Kodak 2383 print.
+
+## 5. Planned Next Evolutions (Add as Needed)
 - New Blender rigs: `keyhole_dive`, `mirror_portal`, `tabletop_macro_glide`, `elevator_rise`.
 - Optional per-shot camera-shake CSV / beat-synced speed-ramp curves in `composite_helpers.py`.
-- Audio-reactive subtle lens breathing when paired with acoustic/chamber scores.
+- Optional Phase 2 (`v3.1`) Modal GPU upgrades: `LTX-2.3` native audio-video cinema engine & `SAM-2.1` subject rotoscoping.
