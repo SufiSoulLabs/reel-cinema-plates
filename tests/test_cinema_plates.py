@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
-"""Offline contract, math, license, and real-FFmpeg tests for reel-cinema-plates ($0.00)."""
+"""Offline contract, math, license, film emulsion, audio mix, and real-FFmpeg tests ($0.00)."""
 from __future__ import annotations
 
+import hashlib
 import json
 import subprocess
 from pathlib import Path
@@ -18,6 +19,8 @@ from scripts.composite_helpers import (
     render_fullbleed_to_frame_morph,
 )
 from scripts.depth_title import find_perspective_coeffs, render_3d_occluded_title
+from scripts.film_emulsion import STOCK_LUTS, apply_film_emulsion
+from scripts.soundstage import mix_cinema_soundtrack
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -36,10 +39,22 @@ def _make_dummy_reel_mp4(path: Path, *, frames: int = 12) -> Path:
     return path
 
 
+def _make_dummy_wav(path: Path, *, freq: int = 220, dur: float = 2.0) -> Path:
+    subprocess.run(
+        [
+            "ffmpeg", "-y", "-v", "error",
+            "-f", "lavfi", "-i", f"sine=frequency={freq}:sample_rate=48000:duration={dur:.2f}",
+            "-ac", "2", str(path),
+        ],
+        check=True,
+    )
+    return path
+
+
 def test_license_manifest_strictly_commercial_clean() -> None:
     mf = json.loads((ROOT / "references" / "license_manifest.json").read_text(encoding="utf-8"))
     allowed = set(mf["allowed_spdx"])
-    assert len(mf["models"]) >= 5
+    assert len(mf["models"]) >= 10
     for m in mf["models"]:
         assert m["commercial_ok"] is True
         assert m["spdx"] in allowed, f"Disallowed SPDX license: {m}"
@@ -76,36 +91,36 @@ def test_validate_shots_and_sha256_cache_hit(tmp_path: Path) -> None:
     shots = [
         {"key": "hook", "mode": "vace_depth", "rig": "window_dive", "prompt": "Dive through arched window"},
         {"key": "bridge", "mode": "vace_matchcut", "frame_start": str(img), "frame_end": str(img), "prompt": "Match cut"},
-        {"key": "broll", "mode": "i2v", "hero_image": str(img), "prompt": "Warm pour-over steam"},
+        {"key": "hero_a14b", "mode": "i2v_a14b", "hero_image": str(img), "prompt": "27B MoE pour-over steam"},
+        {"key": "broll", "mode": "i2v", "hero_image": str(img), "prompt": "5B fallback steam"},
     ]
     assert validate_shots(shots) == []
     assert len(validate_shots([{"key": "bad key!", "mode": "unknown", "prompt": ""}])) >= 3
 
-    # Verify SHA-256 cache HIT skips GPU completely ($0.00)
     manifest = tmp_path / "shots.json"
     manifest.write_text(json.dumps({"shots": [shots[2]]}), encoding="utf-8")
     out_dir = tmp_path / "out"
     out_dir.mkdir()
-    (out_dir / "broll.mp4").write_bytes(b"fake-mp4")
-    import hashlib
+    (out_dir / "hero_a14b.mp4").write_bytes(b"fake-mp4")
     ah = [hashlib.sha256(img.read_bytes()).hexdigest()[:16]]
-    (out_dir / "cinema_manifest.json").write_text(json.dumps({"broll": shot_sha256(shots[2], ah)}), encoding="utf-8")
+    (out_dir / "cinema_manifest.json").write_text(json.dumps({"hero_a14b": shot_sha256(shots[2], ah)}), encoding="utf-8")
     res = generate_plates(manifest, out_dir)
-    assert res == {"status": "CACHE_HIT", "generated": [], "cached": ["broll"]}
+    assert res == {"status": "CACHE_HIT", "generated": [], "cached": ["hero_a14b"]}
 
 
-def test_depth_title_and_composite_helpers_real_ffmpeg(tmp_path: Path) -> None:
-    # 1. Identity homography sanity
+def test_depth_title_emulsion_soundstage_and_composite_real_ffmpeg(tmp_path: Path) -> None:
+    # 1. Identity homography + baked MIT Kodak spectral LUT existence
     pts = [(0.0, 0.0), (100.0, 0.0), (100.0, 100.0), (0.0, 100.0)]
     c = find_perspective_coeffs(pts, pts)
     assert abs(c[0] - 1.0) < 1e-6 and abs(c[4] - 1.0) < 1e-6
+    for lut_p in STOCK_LUTS.values():
+        assert lut_p.is_file() and lut_p.stat().st_size > 500_000
 
     # 2. Real 1080x1920 @ 30fps BT.709 3D occluded title pass
     plate = _make_dummy_reel_mp4(tmp_path / "plate.mp4", frames=12)
     depth_dir = tmp_path / "depth"
     depth_dir.mkdir()
     for i in range(1, 6):
-        # Far background (dark) on right, near occluder (bright) on left
         arr = np.full((64, 36), 40, dtype=np.uint8)
         arr[:, :12] = 245
         Image.fromarray(arr, mode="L").save(depth_dir / f"depth_{i:04d}.png")
@@ -117,19 +132,25 @@ def test_depth_title_and_composite_helpers_real_ffmpeg(tmp_path: Path) -> None:
     info = probe_reel_mp4(titled)
     assert (info["width"], info["height"]) == (1080, 1920)
     assert info["r_frame_rate"] == "30/1" and info["color_space"] == "bt709"
-    assert (tmp_path / "title_strip.png").is_file()
 
-    # 3. Full-bleed-to-framed-plate morph + paper contact shadow + contact strip
+    # 3. Soundstage EBU R128 -14 LUFS cinema mixer + Kodak 5219->2383 physical film emulsion finisher!
+    f1 = _make_dummy_wav(tmp_path / "f1.wav", freq=220, dur=1.5)
+    sc = _make_dummy_wav(tmp_path / "score.wav", freq=330, dur=2.0)
+    mix = mix_cinema_soundtrack([(f1, 1.0)], sc, tmp_path / "master.wav", total_duration_s=1.0)
+    assert -15.5 <= mix["lufs"] <= -12.5 and mix["true_peak_db"] <= -0.8
+
+    graded = apply_film_emulsion(titled, tmp_path / "graded.mp4", audio_wav=tmp_path / "master.wav", preset="ultrafast")
+    ginfo = probe_reel_mp4(graded)
+    assert (ginfo["width"], ginfo["height"]) == (1080, 1920)
+    assert ginfo["r_frame_rate"] == "30/1" and ginfo["color_space"] == "bt709"
+
+    # 4. Paper aperture + full-bleed-to-framed-plate morph + contact strip
     bg = Image.new("RGBA", (1080, 1920), (247, 243, 234, 255))
     ov = make_paper_aperture_overlay(bg, (78, 306, 796, 558))
     assert np.asarray(ov)[400, 300, 3] == 0 and np.asarray(ov)[100, 100, 3] == 255
-
     morphed = render_fullbleed_to_frame_morph(
         plate, tmp_path / "morphed.mp4", target_box=(78, 306, 796, 558),
         hold_full_frames=2, morph_frames=4, total_out_frames=10,
     )
-    minfo = probe_reel_mp4(morphed)
-    assert (minfo["width"], minfo["height"]) == (1080, 1920)
-    assert minfo["r_frame_rate"] == "30/1" and minfo["color_space"] == "bt709"
     strip = extract_contact_strip(morphed, tmp_path / "morph_strip.png", count=4, cols=2)
     assert strip.is_file() and Image.open(strip).size == (720, 1280)

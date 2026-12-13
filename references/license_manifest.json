@@ -1,7 +1,21 @@
 {
-  "schema_version": 1,
+  "schema_version": 2,
   "allowed_spdx": ["Apache-2.0", "MIT", "BSD-3-Clause", "CC0-1.0", "OFL-1.1"],
   "models": [
+    {
+      "id": "Wan-AI/Wan2.2-I2V-A14B-Diffusers",
+      "role": "Flagship 27B MoE (14B active) image-to-video cinema engine",
+      "spdx": "Apache-2.0",
+      "commercial_ok": true,
+      "url": "https://huggingface.co/Wan-AI/Wan2.2-I2V-A14B-Diffusers"
+    },
+    {
+      "id": "lightx2v/Wan2.2-Distill-Loras",
+      "role": "4-step CFG-free high-noise & low-noise distillation LoRAs for Wan2.2-I2V-A14B",
+      "spdx": "Apache-2.0",
+      "commercial_ok": true,
+      "url": "https://huggingface.co/lightx2v/Wan2.2-Distill-Loras"
+    },
     {
       "id": "Wan-AI/Wan2.1-VACE-14B-diffusers",
       "role": "Depth-guided impossible camera rigs and first+last frame match-cut bridges",
@@ -18,7 +32,7 @@
     },
     {
       "id": "Wan-AI/Wan2.2-TI2V-5B-Diffusers",
-      "role": "20-step native 704x1280 @ 24fps image-to-video B-roll (hands, macro pours, rain, steam)",
+      "role": "Lightweight 20-step native 704x1280 @ 24fps image-to-video fallback",
       "spdx": "Apache-2.0",
       "commercial_ok": true,
       "url": "https://huggingface.co/Wan-AI/Wan2.2-TI2V-5B-Diffusers"
@@ -36,6 +50,27 @@
       "spdx": "BSD-3-Clause",
       "commercial_ok": true,
       "url": "https://github.com/xinntao/Real-ESRGAN"
+    },
+    {
+      "id": "hkchengrex/MMAudio::large_44k_v2",
+      "role": "Frame-locked multimodal video-to-audio diegetic Foley synthesis",
+      "spdx": "MIT",
+      "commercial_ok": true,
+      "url": "https://github.com/hkchengrex/MMAudio"
+    },
+    {
+      "id": "ACE-Music/ACE-Step-1.5",
+      "role": "48kHz stereo original film score foundation model",
+      "spdx": "MIT",
+      "commercial_ok": true,
+      "url": "https://github.com/ACE-Music/ACE-Step-1.5"
+    },
+    {
+      "id": "JanLohse/spectral_film_lut",
+      "role": "Digitized Kodak Vision3 500T 5219 / 250D 5207 -> Kodak Vision 2383 spectral print LUTs",
+      "spdx": "MIT",
+      "commercial_ok": true,
+      "url": "https://github.com/JanLohse/spectral_film_lut"
     }
   ]
 }
