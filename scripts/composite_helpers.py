@@ -216,11 +216,11 @@ def render_editorial_breakout_plate(
 
     tx, ty, tw, th = target_box
     margin = max(0, int(breakout_margin_px))
-    # Expanded breakout crop region (breaks out mainly top + left/right, anchored cleanly at bottom frame edge)
+    # Expanded breakout crop region (breaks out top + left/right; anchored cleanly at bottom frame edge)
     ex0 = max(0, tx - margin // 2)
     ey0 = max(0, ty - margin)
     ex1 = min(W, tx + tw + margin // 2)
-    ey1 = min(H, ty + th + margin // 4)
+    ey1 = min(H, ty + th)
     ew, eh = ex1 - ex0, ey1 - ey0
 
     # Precompute static contact shadow under the framed card on the editorial mat
@@ -414,7 +414,10 @@ def extract_contact_strip(mp4_path: Path, out_png: Path, *, count: int = 6, cols
             png = Path(td) / f"f_{idx}.png"
             subprocess.run(["ffmpeg", "-y", "-v", "error", "-ss", f"{t:.3f}", "-i", str(mp4_path), "-vframes", "1", str(png)], check=True)
             if not png.is_file():
-                subprocess.run(["ffmpeg", "-y", "-v", "error", "-sseof", "-0.12", "-i", str(mp4_path), "-vframes", "1", str(png)], check=True)
+                t_safe = max(0.0, dur - 0.35)
+                subprocess.run(["ffmpeg", "-y", "-v", "error", "-i", str(mp4_path), "-ss", f"{t_safe:.3f}", "-vframes", "1", str(png)], check=True)
+            if not png.is_file():
+                subprocess.run(["ffmpeg", "-y", "-v", "error", "-i", str(mp4_path), "-vframes", "1", str(png)], check=True)
             r, c = divmod(idx, n_cols)
             strip.paste(Image.open(png).resize((360, 640), Image.Resampling.LANCZOS), (c * 360, r * 640))
     out_png.parent.mkdir(parents=True, exist_ok=True)

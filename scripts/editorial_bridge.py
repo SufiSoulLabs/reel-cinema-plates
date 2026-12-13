@@ -302,7 +302,7 @@ def build_hybrid_editorial_reel(
                 mask_frames = [np.asarray(Image.open(p).convert("L"), dtype=np.float32) / 255.0 for p in mfiles]
 
             ex0, ey0 = max(0, tx - margin // 2), max(0, ty - margin)
-            ex1, ey1 = min(W, tx + tw + margin // 2), min(H, ty + th + margin // 4)
+            ex1, ey1 = min(W, tx + tw + margin // 2), min(H, ty + th)
             ew, eh = ex1 - ex0, ey1 - ey0
             in_box = np.zeros((eh, ew), dtype=np.float32)
             in_box[ty - ey0 : ty - ey0 + th, tx - ex0 : tx - ex0 + tw] = 1.0
