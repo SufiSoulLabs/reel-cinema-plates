@@ -1,0 +1,41 @@
+{
+  "schema_version": 1,
+  "allowed_spdx": ["Apache-2.0", "MIT", "BSD-3-Clause", "CC0-1.0", "OFL-1.1"],
+  "models": [
+    {
+      "id": "Wan-AI/Wan2.1-VACE-14B-diffusers",
+      "role": "Depth-guided impossible camera rigs and first+last frame match-cut bridges",
+      "spdx": "Apache-2.0",
+      "commercial_ok": true,
+      "url": "https://huggingface.co/Wan-AI/Wan2.1-VACE-14B-diffusers"
+    },
+    {
+      "id": "Kijai/WanVideo_comfy::Lightx2v/lightx2v_T2V_14B_cfg_step_distill_v2_lora_rank64_bf16.safetensors",
+      "role": "6-step CFG-free step distillation LoRA for Wan2.1-VACE-14B (6.6x H100 speedup)",
+      "spdx": "Apache-2.0",
+      "commercial_ok": true,
+      "url": "https://huggingface.co/Kijai/WanVideo_comfy"
+    },
+    {
+      "id": "Wan-AI/Wan2.2-TI2V-5B-Diffusers",
+      "role": "20-step native 704x1280 @ 24fps image-to-video B-roll (hands, macro pours, rain, steam)",
+      "spdx": "Apache-2.0",
+      "commercial_ok": true,
+      "url": "https://huggingface.co/Wan-AI/Wan2.2-TI2V-5B-Diffusers"
+    },
+    {
+      "id": "hzwer/RIFE::RIFEv4.26_0921.zip",
+      "role": "Arbitrary-timestep optical-flow 30fps temporal interpolation",
+      "spdx": "MIT",
+      "commercial_ok": true,
+      "url": "https://huggingface.co/hzwer/RIFE"
+    },
+    {
+      "id": "xinntao/Real-ESRGAN::RealESRGAN_x2plus.pth",
+      "role": "2x neural upscaling to supersampled 1080x1920 loaded via MIT spandrel",
+      "spdx": "BSD-3-Clause",
+      "commercial_ok": true,
+      "url": "https://github.com/xinntao/Real-ESRGAN"
+    }
+  ]
+}

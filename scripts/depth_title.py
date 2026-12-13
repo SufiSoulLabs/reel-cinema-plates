@@ -1,0 +1,234 @@
+#!/usr/bin/env python3
+"""Render TRUE 3D Depth-Occluded + Optical-Bokeh Title Fly-Through ($0.00 local CPU).
+
+Projects high-resolution typography physically inside any Blender camera rig using the exact
+analytical camera matrix from scripts/blender_rigs.py, occludes it pixel-for-pixel behind
+foreground geometry via Blender's linear Mist Z-depth pass, and applies shallow-DOF bokeh
+softening as the lens flies past the title plane.
+"""
+from __future__ import annotations
+
+import argparse
+import subprocess
+import sys
+from pathlib import Path
+
+import numpy as np
+from PIL import Image, ImageDraw, ImageFilter, ImageFont
+
+ROOT = Path(__file__).resolve().parent.parent
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from scripts.blender_rigs import RIG_CONFIGS, eval_rig_camera
+
+W, H, FPS = 1080, 1920, 30
+
+
+def find_perspective_coeffs(src_pts: list[tuple[float, float]], dst_pts: list[tuple[float, float]]) -> list[float]:
+    """Solve 8-DOF homography mapping dst (output screen) -> src (title texture) for PIL Image.transform."""
+    matrix = []
+    for (sx, sy), (dx, dy) in zip(src_pts, dst_pts):
+        matrix.append([dx, dy, 1.0, 0.0, 0.0, 0.0, -sx * dx, -sx * dy])
+        matrix.append([0.0, 0.0, 0.0, dx, dy, 1.0, -sy * dx, -sy * dy])
+    a = np.array(matrix, dtype=np.float64)
+    b = np.array([v for pt in src_pts for v in pt], dtype=np.float64)
+    return np.linalg.solve(a, b).tolist()
+
+
+def read_mp4_rgb_frames(mp4_path: Path, w: int = W, h: int = H) -> list[np.ndarray]:
+    raw = subprocess.check_output(
+        ["ffmpeg", "-v", "error", "-i", str(mp4_path), "-f", "rawvideo", "-pix_fmt", "rgb24", "pipe:1"]
+    )
+    fb = w * h * 3
+    return [np.frombuffer(raw[i * fb : (i + 1) * fb], dtype=np.uint8).reshape(h, w, 3) for i in range(len(raw) // fb)]
+
+
+def _load_font(path: Path | None, size: int) -> ImageFont.FreeTypeFont | ImageFont.ImageFont:
+    if path and path.is_file():
+        return ImageFont.truetype(str(path), size)
+    for fallback in (
+        "/usr/share/fonts/truetype/dejavu/DejaVuSerif-Bold.ttf",
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
+    ):
+        if Path(fallback).is_file():
+            return ImageFont.truetype(fallback, size)
+    return ImageFont.load_default()
+
+
+def make_title_texture(
+    *,
+    eyebrow: str,
+    line1: str,
+    line2: str,
+    mono_font: Path | None = None,
+    serif_font: Path | None = None,
+    italic_font: Path | None = None,
+    accent_rgb: tuple[int, int, int] = (242, 197, 107),
+    primary_rgb: tuple[int, int, int] = (252, 248, 240),
+) -> Image.Image:
+    """Create a 1600x760 transparent editorial 3D title card with soft shadow backing."""
+    tw, th = 1600, 760
+    tex = Image.new("RGBA", (tw, th), (0, 0, 0, 0))
+    f_mono = _load_font(mono_font, 52)
+    f_serif = _load_font(serif_font, 248)
+    f_italic = _load_font(italic_font or serif_font, 238)
+
+    shadow = Image.new("RGBA", (tw, th), (0, 0, 0, 0))
+    sd = ImageDraw.Draw(shadow)
+    if eyebrow:
+        sd.text((tw // 2, 118), eyebrow, font=f_mono, fill=(10, 8, 6, 210), anchor="mm")
+    sd.text((tw // 2, 316), line1, font=f_serif, fill=(10, 8, 6, 225), anchor="mm")
+    if line2:
+        sd.text((tw // 2, 540), line2, font=f_italic, fill=(10, 8, 6, 225), anchor="mm")
+    shadow = shadow.filter(ImageFilter.GaussianBlur(radius=14))
+    tex = Image.alpha_composite(tex, shadow)
+
+    draw = ImageDraw.Draw(tex)
+    if eyebrow:
+        draw.text((tw // 2, 114), eyebrow, font=f_mono, fill=(*accent_rgb, 255), anchor="mm")
+        draw.rectangle([tw // 2 - 220, 168, tw // 2 + 220, 174], fill=(*accent_rgb, 235))
+    draw.text((tw // 2, 312), line1, font=f_serif, fill=(*primary_rgb, 255), anchor="mm")
+    if line2:
+        draw.text((tw // 2, 536), line2, font=f_italic, fill=(*accent_rgb, 255), anchor="mm")
+    return tex
+
+
+def render_3d_occluded_title(
+    plate_mp4: Path,
+    depth_dir: Path,
+    out_mp4: Path,
+    *,
+    rig_name: str = "window_dive",
+    eyebrow: str = "",
+    line1: str = "TITLE",
+    line2: str = "",
+    plane_pos: tuple[float, float, float] = (0.0, 0.58, 1.56),
+    plane_half_size: tuple[float, float] = (1.06, 0.50),
+    mono_font: Path | None = None,
+    serif_font: Path | None = None,
+    italic_font: Path | None = None,
+    out_strip: Path | None = None,
+) -> Path:
+    """Composite a 3D depth-occluded + optical-bokeh title onto a 1080x1920@30fps cinema plate."""
+    cfg = RIG_CONFIGS[rig_name]
+    f_px = (float(cfg["lens"]) / 36.0) * H
+    cx, cy = W * 0.5, H * 0.5
+    mist_start, mist_depth = float(cfg["mist_start"]), float(cfg["mist_depth"])
+
+    title_tex = make_title_texture(
+        eyebrow=eyebrow, line1=line1, line2=line2,
+        mono_font=mono_font, serif_font=serif_font, italic_font=italic_font,
+    )
+    tw, th = title_tex.size
+
+    depth_files = sorted(depth_dir.glob("depth_*.png"))
+    if not depth_files:
+        raise FileNotFoundError(f"No depth_*.png frames in {depth_dir}")
+    depth_m_frames = [
+        mist_start + mist_depth * (1.0 - np.power(np.asarray(Image.open(p).convert("L").resize((W, H), Image.Resampling.BILINEAR), dtype=np.float32) / 255.0, 2.2))
+        for p in depth_files
+    ]
+    n_depth = len(depth_m_frames)
+
+    px, py, pz = plane_pos
+    hw, hh = plane_half_size
+    corners_3d = [
+        np.array([px - hw, py, pz + hh]),
+        np.array([px + hw, py, pz + hh]),
+        np.array([px + hw, py, pz - hh]),
+        np.array([px - hw, py, pz - hh]),
+    ]
+    src_pts = [(0.0, 0.0), (float(tw), 0.0), (float(tw), float(th)), (0.0, float(th))]
+    vid_frames = read_mp4_rgb_frames(plate_mp4, W, H)
+    n_out = len(vid_frames)
+
+    out_mp4.parent.mkdir(parents=True, exist_ok=True)
+    proc = subprocess.Popen(
+        [
+            "ffmpeg", "-y", "-v", "error",
+            "-f", "rawvideo", "-vcodec", "rawvideo", "-pix_fmt", "rgb24",
+            "-s", f"{W}x{H}", "-r", str(FPS), "-i", "-",
+            "-c:v", "libx264", "-preset", "fast", "-crf", "15", "-pix_fmt", "yuv420p",
+            "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709",
+            "-movflags", "+faststart", str(out_mp4),
+        ],
+        stdin=subprocess.PIPE,
+    )
+    assert proc.stdin is not None
+    strip_targets = {int(round(i * min(n_out - 1, 56) / 5.0)) for i in range(6)}
+    strip_imgs: list[Image.Image] = []
+
+    for fi, rgb in enumerate(vid_frames):
+        t = fi / max(1, n_out - 1)
+        pos, right, up, fwd = eval_rig_camera(rig_name, t)
+        cam_dists = [float(np.dot(c - pos, fwd)) for c in corners_3d]
+        min_z = min(cam_dists)
+        out_rgb = rgb
+
+        if min_z > 0.25:
+            dst_pts = [
+                (cx + (float(np.dot(c - pos, right)) / cz) * f_px, cy - (float(np.dot(c - pos, up)) / cz) * f_px)
+                for c, cz in zip(corners_3d, cam_dists)
+            ]
+            coeffs = find_perspective_coeffs(src_pts, dst_pts)
+            proj = title_tex.transform((W, H), Image.Transform.PERSPECTIVE, coeffs, resample=Image.Resampling.BICUBIC)
+            if min_z < 1.25:
+                dof_r = ((1.25 - min_z) / 1.00) ** 1.6 * 12.0
+                if dof_r > 0.4:
+                    proj = proj.filter(ImageFilter.GaussianBlur(radius=dof_r))
+            proj_arr = np.asarray(proj, dtype=np.float32)
+
+            df = t * (n_depth - 1)
+            d0, d1 = min(n_depth - 1, int(df)), min(n_depth - 1, int(df) + 1)
+            dw = df - d0
+            scene_d = depth_m_frames[d0] * (1.0 - dw) + depth_m_frames[d1] * dw
+
+            title_d = float(np.linalg.norm(np.array([px, py, pz]) - pos))
+            vis = np.clip((scene_d - (title_d - 0.14)) / 0.18, 0.0, 1.0)
+            pf = min(1.0, max(0.0, (min_z - 0.25) / 0.70))
+            pf = pf * pf * (3.0 - 2.0 * pf)
+            a3 = ((proj_arr[:, :, 3] / 255.0) * vis * pf)[:, :, None]
+            out_rgb = np.clip(rgb.astype(np.float32) * (1.0 - a3) + proj_arr[:, :, :3] * a3, 0, 255).astype(np.uint8)
+
+        proc.stdin.write(out_rgb.tobytes())
+        if out_strip and fi in strip_targets:
+            strip_imgs.append(Image.fromarray(out_rgb).resize((360, 640), Image.Resampling.LANCZOS))
+
+    proc.stdin.close()
+    if proc.wait() != 0:
+        raise RuntimeError("FFmpeg encode failed for 3D occluded title")
+    if out_strip and strip_imgs:
+        strip = Image.new("RGB", (360 * len(strip_imgs), 640), (10, 12, 16))
+        for k, im in enumerate(strip_imgs):
+            strip.paste(im, (k * 360, 0))
+        strip.save(str(out_strip))
+    return out_mp4
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description="Render $0.00 3D depth-occluded optical-bokeh title onto a cinema plate.")
+    ap.add_argument("--plate", type=Path, required=True)
+    ap.add_argument("--depth-dir", type=Path, required=True)
+    ap.add_argument("--out-mp4", type=Path, required=True)
+    ap.add_argument("--out-strip", type=Path, default=None)
+    ap.add_argument("--rig", default="window_dive")
+    ap.add_argument("--eyebrow", default="")
+    ap.add_argument("--line1", required=True)
+    ap.add_argument("--line2", default="")
+    ap.add_argument("--mono-font", type=Path, default=None)
+    ap.add_argument("--serif-font", type=Path, default=None)
+    ap.add_argument("--italic-font", type=Path, default=None)
+    args = ap.parse_args()
+    render_3d_occluded_title(
+        args.plate, args.depth_dir, args.out_mp4,
+        rig_name=args.rig, eyebrow=args.eyebrow, line1=args.line1, line2=args.line2,
+        mono_font=args.mono_font, serif_font=args.serif_font, italic_font=args.italic_font,
+        out_strip=args.out_strip,
+    )
+    print(f"DEPTH_TITLE_OK: {args.out_mp4}")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
