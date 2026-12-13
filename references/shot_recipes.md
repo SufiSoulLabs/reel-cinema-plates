@@ -9,23 +9,30 @@ Add newly discovered Blender rigs, lighting stocks, transition rules, and viral 
 4. **Never Leave Static Frames on Slow B-Roll:** Apply `1.00 -> 1.04x` slow handheld breathing drift on `i2v` plates and keep every beat between `2.2s` and `6.0s`.
 5. **Instagram Reels Safe-Zone Discipline:** Keep all titles, framed plates, and captions strictly inside `x in [68, 884]`, `y in [276, 1365]`, reserving `y in [1292, 1358]` for quiet editorial subtitles when captions are enabled.
 
-## 2. Proven Blender Camera Rigs (`scripts/blender_rigs.py` — 6 Rigs)
-- **`window_dive` (26mm, `bank_deg=5.5`):** Rainy exterior facade -> dives through open arched French window -> glides toward interior workbench. Ideal `3D title plane`: `plane_y=0.58, plane_cz=1.56, half_w=1.06, half_h=0.50`.
-- **`bullet_orbit_180` (35mm, `bank_deg=2.5`):** Smooth 180° parallax hero orbit around a tabletop centerpiece (`Y=2.85m`). Great for luxury teardowns and finance/artifact reveals.
-- **`subtle_dolly_push` (35mm, `bank_deg=0.8`):** Slow intimate forward push toward an interior focal object. High retention under narration.
-- **`gods_eye_pullback` (28mm, `bank_deg=0.0`):** Vertical overhead reveal pulling upward from a desk/artifact to show full context.
-- **`desk_macro_push` (40mm, `bank_deg=1.2`):** Low editorial glide across a mahogany desk/document/artifact straight into the hero object (built for `exhibit-b` & `editorial-dossier-studio` openers).
+## 2. Proven Blender Camera Rigs (`scripts/blender_rigs.py` — 10 Rigs, Clip-Global Depth)
+### Flagship Start-Covered Impossible Hero Rigs (`v3.2`)
+- **`vault_breach` (24→32mm, `bank_deg=3.5`, `vault_chamber`):** Fincher *Panic Room* surge through heavy recessed stone/brass vault doors past a 3D depth-occluded title into an amber archive chamber. Ideal 3D title plane: `plane_pos=(0.0, 0.72, 1.48)`, `plane_half_size=(0.74, 0.35)`.
+- **`probe_slalom` (22→28mm, `bank_deg=4.2`, `probe_corridor`):** Laowa 24mm Macro Probe glide centimeters above a mahogany tabletop weaving between towering foreground monoliths & straight through a hollow brass archway. Ideal 3D title plane: `plane_pos=(0.0, 1.98, 1.24)`, `plane_half_size=(0.56, 0.26)`.
+- **`vertigo_dolly_zoom` (24→72mm Vertigo-locked, `archive_hall`):** True mathematical Hitchcock Dolly-Zoom keeping the brass centerpiece pixel-locked (`d(t) / f(t) = const`) while 6 pairs of archive columns compress behind it.
+- **`cinebot_plunge` (26→36mm, `bank_deg=6.0`, `archive_hall`):** MRMC Bolt 90° overhead God's-eye plunge swooping past ceiling beams down to an eye-level hero close-up.
+### Classic Editorial Rigs (`window_study`)
+- **`window_dive` (26mm, `bank_deg=5.5`):** Rainy exterior facade -> dives through open arched French window -> glides toward interior workbench. Ideal `3D title plane`: `plane_pos=(0.0, 0.58, 1.56)`, `plane_half_size=(1.06, 0.50)`.
+- **`bullet_orbit_180` (35mm, `bank_deg=2.5`):** Smooth 180° parallax hero orbit around a tabletop centerpiece (`Y=2.85m`).
+- **`subtle_dolly_push` (35mm, `bank_deg=0.8`):** Slow intimate forward push toward an interior focal object.
+- **`gods_eye_pullback` (28mm, `bank_deg=0.0`):** Vertical overhead reveal pulling upward from a desk/artifact.
+- **`desk_macro_push` (40mm, `bank_deg=1.2`):** Low editorial glide across a mahogany desk straight into the hero object.
 - **`archival_flyover` (28mm, `bank_deg=2.0`):** High-angle tilt-down sweeping smoothly over a scene into an exhibit frame.
 
-## 3. Film Stock Prompt Suffixes & CVPR 2026 SVO Prompt Rule
-- **CVPR 2026 `IdentityFlow` SVO Slow-Verb Rule:** Keep the action clause to **15–25 words** (`subject + slow continuous verb + gentle camera move`) — verbose multi-clause prompts degrade `Wan2.2-I2V-A14B` 4-step identity fidelity. For `exhibit-b` episodes, strictly obey **no hands, no cute props**.
+## 3. Film Stock Prompt Suffixes & Prompt Discipline
+- **CVPR 2026 `IdentityFlow` SVO Slow-Verb + Lens/Aperture Lock (`higgsfield-camera`):** Keep the action clause to **15–25 words** (`subject + slow continuous verb + physical lens & aperture`, e.g., `24mm cinema prime f/2.0`, `24mm wide-angle macro f/2.8`). Never write "zoom" for a physical dolly. For `exhibit-b` episodes, strictly obey **no hands, no cute props**.
 - **Noir Slash / Warm Tungsten (`kodak_500t_2383` — default):**
   > `Shot on Kodak Vision3 500T 35mm cinema film, warm amber tungsten highlights contrasting deep Prussian-slate shadows, rich readable shadow detail with zero crushed blacks, natural 35mm grain, subtle optical halation, authentic live-action documentary cinematography.`
 - **Daylight Archival Paper (`kodak_250d_2383`):**
   > `Shot on Kodak Vision3 250D 35mm cinema film, soft overcast architectural window light, natural muted earthy tones, delicate highlight roll-off, authentic live-action documentary cinematography.`
 
-## 4. `v3.1` Editorial Fusion & Modal Efficiency Rules
-1. **Default `role: "framed_plate"` (`~$0.03/shot`, Direct-VRAM H100 Fast Path):** Omitting `role` renders `480×832` directly in H100 VRAM -> upscaled via RealESRGAN_x2plus to `1080×1920`. Reserve `"role": "hero_full"` (and optional `"steps": 6`) for full-bleed 2–3s opening hooks.
-2. **Frame-Synced Hook Foley (`MMAudio` ON, Auto-Ducked):** Run `MMAudio` (`reel-cinema-audio-cache`, `~$0.01/run`) on the opening cinema hook; let `editorial_bridge.py` sidechain-duck it under host narration (`exhibit-b` OR `editorial-dossier-studio`).
-3. **Tactile Paper/Noir Fusion (`$0.00` CPU):** Pair `render_editorial_breakout_plate()` (foreground subject breaking over the 3px ink frame with soft drop shadow via `Depth-Anything-V2-Small` or `MIT BiRefNet-lite-512`) + `apply_paper_light_spill()` so cinema plates physically illuminate the surrounding mat.
-4. **Cue-Locked Speed Ramps (`$0.00` CPU):** Use `apply_speed_ramp()` to surge opening hooks (`0.85× -> 2.2× -> 1.0×`) cleanly into the editorial card on a punchword cue.
+## 4. `v3.2` GitHub Craft Rules & Modal Efficiency
+1. **Clip-Global Depth Normalization (`maosika-ai/reshot`, `Apache-2.0`):** Never normalize depth per frame — clip-global `(1.0%, 99.5%)` scaling with `gamma=1.15` eliminates background wall breathing during doorway/pillar sweeps.
+2. **Few-Step Negative Guidance (`MIT NAG`, `nag_scale=4.0`):** Restores real anti-slop negative prompting inside cross-attention (`attn2`) on 4–6 step CFG-free LightX2V runs (`vace_depth`, `vace_matchcut`, `i2v_a14b`) with zero extra DiT forward passes.
+3. **Anti-Stiffness VACE Scale + Pure-White Isolated Hero Refs (`conditioning_scale=0.85`, `isolate_ref_bg=True`):** Setting `conditioning_scale=0.85` on `vace_depth` locks the exact 3D Blender camera curve while letting VACE synthesize rich stone/brass/wood textures; isolating the primary hero object onto `#FFFFFF` locally via `MIT BiRefNet-lite-512` (`$0.00` CPU) prevents 2D background ghosting onto moving 3D walls.
+4. **Default `role: "framed_plate"` (`~$0.03/shot`, Direct-VRAM H100 Fast Path):** Omitting `role` renders `480×832` directly in H100 VRAM -> upscaled via RealESRGAN_x2plus to `1080×1920`. Reserve `"role": "hero_full"` (or `vace_depth` hero hooks, `~$0.05`) for 2–3s opening hooks.
+5. **Frame-Synced Hook Foley (`MMAudio` ON, Auto-Ducked) + Tactile Paper/Noir Fusion (`$0.00` CPU):** Pair `MMAudio` (`~$0.01/run`) + `render_editorial_breakout_plate()` + `apply_paper_light_spill()` + `apply_speed_ramp()` for seamless 35mm-to-Swiss-editorial openers.

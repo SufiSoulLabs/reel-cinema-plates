@@ -20,7 +20,7 @@ ROOT = Path(__file__).resolve().parent.parent
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from scripts.blender_rigs import RIG_CONFIGS, eval_rig_camera
+from scripts.blender_rigs import RIG_CONFIGS, eval_rig_camera, eval_rig_lens
 
 W, H, FPS = 1080, 1920, 30
 
@@ -161,6 +161,7 @@ def render_3d_occluded_title(
 
     for fi, rgb in enumerate(vid_frames):
         t = fi / max(1, n_out - 1)
+        f_px = (eval_rig_lens(rig_name, t) / 36.0) * H
         pos, right, up, fwd = eval_rig_camera(rig_name, t)
         cam_dists = [float(np.dot(c - pos, fwd)) for c in corners_3d]
         min_z = min(cam_dists)

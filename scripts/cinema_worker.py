@@ -30,6 +30,10 @@ ALLOWED_RIGS = frozenset({
     "gods_eye_pullback",
     "desk_macro_push",
     "archival_flyover",
+    "vault_breach",
+    "probe_slalom",
+    "vertigo_dolly_zoom",
+    "cinebot_plunge",
 })
 
 APP_NAME = "reel-cinema-plates-worker"
@@ -154,6 +158,22 @@ def resolve_steps(shot: dict[str, Any]) -> int:
     return 20
 
 
+def resolve_conditioning_scale(shot: dict[str, Any]) -> float:
+    """Resolve VACE depth/control conditioning scale (0.85 default on vace_depth kills 3D blockout stiffness)."""
+    mode = str(shot.get("mode") or "i2v_a14b").strip()
+    if shot.get("conditioning_scale") is not None:
+        return float(shot["conditioning_scale"])
+    return 0.85 if mode == "vace_depth" else 1.0
+
+
+def resolve_nag_scale(shot: dict[str, Any]) -> float:
+    """Resolve MIT Normalized Attention Guidance scale for 4-6 step CFG-free LightX2V runs (0/1 disables)."""
+    mode = str(shot.get("mode") or "i2v_a14b").strip()
+    if shot.get("nag_scale") is not None:
+        return float(shot["nag_scale"])
+    return 4.0 if mode in ("vace_depth", "vace_matchcut", "i2v_a14b") else 0.0
+
+
 def validate_shots(shots: list[dict[str, Any]]) -> list[str]:
     """Validate shots.json manifest offline ($0.00) before touching any GPU."""
     errors: list[str] = []
@@ -177,6 +197,12 @@ def validate_shots(shots: list[dict[str, Any]]) -> list[str]:
         steps = s.get("steps")
         if steps is not None and (not isinstance(steps, int) or steps < 4 or steps > 20):
             errors.append(f"shots[{i}] ({key}): steps must be an integer in [4, 20], got {steps!r}")
+        cs = s.get("conditioning_scale")
+        if cs is not None and (not isinstance(cs, (int, float)) or not (0.2 <= float(cs) <= 1.5)):
+            errors.append(f"shots[{i}] ({key}): conditioning_scale must be in [0.2, 1.5], got {cs!r}")
+        ns = s.get("nag_scale")
+        if ns is not None and (not isinstance(ns, (int, float)) or not (0.0 <= float(ns) <= 12.0)):
+            errors.append(f"shots[{i}] ({key}): nag_scale must be in [0.0, 12.0], got {ns!r}")
         if not str(s.get("prompt") or "").strip():
             errors.append(f"shots[{i}] ({key}): non-empty prompt required")
         rig = s.get("rig")
@@ -202,11 +228,14 @@ def shot_sha256(shot: dict[str, Any], asset_hashes: list[str]) -> str:
         "rig": shot.get("rig"),
         "native_720p": resolve_native_720p(shot),
         "steps": resolve_steps(shot),
+        "conditioning_scale": resolve_conditioning_scale(shot),
+        "nag_scale": resolve_nag_scale(shot),
+        "isolate_ref_bg": bool(shot.get("isolate_ref_bg", False)),
         "frames": int(shot.get("frames", default_frames_for_mode(mode))),
         "out_frames": shot.get("out_frames"),
         "seed": int(shot.get("seed", 42)),
         "asset_hashes": asset_hashes,
-        "pipeline_ver": "rcp-v3.1-a14b-rife426-esrgan2x",
+        "pipeline_ver": "rcp-v3.2-nag-reshot-a14b-rife426-esrgan2x",
     }
     return hashlib.sha256(json.dumps(payload, sort_keys=True).encode("utf-8")).hexdigest()
 
@@ -226,7 +255,7 @@ def build_prompt(prompt: str, style_suffix: str | None = DEFAULT_STYLE_SUFFIX) -
     volumes={CACHE_MOUNT: model_cache},
 )
 def render_batch_h100(jobs: list[dict[str, Any]]) -> dict[str, Any]:
-    """Run all VACE + Wan2.2-I2V-A14B (4/6-step MoE, direct-VRAM 480p fast path) + RIFE 30fps + RealESRGAN 1080p in 1 GPU boot."""
+    """Run all VACE + Wan2.2-I2V-A14B (MIT NAG + direct-VRAM 480p fast path) + RIFE 30fps + RealESRGAN 1080p in 1 GPU boot."""
     import gc, subprocess, tempfile, types, urllib.request, zipfile
     import imageio.v3 as iio
     import numpy as np
@@ -240,6 +269,109 @@ def render_batch_h100(jobs: list[dict[str, Any]]) -> dict[str, Any]:
     t0 = time.perf_counter()
     model_cache.reload()
     before_count = sum(1 for _ in Path(CACHE_MOUNT).rglob("*") if _.is_file()) if Path(CACHE_MOUNT).exists() else 0
+
+    class _NAGCrossAttnProcessor:
+        """MIT Normalized Attention Guidance (arXiv:2505.21179) for Wan attn2 cross-attention on CFG-free 4-6 step models."""
+
+        def __init__(self, neg_embeds: torch.Tensor | None = None, nag_scale: float = 4.0, nag_tau: float = 2.5, nag_alpha: float = 0.25):
+            self.neg_embeds = neg_embeds
+            self.nag_scale = float(nag_scale)
+            self.nag_tau = float(nag_tau)
+            self.nag_alpha = float(nag_alpha)
+
+        def __call__(self, attn, hidden_states, encoder_hidden_states=None, attention_mask=None, rotary_emb=None):
+            if encoder_hidden_states is None:
+                encoder_hidden_states = hidden_states
+            encoder_hidden_states_img = None
+            if getattr(attn, "add_k_proj", None) is not None and encoder_hidden_states.shape[1] > 512:
+                img_len = encoder_hidden_states.shape[1] - 512
+                encoder_hidden_states_img = encoder_hidden_states[:, :img_len]
+                encoder_hidden_states = encoder_hidden_states[:, img_len:]
+
+            q = attn.to_q(hidden_states)
+            k = attn.to_k(encoder_hidden_states)
+            v = attn.to_v(encoder_hidden_states)
+            if getattr(attn, "norm_q", None) is not None:
+                q = attn.norm_q(q)
+            if getattr(attn, "norm_k", None) is not None:
+                k = attn.norm_k(k)
+            qh = q.unflatten(2, (attn.heads, -1)).transpose(1, 2)
+            kh = k.unflatten(2, (attn.heads, -1)).transpose(1, 2)
+            vh = v.unflatten(2, (attn.heads, -1)).transpose(1, 2)
+
+            hidden_states_img = None
+            if encoder_hidden_states_img is not None:
+                ki = attn.add_k_proj(encoder_hidden_states_img)
+                if getattr(attn, "norm_added_k", None) is not None:
+                    ki = attn.norm_added_k(ki)
+                vi = attn.add_v_proj(encoder_hidden_states_img)
+                ki = ki.unflatten(2, (attn.heads, -1)).transpose(1, 2)
+                vi = vi.unflatten(2, (attn.heads, -1)).transpose(1, 2)
+                hidden_states_img = F.scaled_dot_product_attention(qh, ki, vi, attn_mask=None, dropout_p=0.0, is_causal=False)
+                hidden_states_img = hidden_states_img.transpose(1, 2).flatten(2, 3).type_as(q)
+
+            out_pos = F.scaled_dot_product_attention(qh, kh, vh, attn_mask=attention_mask, dropout_p=0.0, is_causal=False)
+            out_pos = out_pos.transpose(1, 2).flatten(2, 3).type_as(q)
+
+            if self.neg_embeds is not None and self.nag_scale > 1.0 and self.neg_embeds.shape[-1] == encoder_hidden_states.shape[-1]:
+                neg = self.neg_embeds.to(device=encoder_hidden_states.device, dtype=encoder_hidden_states.dtype)
+                if neg.shape[0] != encoder_hidden_states.shape[0]:
+                    neg = neg.expand(encoder_hidden_states.shape[0], -1, -1)
+                kn = attn.to_k(neg)
+                if getattr(attn, "norm_k", None) is not None:
+                    kn = attn.norm_k(kn)
+                vn = attn.to_v(neg)
+                knh = kn.unflatten(2, (attn.heads, -1)).transpose(1, 2)
+                vnh = vn.unflatten(2, (attn.heads, -1)).transpose(1, 2)
+                out_neg = F.scaled_dot_product_attention(qh, knh, vnh, attn_mask=attention_mask, dropout_p=0.0, is_causal=False)
+                out_neg = out_neg.transpose(1, 2).flatten(2, 3).type_as(out_pos)
+
+                g = out_pos * self.nag_scale - out_neg * (self.nag_scale - 1.0)
+                np_norm = torch.norm(out_pos.float(), p=1, dim=-1, keepdim=True)
+                ng_norm = torch.norm(g.float(), p=1, dim=-1, keepdim=True)
+                ratio = torch.nan_to_num(ng_norm / (np_norm + 1e-7), nan=10.0)
+                clamped = torch.where(ratio > self.nag_tau, (g.float() / (ng_norm + 1e-7)) * np_norm * self.nag_tau, g.float()).type_as(out_pos)
+                out = clamped * self.nag_alpha + out_pos * (1.0 - self.nag_alpha)
+            else:
+                out = out_pos
+
+            if hidden_states_img is not None:
+                out = out + hidden_states_img
+            out = attn.to_out[0](out)
+            out = attn.to_out[1](out)
+            return out
+
+    def _install_nag(pipe, neg_text: str) -> list[_NAGCrossAttnProcessor]:
+        """Attach _NAGCrossAttnProcessor strictly to attn2 cross-attention layers; return handle list."""
+        procs: list[_NAGCrossAttnProcessor] = []
+        try:
+            with torch.no_grad():
+                raw_neg = pipe.encode_prompt(
+                    prompt=neg_text, do_classifier_free_guidance=False,
+                    num_videos_per_prompt=1, max_sequence_length=512,
+                )[0].detach()
+            for tr in (getattr(pipe, "transformer", None), getattr(pipe, "transformer_2", None)):
+                if tr is None:
+                    continue
+                ce = getattr(tr, "condition_embedder", None)
+                te = getattr(ce, "text_embedder", None) if ce is not None else None
+                if te is None:
+                    continue
+                with torch.no_grad():
+                    p0 = next(te.parameters())
+                    proj_neg = te(raw_neg.to(device=p0.device, dtype=p0.dtype)).detach().to("cpu")
+                proc = _NAGCrossAttnProcessor(neg_embeds=proj_neg, nag_scale=0.0)
+                attached = 0
+                for name, mod in tr.named_modules():
+                    if name.endswith(".attn2") and hasattr(mod, "set_processor"):
+                        mod.set_processor(proc)
+                        attached += 1
+                if attached:
+                    procs.append(proc)
+                    print(f"[nag] attached MIT NAG processor to {attached} attn2 cross-attention blocks")
+        except Exception as exc:
+            print(f"[nag] skipped gracefully ({exc})")
+        return procs
 
     raw_clips: dict[str, tuple[list[np.ndarray], float, int | None, bool]] = {}
     timings: dict[str, float] = {}
@@ -285,6 +417,7 @@ def render_batch_h100(jobs: list[dict[str, Any]]) -> dict[str, Any]:
             else:
                 pipe.enable_model_cpu_offload()
                 timings["a14b_placement"] = 0.0
+            nag_procs = _install_nag(pipe, DEFAULT_NEG) if any(float(j.get("nag_scale", 0.0)) > 1.0 for j in a14b_jobs) else []
             timings["a14b_load_s"] = round(time.perf_counter() - tl, 1)
             print(f"[a14b] loaded Wan2.2-I2V-A14B ({'direct_cuda' if direct_vram else 'cpu_offload'}) in {timings['a14b_load_s']}s")
 
@@ -293,6 +426,8 @@ def render_batch_h100(jobs: list[dict[str, Any]]) -> dict[str, Any]:
                 w, h = (720, 1280) if j.get("native_720p", False) else (480, 832)
                 n_f = ((int(j["frames"]) - 1) // 4) * 4 + 1
                 n_steps = int(j.get("steps") or 4)
+                for p in nag_procs:
+                    p.nag_scale = float(j.get("nag_scale", 4.0))
                 img = ImageOps.fit(Image.open(io.BytesIO(j["hero_bytes"])).convert("RGB"), (w, h), method=Image.Resampling.LANCZOS)
                 kw: dict[str, Any] = dict(
                     image=img, prompt=j["prompt"], negative_prompt=DEFAULT_NEG,
@@ -311,7 +446,7 @@ def render_batch_h100(jobs: list[dict[str, Any]]) -> dict[str, Any]:
                     out = pipe(**kw).frames[0]
                 dt = round(time.perf_counter() - tg, 1)
                 timings[f"gen_{j['key']}_s"] = dt
-                print(f"[a14b] {j['key']} ({w}x{h} {n_f}f {n_steps}st) generated in {dt}s")
+                print(f"[a14b] {j['key']} ({w}x{h} {n_f}f {n_steps}st nag={j.get('nag_scale', 4.0)}) generated in {dt}s")
                 raw_clips[j["key"]] = (_to_u8(out), 16.0, j.get("out_frames"), False)
             del pipe, vae
             gc.collect()
@@ -326,11 +461,16 @@ def render_batch_h100(jobs: list[dict[str, Any]]) -> dict[str, Any]:
             pipe.load_lora_weights(hf_hub_download(repo_id=LIGHTX2V_VACE_REPO, filename=LIGHTX2V_VACE_FILE), adapter_name="lightx2v")
             pipe.set_adapters(["lightx2v"], adapter_weights=[1.0])
             pipe.to("cuda")
+            nag_procs = _install_nag(pipe, DEFAULT_NEG) if any(float(j.get("nag_scale", 0.0)) > 1.0 for j in vace_jobs) else []
             timings["vace_load_s"] = round(time.perf_counter() - tl, 1)
 
             for j in vace_jobs:
                 tg = time.perf_counter()
                 w, h = (720, 1280) if j.get("native_720p") else (480, 832)
+                c_scale = float(j.get("conditioning_scale", 0.85 if j["mode"] == "vace_depth" else 1.0))
+                n_steps = int(j.get("steps") or 6)
+                for p in nag_procs:
+                    p.nag_scale = float(j.get("nag_scale", 4.0))
                 if j["mode"] == "vace_matchcut":
                     n_f = ((int(j["frames"]) - 1) // 4) * 4 + 1
                     img_a = ImageOps.fit(Image.open(io.BytesIO(j["frame_start_bytes"])).convert("RGB"), (w, h), method=Image.Resampling.LANCZOS)
@@ -341,8 +481,8 @@ def render_batch_h100(jobs: list[dict[str, Any]]) -> dict[str, Any]:
                         video=[img_a] + [gray] * (n_f - 2) + [img_b],
                         mask=[bm] + [wm] * (n_f - 2) + [bm],
                         prompt=j["prompt"], negative_prompt=DEFAULT_NEG,
-                        height=h, width=w, num_frames=n_f, num_inference_steps=6,
-                        guidance_scale=1.0, conditioning_scale=1.0,
+                        height=h, width=w, num_frames=n_f, num_inference_steps=n_steps,
+                        guidance_scale=1.0, conditioning_scale=c_scale,
                         generator=torch.Generator(device="cuda").manual_seed(int(j["seed"])),
                     ).frames[0]
                     raw_clips[j["key"]] = (_to_u8(out), 16.0, int(j.get("out_frames") or 41), True)
@@ -356,14 +496,16 @@ def render_batch_h100(jobs: list[dict[str, Any]]) -> dict[str, Any]:
                     refs = [ImageOps.fit(Image.open(io.BytesIO(b)).convert("RGB"), (w, h), method=Image.Resampling.LANCZOS) for b in (j.get("ref_bytes") or [])]
                     kw = dict(
                         video=frames, mask=None, prompt=j["prompt"], negative_prompt=DEFAULT_NEG,
-                        height=h, width=w, num_frames=len(frames), num_inference_steps=6,
-                        guidance_scale=1.0, conditioning_scale=1.0,
+                        height=h, width=w, num_frames=len(frames), num_inference_steps=n_steps,
+                        guidance_scale=1.0, conditioning_scale=c_scale,
                         generator=torch.Generator(device="cuda").manual_seed(int(j["seed"])),
                     )
                     if refs:
                         kw["reference_images"] = refs
                     raw_clips[j["key"]] = (_to_u8(pipe(**kw).frames[0]), 16.0, j.get("out_frames"), False)
-                timings[f"gen_{j['key']}_s"] = round(time.perf_counter() - tg, 1)
+                dt = round(time.perf_counter() - tg, 1)
+                timings[f"gen_{j['key']}_s"] = dt
+                print(f"[vace] {j['key']} ({w}x{h} {n_steps}st cs={c_scale} nag={j.get('nag_scale', 4.0)}) generated in {dt}s")
             del pipe, vae
             gc.collect()
             torch.cuda.empty_cache()
@@ -514,6 +656,8 @@ def generate_plates(manifest_path: Path, out_dir: Path) -> dict[str, Any]:
             "prompt": build_prompt(s["prompt"], s.get("style_suffix", DEFAULT_STYLE_SUFFIX)),
             "native_720p": resolve_native_720p(s),
             "steps": resolve_steps(s),
+            "conditioning_scale": resolve_conditioning_scale(s),
+            "nag_scale": resolve_nag_scale(s),
             "frames": int(s.get("frames", default_frames_for_mode(mode))),
             "out_frames": s.get("out_frames"),
             "seed": int(s.get("seed", 42)),
@@ -531,15 +675,23 @@ def generate_plates(manifest_path: Path, out_dir: Path) -> dict[str, Any]:
             job["frame_start_bytes"] = fa.read_bytes()
             job["frame_end_bytes"] = fb.read_bytes()
         else:
+            root = Path(__file__).resolve().parent.parent
+            if str(root) not in sys.path:
+                sys.path.insert(0, str(root))
             dp = _resolve(s.get("depth_mp4"))
             if dp is None:
-                root = Path(__file__).resolve().parent.parent
-                if str(root) not in sys.path:
-                    sys.path.insert(0, str(root))
                 from scripts.blender_rigs import render_blender_rig_depth
                 dp = render_blender_rig_depth(str(s["rig"]), out_dir / f"_rig_{key}", num_frames=job["frames"])
             job["depth_bytes"] = dp.read_bytes()
-            job["ref_bytes"] = [p.read_bytes() for p in ref_paths if p.is_file()]
+            ref_bytes: list[bytes] = []
+            for idx, p in enumerate(p for p in ref_paths if p.is_file()):
+                if idx == 0 and bool(s.get("isolate_ref_bg", False)):
+                    from scripts.video_depth import isolate_subject_on_white
+                    iso_p = isolate_subject_on_white(p, out_dir / f"_ref_iso_{key}.png")
+                    ref_bytes.append(iso_p.read_bytes())
+                else:
+                    ref_bytes.append(p.read_bytes())
+            job["ref_bytes"] = ref_bytes
         pending.append(job)
 
     if not pending:

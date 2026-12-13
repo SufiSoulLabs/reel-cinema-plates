@@ -2,6 +2,7 @@
 """Offline contract, math, license, film emulsion, audio mix, and real-FFmpeg tests ($0.00)."""
 from __future__ import annotations
 
+import ast
 import hashlib
 import json
 import subprocess
@@ -10,8 +11,24 @@ from pathlib import Path
 import numpy as np
 from PIL import Image
 
-from scripts.blender_rigs import ALLOWED_RIGS, build_blender_rig_script, eval_rig_camera, normalize_depth_sequence
-from scripts.cinema_worker import generate_plates, resolve_native_720p, resolve_steps, shot_sha256, validate_shots
+from scripts.blender_rigs import (
+    ALLOWED_RIGS,
+    RIG_CONFIGS,
+    build_blender_rig_script,
+    eval_rig_camera,
+    eval_rig_lens,
+    normalize_depth_sequence,
+)
+from scripts.cinema_worker import (
+    ALLOWED_RIGS as WORKER_ALLOWED_RIGS,
+    generate_plates,
+    resolve_conditioning_scale,
+    resolve_nag_scale,
+    resolve_native_720p,
+    resolve_steps,
+    shot_sha256,
+    validate_shots,
+)
 from scripts.composite_helpers import (
     apply_paper_light_spill,
     apply_speed_ramp,
@@ -59,55 +76,77 @@ def _make_dummy_wav(path: Path, *, freq: int = 220, dur: float = 2.0) -> Path:
 def test_license_manifest_strictly_commercial_clean() -> None:
     mf = json.loads((ROOT / "references" / "license_manifest.json").read_text(encoding="utf-8"))
     allowed = set(mf["allowed_spdx"])
-    assert len(mf["models"]) >= 12
+    assert len(mf["models"]) >= 14
     for m in mf["models"]:
         assert m["commercial_ok"] is True
         assert m["spdx"] in allowed, f"Disallowed SPDX license: {m}"
 
 
 def test_blender_rigs_script_and_camera_poses() -> None:
-    assert {"desk_macro_push", "archival_flyover"}.issubset(ALLOWED_RIGS)
-    assert len(ALLOWED_RIGS) >= 6
+    assert {"desk_macro_push", "archival_flyover", "vault_breach", "probe_slalom", "vertigo_dolly_zoom", "cinebot_plunge"}.issubset(ALLOWED_RIGS)
+    assert WORKER_ALLOWED_RIGS == ALLOWED_RIGS
+    assert len(ALLOWED_RIGS) >= 10
     for rig in sorted(ALLOWED_RIGS):
         src = build_blender_rig_script(rig, num_frames=17, width=480, height=832)
+        ast.parse(src)
         assert "bpy.ops.render.render(animation=True)" in src
         for t in (0.0, 0.5, 1.0):
             pos, right, up, fwd = eval_rig_camera(rig, t)
+            lens = eval_rig_lens(rig, t)
+            assert lens >= 18.0
             assert pos.shape == (3,)
             assert abs(np.linalg.norm(fwd) - 1.0) < 1e-6
             assert abs(np.linalg.norm(right) - 1.0) < 1e-6
             assert abs(np.linalg.norm(up) - 1.0) < 1e-6
             assert abs(float(np.dot(right, fwd))) < 1e-6
 
+    # Mathematical Vertigo invariant: d(t) / f(t) stays constant across the entire counter-dolly!
+    tgt = np.array(RIG_CONFIGS["vertigo_dolly_zoom"]["tgt_start"], dtype=np.float64)
+    ratios = []
+    for t in (0.0, 0.25, 0.5, 0.75, 1.0):
+        pos, _, _, _ = eval_rig_camera("vertigo_dolly_zoom", t)
+        ratios.append(float(np.linalg.norm(tgt - pos)) / eval_rig_lens("vertigo_dolly_zoom", t))
+    assert max(ratios) - min(ratios) < 1e-4
+    assert eval_rig_lens("vertigo_dolly_zoom", 1.0) > eval_rig_lens("vertigo_dolly_zoom", 0.0) * 2.5
 
-def test_normalize_depth_sequence_preserves_midas_contrast(tmp_path: Path) -> None:
+
+def test_normalize_depth_sequence_preserves_midas_contrast_and_global_stability(tmp_path: Path) -> None:
     raw = tmp_path / "raw"
     raw.mkdir()
+    # Frame 1-3: static room gradient; Frame 4-5: bright foreground object enters right side.
+    # Clip-global ReShot normalization guarantees static left-wall pixels do NOT breathe!
     for i in range(1, 6):
-        grad = np.tile(np.linspace(30, 220, 64, dtype=np.uint8)[:, None], (1, 48))
+        grad = np.tile(np.linspace(30, 200, 64, dtype=np.uint8)[:, None], (1, 48))
+        if i >= 4:
+            grad[:, 28:] = 248
         Image.fromarray(grad, mode="L").save(raw / f"depth_{i:04d}.png")
     out_mp4 = normalize_depth_sequence(raw, tmp_path / "depth_norm.mp4")
     assert out_mp4.is_file() and out_mp4.stat().st_size > 500
     d1 = np.asarray(Image.open(raw / "depth_norm" / "d_0001.png").convert("L"))
-    assert d1.max() > 235 and d1.min() < 30
+    d5 = np.asarray(Image.open(raw / "depth_norm" / "d_0005.png").convert("L"))
+    assert d5.max() > 235 and d1.min() < 30
+    assert np.array_equal(d1[:, :20], d5[:, :20]), "Static background pixels breathed across frames!"
 
 
 def test_validate_shots_role_routing_and_sha256_cache_hit(tmp_path: Path) -> None:
     img = tmp_path / "hero.png"
     Image.new("RGB", (64, 64), (20, 30, 40)).save(img)
     shots = [
-        {"key": "hook", "mode": "vace_depth", "rig": "desk_macro_push", "prompt": "Glide across desk"},
+        {"key": "hook", "mode": "vace_depth", "rig": "vault_breach", "isolate_ref_bg": True, "prompt": "Surge through vault doors"},
         {"key": "bridge", "mode": "vace_matchcut", "frame_start": str(img), "frame_end": str(img), "prompt": "Match cut"},
         {"key": "hero_a14b", "mode": "i2v_a14b", "role": "hero_full", "steps": 6, "hero_image": str(img), "prompt": "27B MoE pour-over steam"},
         {"key": "framed_a14b", "mode": "i2v_a14b", "role": "framed_plate", "hero_image": str(img), "prompt": "Inset editorial plate"},
         {"key": "broll", "mode": "i2v", "hero_image": str(img), "prompt": "5B fallback steam"},
     ]
     assert validate_shots(shots) == []
+    assert resolve_conditioning_scale(shots[0]) == 0.85
+    assert resolve_conditioning_scale(shots[1]) == 1.0
+    assert resolve_nag_scale(shots[0]) == 4.0 and resolve_nag_scale(shots[4]) == 0.0
     assert resolve_native_720p(shots[2]) is True and resolve_steps(shots[2]) == 6
     assert resolve_native_720p(shots[3]) is False and resolve_steps(shots[3]) == 4
     assert resolve_native_720p({"key": "implicit_framed", "mode": "i2v_a14b", "hero_image": str(img), "prompt": "Inset"}) is False
     assert resolve_native_720p({**shots[3], "native_720p": True}) is True
-    assert len(validate_shots([{"key": "bad key!", "mode": "unknown", "role": "weird", "steps": 99, "prompt": ""}])) >= 5
+    assert len(validate_shots([{"key": "bad key!", "mode": "unknown", "role": "weird", "steps": 99, "conditioning_scale": 9.0, "nag_scale": -1.0, "prompt": ""}])) >= 7
 
     manifest = tmp_path / "shots.json"
     manifest.write_text(json.dumps({"shots": [shots[2]]}), encoding="utf-8")

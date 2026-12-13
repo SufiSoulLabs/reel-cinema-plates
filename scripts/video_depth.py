@@ -198,6 +198,38 @@ def extract_birefnet_mattes(
     return saved
 
 
+def isolate_subject_on_white(
+    image_path: Path,
+    out_path: Path,
+    *,
+    onnx_path: Path = BIREFNET_CACHE,
+    bg_rgb: tuple[int, int, int] = (255, 255, 255),
+) -> Path:
+    """Isolate foreground hero object onto pure #FFFFFF white on local CPU ($0.00) for clean VACE reference_images."""
+    import onnxruntime as ort
+
+    model_file = ensure_birefnet_onnx(onnx_path)
+    sess = ort.InferenceSession(str(model_file), providers=["CPUExecutionProvider"])
+    in_name = sess.get_inputs()[0].name
+
+    src = Image.open(image_path).convert("RGB")
+    w, h = src.size
+    im512 = src.resize((512, 512), Image.Resampling.BILINEAR)
+    arr = np.asarray(im512, dtype=np.float32) / 255.0
+    inp = (arr.transpose(2, 0, 1)[None, ...] - IMAGENET_MEAN) / IMAGENET_STD
+    logits = np.squeeze(sess.run(None, {in_name: inp})[-1]).astype(np.float32)
+    prob = 1.0 / (1.0 + np.exp(-np.clip(logits, -20.0, 20.0)))
+    alpha = np.asarray(Image.fromarray(prob).resize((w, h), Image.Resampling.BILINEAR), dtype=np.float32)
+    # Soft matte contrast stretch for clean non-haloed white edges
+    alpha = np.clip((alpha - 0.12) / 0.78, 0.0, 1.0)[:, :, None]
+    src_f = np.asarray(src, dtype=np.float32)
+    bg_f = np.array(bg_rgb, dtype=np.float32)[None, None, :]
+    comp = np.clip(src_f * alpha + bg_f * (1.0 - alpha), 0, 255).astype(np.uint8)
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    Image.fromarray(comp, mode="RGB").save(out_path)
+    return out_path
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description="Extract $0.00 local CPU depth maps or BiRefNet mattes for any video.")
     ap.add_argument("mp4", type=Path)

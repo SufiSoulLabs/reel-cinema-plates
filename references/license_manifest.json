@@ -81,10 +81,24 @@
     },
     {
       "id": "shozebDev/birefnet-lite-512-onnx::onnx/model.onnx",
-      "role": "Optional local CPU ($0.00) fixed-512x512 salient object matting for razor-sharp 3D editorial break-out silhouettes",
+      "role": "Optional local CPU ($0.00) fixed-512x512 salient object matting for razor-sharp 3D editorial break-out silhouettes and VACE white-bg refs",
       "spdx": "MIT",
       "commercial_ok": true,
       "url": "https://huggingface.co/shozebDev/birefnet-lite-512-onnx"
+    },
+    {
+      "id": "ChenDarYen/Normalized-Attention-Guidance",
+      "role": "Cross-attention negative guidance (NAG) restoring negative prompts on 4-6 step CFG-free LightX2V Wan runs",
+      "spdx": "MIT",
+      "commercial_ok": true,
+      "url": "https://github.com/ChenDarYen/Normalized-Attention-Guidance"
+    },
+    {
+      "id": "maosika-ai/reshot",
+      "role": "Clip-global MiDaS depth normalization rule eliminating per-frame depth breathing in Wan VACE depth passes",
+      "spdx": "Apache-2.0",
+      "commercial_ok": true,
+      "url": "https://github.com/maosika-ai/reshot"
     }
   ]
 }
