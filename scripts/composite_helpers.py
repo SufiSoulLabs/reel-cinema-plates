@@ -120,9 +120,11 @@ def extract_contact_strip(mp4_path: Path, out_png: Path, *, count: int = 6, cols
     strip = Image.new("RGB", (360 * n_cols, 640 * n_rows), (10, 12, 16))
     with tempfile.TemporaryDirectory() as td:
         for idx in range(count):
-            t = (idx / max(1, count - 1)) * max(0.0, dur - 0.05)
+            t = (idx / max(1, count - 1)) * max(0.0, dur - 0.15)
             png = Path(td) / f"f_{idx}.png"
             subprocess.run(["ffmpeg", "-y", "-v", "error", "-ss", f"{t:.3f}", "-i", str(mp4_path), "-vframes", "1", str(png)], check=True)
+            if not png.is_file():
+                subprocess.run(["ffmpeg", "-y", "-v", "error", "-sseof", "-0.12", "-i", str(mp4_path), "-vframes", "1", str(png)], check=True)
             r, c = divmod(idx, n_cols)
             strip.paste(Image.open(png).resize((360, 640), Image.Resampling.LANCZOS), (c * 360, r * 640))
     out_png.parent.mkdir(parents=True, exist_ok=True)
