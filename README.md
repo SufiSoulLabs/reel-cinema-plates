@@ -11,13 +11,13 @@ All weights cache on Modal Volume `blender-vace-model-cache` (pre-warmed on chea
 | `vace_depth` | Headless Blender 4.0.2 camera rig (`$0.00` CPU) + Dual Refs -> `Wan2.1-VACE-14B` + `LightX2V` 6-step | `Apache-2.0` | `~$0.05` | Impossible 2–3s opening hooks (window dives, 180° orbits, god's-eye pullbacks) |
 | `vace_matchcut` | First+Last frame locked `Wan2.1-VACE-14B` + `LightX2V` 6-step (33f -> 41f eased swoop) | `Apache-2.0` | `~$0.07` | Seamless single-take swoop bridging the opening hook into Beat 1 |
 
-**Typical 4-Plate Editorial Reel Cost:** `1` impossible hook (`~$0.05`) + `3` framed living plates (`3 × ~$0.03`) = **`~$0.14` total Modal GPU** (~200+ Reels per `$30/mo` free credits). Every clip finishes inside the container via **MIT RIFE v4.26** (`30fps`) + **BSD-3-Clause RealESRGAN_x2plus** (`1080×1920`).
+**Typical 4-Plate Editorial Reel Cost:** `1` impossible hook (`~$0.05`) + `3` framed living plates (`3 × ~$0.03`) + `MMAudio` hook Foley (`~$0.01`) = **`~$0.15` total Modal GPU** (~200 Reels per `$30/mo` free credits). Every clip finishes inside the container via **MIT RIFE v4.26** (`30fps`) + **BSD-3-Clause RealESRGAN_x2plus** (`1080×1920`).
 
-## `$0.00` Local Editorial Finishing & Handoff
+## `$0.00` Local Editorial Finishing & Hook Foley
 - **[`scripts/composite_helpers.py`](scripts/composite_helpers.py):** Full-bleed-to-framed-card morphs (`render_fullbleed_to_frame_morph`), soft-shadow paper apertures (`make_paper_aperture_overlay`), contact strips, and `ffprobe` BT.709 `30fps` CFR verification.
 - **[`scripts/film_emulsion.py`](scripts/film_emulsion.py):** Digitized **Kodak Vision3 500T 5219 / 250D 5207 -> Kodak Vision 2383** spectral `.cube` LUTs (MIT [`JanLohse/spectral_film_lut`](https://github.com/JanLohse/spectral_film_lut)) + dual-radius red halation + midtone silver-halide grain + Panavision gate weave + subtle corner CA.
 - **[`scripts/video_depth.py`](scripts/video_depth.py) + [`scripts/depth_title.py`](scripts/depth_title.py):** `$0.00` local CPU 3D depth-occluded hook titles — exact Blender Mist Z-depth (`--mode blender_rig`) OR `Apache-2.0` `Depth-Anything-V2-Small` INT8 ONNX (`--mode video_depth`) on any shot.
-- **[`scripts/soundstage.py`](scripts/soundstage.py) *(Opt-In Only)*:** Skipped by default (`$0.00`) since `editorial-dossier-studio` owns voiceover + audio bed. Optional `MIT` `MMAudio` (`~$0.01/run` on `L40S`) for 2–3s opening-hook Foley + local J-cut/L-cut `-14.0 LUFS` mixer.
+- **[`scripts/soundstage.py`](scripts/soundstage.py):** `MIT` `MMAudio` (`reel-cinema-audio-cache`, `~$0.01/run` on `L40S`) for frame-synced opening-hook Foley + local `$0.00` J-cut/L-cut `-14.0 LUFS` mixer (`ACE-Step-1.5` scores stay opt-in since `editorial-dossier-studio` owns voiceover & bed).
 
 ## Quickstart
 ```bash

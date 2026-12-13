@@ -23,7 +23,7 @@ Add newly discovered Blender rigs, lighting stocks, transition rules, and viral 
 
 ## 4. `v3.0` Editorial Companion & Modal Efficiency Rules
 1. **Default `role: "framed_plate"` (`~$0.03/shot`):** Omitting `role` automatically renders `480×832` -> upscaled via RealESRGAN_x2plus to `1080×1920` (~60% lower H100 spend). Only set `"role": "hero_full"` on full-bleed 2–3s opening hooks.
-2. **Audio Off by Default (`$0.00` GPU):** `editorial-dossier-studio` owns voiceover and the editorial bed. Only call `MMAudio` (`scripts/soundstage.py`, `~$0.01/run`) when adding a 2–3s opening-hook Foley hit (with `lead_s: 0.45–0.60` J-cut pre-roll).
+2. **Frame-Synced Hook Foley (`MMAudio` ON, `ACE-Step` Opt-In):** Run `MMAudio` (`reel-cinema-audio-cache`, `~$0.01/run`) on the opening cinema hook (and tactile action beats) with `lead_s: 0.45–0.60` J-cut pre-roll; let `editorial-dossier-studio` own voiceover and the music bed.
 3. **Universal `$0.00` 3D Depth-Occluded Hook Titles (`scripts/depth_title.py --mode video_depth`):** Use `Apache-2.0` `Depth-Anything-V2-Small` INT8 ONNX on local CPU to tuck opening headlines physically behind foreground subjects on *any* shot without Blender. Inspect the contact strip and tune `--depth-cutoff` (`0.30–0.62`).
 4. **Physical 35mm Finishing (`scripts/film_emulsion.py`):** Keep `midtone_grain=True`, `gate_weave=True`, and `edge_ca=True` enabled (`$0.00` local CPU) so live-action plates look like real Panavision 35mm Kodak 2383 film inside Swiss-paper cards.
 
