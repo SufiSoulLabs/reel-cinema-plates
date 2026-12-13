@@ -123,15 +123,95 @@ def extract_video_depth_maps(
     return saved
 
 
+BIREFNET_URL = "https://huggingface.co/shozebDev/birefnet-lite-512-onnx/resolve/main/onnx/model.onnx"
+BIREFNET_CACHE = Path.home() / ".cache" / "reel_cinema_plates" / "birefnet_lite_512.onnx"
+
+
+def ensure_birefnet_onnx(cache_path: Path = BIREFNET_CACHE) -> Path:
+    """Download MIT BiRefNet-lite-512 fixed-shape ONNX once to local cache ($0.00 CPU matting)."""
+    if not cache_path.is_file() or cache_path.stat().st_size < 10_000_000:
+        cache_path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = cache_path.with_suffix(".tmp")
+        urllib.request.urlretrieve(BIREFNET_URL, str(tmp))
+        tmp.replace(cache_path)
+    return cache_path
+
+
+def extract_birefnet_mattes(
+    mp4_path: Path,
+    out_dir: Path,
+    *,
+    sample_stride: int = 6,
+    smooth_alpha: float = 0.42,
+    onnx_path: Path = BIREFNET_CACHE,
+) -> list[Path]:
+    """Run MIT BiRefNet-lite-512 ONNX on local CPU for razor-sharp foreground breakout silhouettes."""
+    import onnxruntime as ort
+
+    model_file = ensure_birefnet_onnx(onnx_path)
+    sess = ort.InferenceSession(str(model_file), providers=["CPUExecutionProvider"])
+    in_name = sess.get_inputs()[0].name
+
+    dw, dh = 360, 640
+    raw = subprocess.check_output(
+        [
+            "ffmpeg", "-v", "error", "-i", str(mp4_path),
+            "-vf", f"scale={dw}:{dh}:flags=bilinear",
+            "-f", "rawvideo", "-pix_fmt", "rgb24", "pipe:1",
+        ]
+    )
+    fb = dw * dh * 3
+    n_frames = len(raw) // fb
+    if n_frames == 0:
+        raise RuntimeError(f"No video frames decoded from {mp4_path}")
+    frames = [np.frombuffer(raw[i * fb : (i + 1) * fb], dtype=np.uint8).reshape(dh, dw, 3) for i in range(n_frames)]
+
+    stride = max(1, int(sample_stride))
+    key_idxs = sorted(set(list(range(0, n_frames, stride)) + [n_frames - 1]))
+    key_mattes: dict[int, np.ndarray] = {}
+
+    for idx in key_idxs:
+        im = Image.fromarray(frames[idx]).resize((512, 512), Image.Resampling.BILINEAR)
+        arr = np.asarray(im, dtype=np.float32) / 255.0
+        inp = (arr.transpose(2, 0, 1)[None, ...] - IMAGENET_MEAN) / IMAGENET_STD
+        logits = np.squeeze(sess.run(None, {in_name: inp})[-1]).astype(np.float32)
+        prob = 1.0 / (1.0 + np.exp(-np.clip(logits, -20.0, 20.0)))
+        key_mattes[idx] = np.asarray(Image.fromarray(prob).resize((dw, dh), Image.Resampling.BILINEAR), dtype=np.float32)
+
+    dense: list[np.ndarray] = []
+    for fi in range(n_frames):
+        if fi in key_mattes:
+            dense.append(key_mattes[fi])
+        else:
+            left = max(k for k in key_idxs if k < fi)
+            right = min(k for k in key_idxs if k > fi)
+            w = (fi - left) / float(right - left)
+            dense.append(key_mattes[left] * (1.0 - w) + key_mattes[right] * w)
+
+    smooth = temporal_smooth_depths(dense, alpha=smooth_alpha)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    saved: list[Path] = []
+    for fi, m in enumerate(smooth, 1):
+        p = out_dir / f"matte_{fi:04d}.png"
+        Image.fromarray(np.clip(m * 255.0, 0, 255).astype(np.uint8), mode="L").save(p)
+        saved.append(p)
+    return saved
+
+
 def main() -> int:
-    ap = argparse.ArgumentParser(description="Extract $0.00 local CPU temporally smooth depth maps for any video.")
+    ap = argparse.ArgumentParser(description="Extract $0.00 local CPU depth maps or BiRefNet mattes for any video.")
     ap.add_argument("mp4", type=Path)
     ap.add_argument("--out-dir", type=Path, required=True)
+    ap.add_argument("--mode", choices=("depth", "birefnet"), default="depth")
     ap.add_argument("--infer-size", type=int, default=392)
     ap.add_argument("--stride", type=int, default=2)
     args = ap.parse_args()
-    paths = extract_video_depth_maps(args.mp4, args.out_dir, infer_size=args.infer_size, sample_stride=args.stride)
-    print(f"VIDEO_DEPTH_OK: {len(paths)} frames -> {args.out_dir}")
+    if args.mode == "birefnet":
+        paths = extract_birefnet_mattes(args.mp4, args.out_dir, sample_stride=args.stride)
+        print(f"BIREFNET_MATTE_OK: {len(paths)} frames -> {args.out_dir}")
+    else:
+        paths = extract_video_depth_maps(args.mp4, args.out_dir, infer_size=args.infer_size, sample_stride=args.stride)
+        print(f"VIDEO_DEPTH_OK: {len(paths)} frames -> {args.out_dir}")
     return 0
 
 

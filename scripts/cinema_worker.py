@@ -23,7 +23,14 @@ from typing import Any
 
 import modal
 
-ALLOWED_RIGS = frozenset({"window_dive", "bullet_orbit_180", "subtle_dolly_push", "gods_eye_pullback"})
+ALLOWED_RIGS = frozenset({
+    "window_dive",
+    "bullet_orbit_180",
+    "subtle_dolly_push",
+    "gods_eye_pullback",
+    "desk_macro_push",
+    "archival_flyover",
+})
 
 APP_NAME = "reel-cinema-plates-worker"
 VOLUME_NAME = "blender-vace-model-cache"
@@ -48,8 +55,9 @@ DEFAULT_STYLE_SUFFIX = (
     "subtle optical halation, authentic live-action documentary cinematography."
 )
 DEFAULT_NEG = (
-    "static frozen image, blurry, warped text, melting objects, distorted hands, extra fingers, "
-    "oversaturated, neon plastic CGI, 3d render, cartoon, anime, flickering, low quality, watermark"
+    "static frozen image, blurry, fast frantic motion, erratic whip blur, morphing geometry, melting edges, "
+    "warped text, melting objects, distorted hands, extra fingers, oversaturated, neon plastic CGI, "
+    "3d render, cartoon, anime, flickering, low quality, watermark"
 )
 
 app = modal.App(APP_NAME)
@@ -134,6 +142,18 @@ def resolve_native_720p(shot: dict[str, Any]) -> bool:
     return mode == "i2v_a14b"
 
 
+def resolve_steps(shot: dict[str, Any]) -> int:
+    """Resolve diffusion steps (CVPR 2026 IdentityFlow: 4 steps fast default, optional 6 steps for fine close-up detail)."""
+    mode = str(shot.get("mode") or "i2v_a14b").strip()
+    if shot.get("steps") is not None:
+        return max(4, min(20, int(shot["steps"])))
+    if mode == "i2v_a14b":
+        return 4
+    if mode in ("vace_depth", "vace_matchcut"):
+        return 6
+    return 20
+
+
 def validate_shots(shots: list[dict[str, Any]]) -> list[str]:
     """Validate shots.json manifest offline ($0.00) before touching any GPU."""
     errors: list[str] = []
@@ -154,6 +174,9 @@ def validate_shots(shots: list[dict[str, Any]]) -> list[str]:
         role = s.get("role")
         if role is not None and str(role).strip() not in ALLOWED_ROLES:
             errors.append(f"shots[{i}] ({key}): invalid role {role!r}; allowed={sorted(ALLOWED_ROLES)}")
+        steps = s.get("steps")
+        if steps is not None and (not isinstance(steps, int) or steps < 4 or steps > 20):
+            errors.append(f"shots[{i}] ({key}): steps must be an integer in [4, 20], got {steps!r}")
         if not str(s.get("prompt") or "").strip():
             errors.append(f"shots[{i}] ({key}): non-empty prompt required")
         rig = s.get("rig")
@@ -178,11 +201,12 @@ def shot_sha256(shot: dict[str, Any], asset_hashes: list[str]) -> str:
         "style_suffix": shot.get("style_suffix", DEFAULT_STYLE_SUFFIX),
         "rig": shot.get("rig"),
         "native_720p": resolve_native_720p(shot),
+        "steps": resolve_steps(shot),
         "frames": int(shot.get("frames", default_frames_for_mode(mode))),
         "out_frames": shot.get("out_frames"),
         "seed": int(shot.get("seed", 42)),
         "asset_hashes": asset_hashes,
-        "pipeline_ver": "rcp-v3-a14b-rife426-esrgan2x",
+        "pipeline_ver": "rcp-v3.1-a14b-rife426-esrgan2x",
     }
     return hashlib.sha256(json.dumps(payload, sort_keys=True).encode("utf-8")).hexdigest()
 
@@ -198,10 +222,11 @@ def build_prompt(prompt: str, style_suffix: str | None = DEFAULT_STYLE_SUFFIX) -
     timeout=1200,
     retries=0,
     scaledown_window=2,
+    enable_memory_snapshot=True,
     volumes={CACHE_MOUNT: model_cache},
 )
 def render_batch_h100(jobs: list[dict[str, Any]]) -> dict[str, Any]:
-    """Run all VACE + Wan2.2-I2V-A14B (4-step MoE) + Wan2.2-5B jobs + RIFE 30fps + RealESRGAN 1080p in 1 GPU boot."""
+    """Run all VACE + Wan2.2-I2V-A14B (4/6-step MoE, direct-VRAM 480p fast path) + RIFE 30fps + RealESRGAN 1080p in 1 GPU boot."""
     import gc, subprocess, tempfile, types, urllib.request, zipfile
     import imageio.v3 as iio
     import numpy as np
@@ -232,7 +257,7 @@ def render_batch_h100(jobs: list[dict[str, Any]]) -> dict[str, Any]:
     with tempfile.TemporaryDirectory() as td:
         tmp = Path(td)
 
-        # 1) Wan2.2-I2V-A14B (27B MoE, 14B active) + LightX2V 4-step high/low LoRAs (Apache-2.0!)
+        # 1) Wan2.2-I2V-A14B (27B MoE, 14B active) + LightX2V 4/6-step high/low LoRAs (Apache-2.0!)
         if a14b_jobs:
             tl = time.perf_counter()
             vae = AutoencoderKLWan.from_pretrained(WAN22_A14B_ID, subfolder="vae", torch_dtype=torch.float32)
@@ -243,27 +268,50 @@ def render_batch_h100(jobs: list[dict[str, Any]]) -> dict[str, Any]:
             pipe.load_lora_weights(hi_p, adapter_name="high")
             pipe.load_lora_weights(lo_p, adapter_name="low", load_into_transformer_2=True)
             pipe.set_adapters(["high", "low"], adapter_weights=[1.0, 1.0])
-            pipe.enable_model_cpu_offload()
+            if hasattr(pipe.vae, "enable_tiling"):
+                pipe.vae.enable_tiling()
+
+            # Direct-VRAM H100 fast path for 480x832 framed_plate batches (eliminates PCIe CPU<->GPU shuffling!)
+            direct_vram = all(not j.get("native_720p", False) for j in a14b_jobs)
+            if direct_vram:
+                try:
+                    pipe.to("cuda")
+                    timings["a14b_placement"] = 1.0  # direct_cuda
+                except torch.cuda.OutOfMemoryError:
+                    torch.cuda.empty_cache()
+                    pipe.enable_model_cpu_offload()
+                    direct_vram = False
+                    timings["a14b_placement"] = 0.0
+            else:
+                pipe.enable_model_cpu_offload()
+                timings["a14b_placement"] = 0.0
             timings["a14b_load_s"] = round(time.perf_counter() - tl, 1)
-            print(f"[a14b] loaded Wan2.2-I2V-A14B + 4-step LightX2V LoRAs in {timings['a14b_load_s']}s")
+            print(f"[a14b] loaded Wan2.2-I2V-A14B ({'direct_cuda' if direct_vram else 'cpu_offload'}) in {timings['a14b_load_s']}s")
 
             for j in a14b_jobs:
                 tg = time.perf_counter()
-                w, h = (720, 1280) if j.get("native_720p", True) else (480, 832)
+                w, h = (720, 1280) if j.get("native_720p", False) else (480, 832)
                 n_f = ((int(j["frames"]) - 1) // 4) * 4 + 1
+                n_steps = int(j.get("steps") or 4)
                 img = ImageOps.fit(Image.open(io.BytesIO(j["hero_bytes"])).convert("RGB"), (w, h), method=Image.Resampling.LANCZOS)
                 kw: dict[str, Any] = dict(
                     image=img, prompt=j["prompt"], negative_prompt=DEFAULT_NEG,
-                    height=h, width=w, num_frames=n_f, num_inference_steps=4,
+                    height=h, width=w, num_frames=n_f, num_inference_steps=n_steps,
                     guidance_scale=1.0, guidance_scale_2=1.0,
                     generator=torch.Generator(device="cuda").manual_seed(int(j["seed"])),
                 )
                 if j.get("last_bytes"):
                     kw["last_image"] = ImageOps.fit(Image.open(io.BytesIO(j["last_bytes"])).convert("RGB"), (w, h), method=Image.Resampling.LANCZOS)
-                out = pipe(**kw).frames[0]
+                try:
+                    out = pipe(**kw).frames[0]
+                except torch.cuda.OutOfMemoryError:
+                    torch.cuda.empty_cache()
+                    pipe.enable_model_cpu_offload()
+                    kw["generator"] = torch.Generator(device="cuda").manual_seed(int(j["seed"]))
+                    out = pipe(**kw).frames[0]
                 dt = round(time.perf_counter() - tg, 1)
                 timings[f"gen_{j['key']}_s"] = dt
-                print(f"[a14b] {j['key']} ({w}x{h} {n_f}f) generated in {dt}s")
+                print(f"[a14b] {j['key']} ({w}x{h} {n_f}f {n_steps}st) generated in {dt}s")
                 raw_clips[j["key"]] = (_to_u8(out), 16.0, j.get("out_frames"), False)
             del pipe, vae
             gc.collect()
@@ -465,6 +513,7 @@ def generate_plates(manifest_path: Path, out_dir: Path) -> dict[str, Any]:
             "mode": mode,
             "prompt": build_prompt(s["prompt"], s.get("style_suffix", DEFAULT_STYLE_SUFFIX)),
             "native_720p": resolve_native_720p(s),
+            "steps": resolve_steps(s),
             "frames": int(s.get("frames", default_frames_for_mode(mode))),
             "out_frames": s.get("out_frames"),
             "seed": int(s.get("seed", 42)),

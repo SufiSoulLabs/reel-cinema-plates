@@ -16,7 +16,14 @@ from typing import Any
 import numpy as np
 from PIL import Image
 
-ALLOWED_RIGS = frozenset({"window_dive", "bullet_orbit_180", "subtle_dolly_push", "gods_eye_pullback"})
+ALLOWED_RIGS = frozenset({
+    "window_dive",
+    "bullet_orbit_180",
+    "subtle_dolly_push",
+    "gods_eye_pullback",
+    "desk_macro_push",
+    "archival_flyover",
+})
 
 RIG_CONFIGS: dict[str, dict[str, Any]] = {
     "window_dive": {
@@ -66,6 +73,30 @@ RIG_CONFIGS: dict[str, dict[str, Any]] = {
         "tgt_start": (0.0, 2.85, 0.88),
         "tgt_end": (0.0, 2.85, 0.82),
         "bank_deg": 0.0,
+    },
+    "desk_macro_push": {
+        "lens": 40.0,
+        "mist_start": 0.15,
+        "mist_depth": 6.5,
+        "pts": [
+            (-0.95, 1.55, 1.06), (-0.64, 1.82, 1.03), (-0.36, 2.06, 1.01),
+            (-0.14, 2.24, 1.00), (0.02, 2.38, 1.00), (0.10, 2.46, 1.01),
+        ],
+        "tgt_start": (0.0, 2.85, 0.96),
+        "tgt_end": (0.0, 2.85, 0.98),
+        "bank_deg": 1.2,
+    },
+    "archival_flyover": {
+        "lens": 28.0,
+        "mist_start": 0.20,
+        "mist_depth": 11.5,
+        "pts": [
+            (-0.90, 0.40, 2.48), (-0.52, 1.05, 2.22), (-0.20, 1.62, 1.92),
+            (0.02, 2.05, 1.66), (0.14, 2.34, 1.46), (0.18, 2.48, 1.36),
+        ],
+        "tgt_start": (0.0, 2.75, 1.02),
+        "tgt_end": (0.0, 2.85, 0.96),
+        "bank_deg": 2.0,
     },
 }
 

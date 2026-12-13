@@ -1,50 +1,50 @@
 ---
 name: reel-cinema-plates
-description: Decoupled, commercial-clean (Apache-2.0/MIT/BSD-3-Clause) 1080x1920 @ 30fps CFR BT.709 35mm cinema plate & impossible-hook companion (v3.0) for editorial-dossier-studio Reels. Defaults to Modal-frugal framed_plate routing (~$0.03/shot via Wan2.2-I2V-A14B 4-step LoRA; ~$0.15 per full 4-plate editorial Reel with hook Foley), headless Blender camera rigs & first+last frame match-cut bridges (Wan2.1-VACE-14B 6-step), MIT RIFE v4.26 + BSD RealESRGAN_x2plus 1080p polish, MIT MMAudio frame-synced opening-hook Foley (~$0.01/run) + local J-cut/L-cut mixer, $0.00 local Kodak 5219/5207 -> 2383 35mm optics (red halation, midtone silver grain, Panavision gate weave, subtle corner CA), $0.00 local CPU 3D depth-occluded titles (Blender Mist Z or Apache-2.0 Depth-Anything-V2-Small ONNX), and full-bleed-to-paper-card morphs.
+description: Host-agnostic, commercial-clean (Apache-2.0/MIT/BSD-3-Clause) 1080x1920 @ 30fps CFR BT.709 35mm cinema plate, impossible-hook & hook-Foley companion (v3.1) for SufiSoulLabs/exhibit-b and editorial-dossier-studio Reels. Defaults to Modal-frugal direct-VRAM H100 framed_plate routing (~$0.03/shot via Wan2.2-I2V-A14B 4-step LoRA; ~$0.15 per 4-plate Reel with MMAudio hook Foley), 6 headless Blender camera rigs (incl. desk_macro_push & archival_flyover) & match-cut bridges (Wan2.1-VACE-14B), MIT RIFE v4.26 + BSD RealESRGAN_x2plus 1080p polish, $0.00 local 3D subject break-out over editorial paper/noir frames (Depth-Anything-V2-Small or MIT BiRefNet-lite-512 ONNX), live ambient paper light spill, cue-synced speed ramps, Kodak 5219/5207 -> 2383 35mm optics, 3D depth-occluded hook titles, and 1-command host-agnostic editorial_bridge.py.
 ---
-# `reel-cinema-plates` (`v3.0`) — 35mm Cinema Companion for `editorial-dossier-studio` Reels
+# `reel-cinema-plates` (`v3.1`) — Host-Agnostic 35mm Cinema Companion for Editorial Reels
 
-Source of truth repository: `https://github.com/SufiSoulLabs/reel-cinema-plates` (keep strictly decoupled from `editorial-dossier-studio`; sync `SKILL.md`, `scripts/`, and `references/` via `update_skill` whenever evolving the repo).
+Source of truth repository: `https://github.com/SufiSoulLabs/reel-cinema-plates` (keep strictly decoupled from both `exhibit-b` and `editorial-dossier-studio`; sync `SKILL.md`, `scripts/`, and `references/` via `update_skill` whenever evolving the repo).
 
-## Primary Mission (Single Job Only)
-Produce scroll-stopping **1080×1920 @ 30fps CFR BT.709** 35mm cinema hooks and living inset plates that drop cleanly into `editorial-dossier-studio` (or any editorial Reel pipeline) — **never** build standalone silent short films or merge cinema code into `editorial-dossier-studio`.
+## Primary Mission (Single Job Only — Host-Agnostic)
+Produce scroll-stopping **1080×1920 @ 30fps CFR BT.709** 35mm cinema hooks, living breakout plates, and frame-synced `MMAudio` hook Foley that drop cleanly into **either** `SufiSoulLabs/exhibit-b` (`build/reel.mp4`), `SufiSoulLabs/editorial-dossier-studio` (`4_video.mp4`), or any editorial Reel MP4 — **never** modify host repos.
 
-## 1. Editorial Plate Engines (`scripts/cinema_worker.py` — 1 Warm Modal H100 Boot)
-All weights cache on Modal Volume `blender-vace-model-cache` (CPU pre-warmer `warm_model_cache_cpu` avoids GPU download burn; SHA-256 cached in `<out_dir>/cinema_manifest.json` -> `$0.00` on re-runs):
-1. **Default `"role": "framed_plate"` (`~$0.03/shot` — ~60% GPU savings):** Omitting `role` defaults to `framed_plate` (`480×832` -> upscaled inside container to `1080×1920 @ 30fps` via `MIT RIFE v4.26` + `BSD RealESRGAN_x2plus`). Use for all living 35mm plates framed inside Swiss-editorial paper apertures.
-2. **Explicit `"role": "hero_full"` (`~$0.10/shot`):** Reserve **strictly** for full-bleed 2–3s opening hooks when using `mode: "i2v_a14b"` (`Wan2.2-I2V-A14B` 27B MoE + `LightX2V` 4-step high/low LoRAs, `Apache-2.0`).
-3. **`mode: "vace_depth"` (`~$0.05/shot`):** Headless Blender 4.0.2 impossible camera hook (`window_dive | bullet_orbit_180 | subtle_dolly_push | gods_eye_pullback`) + `$0.00` CPU Mist Z depth + Dual Refs -> `Wan2.1-VACE-14B` + `LightX2V` 6-step (`Apache-2.0`).
-4. **`mode: "vace_matchcut"` (`~$0.07/shot`):** Locks Frame 0 (Hook exit) & Frame N-1 (Beat 1 start) via `Wan2.1-VACE-14B` 6-step (33f -> 41f S-curve eased `1.35s` swoop). **1-to-1 Spatial Alignment Rule:** Extract `frame_start` where left/center/right landmarks match `frame_end`.
+## 1. Editorial Plate Engines (`scripts/cinema_worker.py` — Direct-VRAM H100 Fast Path + Snapshots)
+All weights cache on Modal Volume `blender-vace-model-cache` (CPU pre-warmer `warm_model_cache_cpu` + `enable_memory_snapshot=True`; SHA-256 cached in `<out_dir>/cinema_manifest.json` -> `$0.00` on re-runs):
+1. **Default `"role": "framed_plate"` (`~$0.03/shot` — Direct-VRAM H100 Fast Path):** Omitting `role` renders `480×832` directly in 80 GB H100 VRAM (zero PCIe offload stall; automatic OOM fallback) -> upscaled inside container to `1080×1920 @ 30fps` via `MIT RIFE v4.26` + `BSD RealESRGAN_x2plus`.
+2. **Explicit `"role": "hero_full"` (`~$0.10/shot`):** Reserve strictly for full-bleed 2–3s opening hooks (`720×1280` `i2v_a14b`, optional `"steps": 6` for fine close-up detail per CVPR 2026 `IdentityFlow`).
+3. **15–25 Word SVO Slow-Verb Prompts:** Keep motion prompts concise (`subject + slow verb + camera movement`) — proven `+0.029` identity fidelity on `Wan2.2-I2V-A14B` 4-step LoRAs. For `exhibit-b` brand compliance: **no hands, no cute props**.
+4. **`mode: "vace_depth"` (`~$0.05/shot`):** 6 headless Blender 4.0.2 rigs (`window_dive | bullet_orbit_180 | subtle_dolly_push | gods_eye_pullback | desk_macro_push | archival_flyover`) + `$0.00` CPU Mist Z depth -> `Wan2.1-VACE-14B` + `LightX2V` 6-step (`Apache-2.0`).
+5. **`mode: "vace_matchcut"` (`~$0.07/shot`):** First+Last frame locked swoop (`Wan2.1-VACE-14B` 6-step, 33f -> 41f eased). Follow the **1-to-1 Spatial Alignment Rule**.
 
-**Typical 4-Plate Editorial Reel Budget:** `1` impossible hook (`~$0.05`) + `3` framed living plates (`3 × ~$0.03`) + `MMAudio` hook Foley (`~$0.01`) = **`~$0.15` total Modal GPU** (~200 Reels per `$30/mo` free credits).
+**Typical 4-Plate Editorial Reel Budget:** `1` impossible hook (`~$0.05`) + `3` framed living plates (`3 × ~$0.03`) + `MMAudio` hook Foley (`~$0.01`) = **`~$0.15` total Modal GPU**.
 
-## 2. Hook Foley & Audio (`scripts/soundstage.py` — `MMAudio` ON for Hooks)
-- **Default = Frame-Synced Hook Foley (`MMAudio`, `~$0.01/run` on L40S):** Run `hkchengrex/MMAudio` (`large_44k_v2`, `MIT`, Volume `reel-cinema-audio-cache`) on the opening cinema hook (and any key physical-action beat) to generate frame-locked rain, glass whooshes, coffee pours, or tactile ambience right underneath narration.
-- **No AI Music Scores by Default:** `editorial-dossier-studio` owns narrator voiceover and the editorial music bed — skip `ACE-Step-1.5` unless explicitly requested.
-- **Local J-Cut / L-Cut Mixer (`$0.00` CPU):** `mix_cinema_soundtrack()` blends hook Foley with `lead_s` / `tail_s` overlaps and `-14.0 LUFS / -1.2 dBTP` loudnorm.
+## 2. Hook Foley & Narration Ducking (`scripts/soundstage.py` + `scripts/editorial_bridge.py`)
+- **Frame-Synced Hook Foley ON by Default (`MMAudio`, `~$0.01/run` on L40S):** Uses `reel-cinema-audio-cache` (`MIT`, `enable_memory_snapshot=True`) for physical sound effects under opening cinema hooks & tactile beats.
+- **Narration-Aware Sidechain Ducking (`$0.00` CPU):** `editorial_bridge.py` applies J-cut pre-roll + FFmpeg `sidechaincompress` so hook Foley hits full punch before narration starts, ducks smoothly under host audio, and loudnorms to `-14.0 LUFS / -1.2 dBTP`.
+- **`ACE-Step-1.5` scores stay opt-in only** (host studios own voiceover and music beds).
 
-## 3. `$0.00` Local Editorial Finishing & Handoff
-- **Editorial Aperture & Morph (`scripts/composite_helpers.py`):**
-  - `render_fullbleed_to_frame_morph()` smoothly shrinks the full-bleed opening cinema hook right into the editorial Swiss-paper card box (`hold_full_frames` -> `morph_frames`).
-  - `make_paper_aperture_overlay()` punches a clean soft-shadow paper cutout around framed cinema plates.
-  - `extract_contact_strip()` & `probe_reel_mp4()` enforce `1080×1920 @ 30/1 CFR BT.709`.
-- **Universal 3D Depth-Occluded Hook Titles (`scripts/depth_title.py` + `scripts/video_depth.py`):**
-  - `--mode blender_rig`: Exact Blender camera matrix + Mist Z-depth + shallow-DOF optical bokeh fly-through.
-  - `--mode video_depth`: `Apache-2.0` `Depth-Anything-V2-Small` INT8 ONNX on local CPU with zero-phase smoothing to tuck a hook headline behind foreground subjects on *any* shot (`$0.00` GPU).
-- **Physical 35mm Emulsion (`scripts/film_emulsion.py`):** Digitized MIT Kodak `5219/5207 -> 2383` spectral `.cube` LUTs + red halation + midtone silver grain + Panavision gate weave + subtle corner CA to erase the AI look on cinema plates before handoff.
+## 3. `$0.00` Local Tactile Editorial Fusion & 1-Command Bridge
+- **Host-Agnostic 1-Command Bridge (`scripts/editorial_bridge.py`):** Accepts `--host-video <any_mp4>` OR auto-detects `--episode-dir` (`exhibit-b` `build/reel.mp4` or `editorial-dossier-studio` `4_video.mp4`). Composites opening hook morphs, framed breakout plates, live ambient light spill, and auto-ducked `MMAudio` Foley without touching host code.
+- **3D Subject Break-Out + Ambient Light Spill (`scripts/composite_helpers.py`):**
+  - `render_editorial_breakout_plate()` lets foreground cinema subjects physically break *outside* the 3px editorial paper/noir frame border with a soft drop shadow (`mask_mode="depth"` via `Depth-Anything-V2-Small` OR `mask_mode="birefnet"` via `MIT BiRefNet-lite-512` ONNX).
+  - `apply_paper_light_spill()` samples live cinema perimeter colors so surrounding Daylight paper or Noir slate mats subtly breathe with flickering tungsten/rain light.
+  - `apply_speed_ramp()` remaps clip speed along smoothstep `(time_s, speed)` keyframes with shutter-angle motion blur on surges (`>1.35×`).
+- **3D Depth-Occluded Hook Titles (`scripts/depth_title.py` + `scripts/video_depth.py`):** `--mode blender_rig` or universal `--mode video_depth` (`$0.00` CPU).
+- **Physical 35mm Emulsion (`scripts/film_emulsion.py`):** Daylight (`kodak_250d_2383`) & Noir (`kodak_500t_2383`) digitized MIT Kodak LUTs + red halation + midtone silver grain + Panavision gate weave + subtle corner CA.
 
 ## Mandatory Gates
-1. **Approve Hero Keyframes Before GPU:** Inspect every hero frame for cohesive Kodak film stock and zero AI-plastic colors before running `cinema_worker.py`.
-2. **Never Burn 720p on Framed Plates:** Keep default `role: "framed_plate"` for all inset editorial plates; use `role: "hero_full"` only on full-bleed opening hooks.
-3. **Hook Foley via `MMAudio`, Narration via `editorial-dossier-studio`:** Use `reel-cinema-audio-cache` (`MMAudio`) for physical cinema hook Foley (`~$0.01`); keep `ACE-Step-1.5` opt-in only.
-4. **Visual & GPU Hygiene Gate:** Always visually inspect `extract_contact_strip()` and verify `modal app list` reports `0` active `reel-cinema-*` tasks.
-5. **Strict SPDX Commercial Lock:** Only use models in `references/license_manifest.json` (`Apache-2.0`, `MIT`, `BSD-3-Clause`).
+1. **Approve Hero Keyframes Before GPU:** Inspect every hero frame for cohesive Kodak film stock before calling `cinema_worker.py`.
+2. **Default `role: "framed_plate"`:** Never burn `720p` H100 seconds on framed inset plates.
+3. **Visual & GPU Hygiene Gate:** Always visually inspect `extract_contact_strip()` and verify `modal app list` reports `0` active `reel-cinema-*` tasks.
+4. **Strict SPDX Commercial Lock:** Only use the 12 audited models in `references/license_manifest.json` (`Apache-2.0`, `MIT`, `BSD-3-Clause`).
 
 ## Bundled Resources
-- `scripts/cinema_worker.py` — Unified Modal H100 plate worker (`framed_plate` default, `i2v_a14b`, `vace_depth`, `vace_matchcut`, RIFE + RealESRGAN).
-- `scripts/composite_helpers.py` — Full-bleed-to-framed-card morphs, paper aperture overlays, contact strips, `ffprobe` verifier.
-- `scripts/film_emulsion.py` — `$0.00` local Kodak 5219/5207 -> 2383 LUT + red halation + midtone silver grain + Panavision gate weave + subtle corner CA.
-- `scripts/video_depth.py` & `scripts/depth_title.py` — `$0.00` local CPU 3D depth-occluded hook titles (`blender_rig` & universal `video_depth`).
-- `scripts/blender_rigs.py` — 4 headless Blender camera rigs + camera pose evaluator + MiDaS depth normalizer.
-- `scripts/soundstage.py` — Opt-in Modal L40S hook Foley (`MMAudio`) + local J-cut/L-cut `-14.0 LUFS` mixer.
+- `scripts/cinema_worker.py` — Direct-VRAM H100 plate worker (`framed_plate` default, `i2v_a14b`, `vace_depth`, `vace_matchcut`, RIFE + RealESRGAN, snapshots).
+- `scripts/editorial_bridge.py` — Host-agnostic 1-command bridge for `exhibit-b`, `editorial-dossier-studio`, or any `1080×1920` MP4.
+- `scripts/composite_helpers.py` — 3D subject break-out, live paper/noir light spill, speed ramps, full-bleed morphs, paper apertures, contact strips.
+- `scripts/video_depth.py` & `scripts/depth_title.py` — `$0.00` CPU `Depth-Anything-V2-Small` + `MIT BiRefNet-lite-512` ONNX extractors & 3D occluded titles.
+- `scripts/film_emulsion.py` — `$0.00` CPU Kodak 5219/5207 -> 2383 LUT + red halation + midtone silver grain + Panavision gate weave + subtle corner CA.
+- `scripts/blender_rigs.py` — 6 headless Blender camera rigs + camera pose evaluator + MiDaS depth normalizer.
+- `scripts/soundstage.py` — Modal L40S `MMAudio` hook Foley (snapshots) + local J-cut/L-cut `-14.0 LUFS` mixer.
 - `references/luts/*.cube`, `references/shot_recipes.md`, `references/license_manifest.json`.

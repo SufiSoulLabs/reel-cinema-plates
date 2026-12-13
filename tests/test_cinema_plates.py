@@ -11,14 +11,18 @@ import numpy as np
 from PIL import Image
 
 from scripts.blender_rigs import ALLOWED_RIGS, build_blender_rig_script, eval_rig_camera, normalize_depth_sequence
-from scripts.cinema_worker import generate_plates, resolve_native_720p, shot_sha256, validate_shots
+from scripts.cinema_worker import generate_plates, resolve_native_720p, resolve_steps, shot_sha256, validate_shots
 from scripts.composite_helpers import (
+    apply_paper_light_spill,
+    apply_speed_ramp,
     extract_contact_strip,
     make_paper_aperture_overlay,
     probe_reel_mp4,
+    render_editorial_breakout_plate,
     render_fullbleed_to_frame_morph,
 )
 from scripts.depth_title import find_perspective_coeffs, render_3d_occluded_title, render_video_depth_title
+from scripts.editorial_bridge import build_hybrid_editorial_reel, resolve_host_episode
 from scripts.film_emulsion import STOCK_LUTS, apply_film_emulsion
 from scripts.soundstage import mix_cinema_soundtrack
 from scripts.video_depth import temporal_smooth_depths
@@ -55,13 +59,15 @@ def _make_dummy_wav(path: Path, *, freq: int = 220, dur: float = 2.0) -> Path:
 def test_license_manifest_strictly_commercial_clean() -> None:
     mf = json.loads((ROOT / "references" / "license_manifest.json").read_text(encoding="utf-8"))
     allowed = set(mf["allowed_spdx"])
-    assert len(mf["models"]) >= 11
+    assert len(mf["models"]) >= 12
     for m in mf["models"]:
         assert m["commercial_ok"] is True
         assert m["spdx"] in allowed, f"Disallowed SPDX license: {m}"
 
 
 def test_blender_rigs_script_and_camera_poses() -> None:
+    assert {"desk_macro_push", "archival_flyover"}.issubset(ALLOWED_RIGS)
+    assert len(ALLOWED_RIGS) >= 6
     for rig in sorted(ALLOWED_RIGS):
         src = build_blender_rig_script(rig, num_frames=17, width=480, height=832)
         assert "bpy.ops.render.render(animation=True)" in src
@@ -90,18 +96,18 @@ def test_validate_shots_role_routing_and_sha256_cache_hit(tmp_path: Path) -> Non
     img = tmp_path / "hero.png"
     Image.new("RGB", (64, 64), (20, 30, 40)).save(img)
     shots = [
-        {"key": "hook", "mode": "vace_depth", "rig": "window_dive", "prompt": "Dive through arched window"},
+        {"key": "hook", "mode": "vace_depth", "rig": "desk_macro_push", "prompt": "Glide across desk"},
         {"key": "bridge", "mode": "vace_matchcut", "frame_start": str(img), "frame_end": str(img), "prompt": "Match cut"},
-        {"key": "hero_a14b", "mode": "i2v_a14b", "role": "hero_full", "hero_image": str(img), "prompt": "27B MoE pour-over steam"},
+        {"key": "hero_a14b", "mode": "i2v_a14b", "role": "hero_full", "steps": 6, "hero_image": str(img), "prompt": "27B MoE pour-over steam"},
         {"key": "framed_a14b", "mode": "i2v_a14b", "role": "framed_plate", "hero_image": str(img), "prompt": "Inset editorial plate"},
         {"key": "broll", "mode": "i2v", "hero_image": str(img), "prompt": "5B fallback steam"},
     ]
     assert validate_shots(shots) == []
-    assert resolve_native_720p(shots[2]) is True
-    assert resolve_native_720p(shots[3]) is False
+    assert resolve_native_720p(shots[2]) is True and resolve_steps(shots[2]) == 6
+    assert resolve_native_720p(shots[3]) is False and resolve_steps(shots[3]) == 4
     assert resolve_native_720p({"key": "implicit_framed", "mode": "i2v_a14b", "hero_image": str(img), "prompt": "Inset"}) is False
     assert resolve_native_720p({**shots[3], "native_720p": True}) is True
-    assert len(validate_shots([{"key": "bad key!", "mode": "unknown", "role": "weird", "prompt": ""}])) >= 4
+    assert len(validate_shots([{"key": "bad key!", "mode": "unknown", "role": "weird", "steps": 99, "prompt": ""}])) >= 5
 
     manifest = tmp_path / "shots.json"
     manifest.write_text(json.dumps({"shots": [shots[2]]}), encoding="utf-8")
@@ -115,7 +121,6 @@ def test_validate_shots_role_routing_and_sha256_cache_hit(tmp_path: Path) -> Non
 
 
 def test_video_depth_smoothing_and_universal_occluded_title(tmp_path: Path) -> None:
-    # Zero-phase temporal smoothing dampens single-frame jitter
     noisy = [np.full((16, 16), v, dtype=np.float32) for v in (0.2, 0.2, 0.9, 0.2, 0.2)]
     sm = temporal_smooth_depths(noisy, alpha=0.4)
     assert len(sm) == 5 and float(sm[2].mean()) < 0.75
@@ -124,7 +129,6 @@ def test_video_depth_smoothing_and_universal_occluded_title(tmp_path: Path) -> N
     vdepth_dir = tmp_path / "vdepth"
     vdepth_dir.mkdir()
     for i in range(1, 6):
-        # Left half is near foreground (245), right half is far background (30)
         arr = np.full((64, 36), 30, dtype=np.uint8)
         arr[:, :18] = 245
         Image.fromarray(arr, mode="L").save(vdepth_dir / f"vdepth_{i:04d}.png")
@@ -141,15 +145,71 @@ def test_video_depth_smoothing_and_universal_occluded_title(tmp_path: Path) -> N
     assert (tmp_path / "vdepth_strip.png").is_file()
 
 
+def test_breakout_light_spill_speed_ramp_and_host_agnostic_bridge(tmp_path: Path) -> None:
+    # 1. Live ambient paper light spill visibly tints the perimeter outside target_box
+    paper = np.full((1920, 1080, 3), (247, 243, 234), dtype=np.uint8)
+    warm_plate = np.full((560, 780, 3), (240, 140, 30), dtype=np.uint8)
+    spilled = apply_paper_light_spill(paper, warm_plate, (150, 420, 780, 560), strength=0.22)
+    # Near border (10px above box) gets warm shift vs far bottom-left corner untouched
+    assert spilled[410, 500, 2] < paper[410, 500, 2] - 4
+    assert np.array_equal(spilled[1880, 20], paper[1880, 20])
+
+    # 2. 3D Out-of-bounds editorial subject break-out + speed ramp
+    plate = _make_dummy_reel_mp4(tmp_path / "plate.mp4", frames=15)
+    vdepth = tmp_path / "vdepth"
+    vdepth.mkdir()
+    for i in range(1, 6):
+        # Center column is near foreground (245) so top subject breaks out above target_box!
+        arr = np.full((64, 36), 30, dtype=np.uint8)
+        arr[:, 12:24] = 245
+        Image.fromarray(arr, mode="L").save(vdepth / f"vdepth_{i:04d}.png")
+
+    br = render_editorial_breakout_plate(
+        plate, (247, 243, 234), (140, 460, 740, 560), tmp_path / "breakout.mp4",
+        depth_dir=vdepth, depth_cutoff=0.55, breakout_margin_px=90, light_spill=0.16,
+        max_frames=10, out_strip=tmp_path / "breakout_strip.png",
+    )
+    binfo = probe_reel_mp4(br)
+    assert (binfo["width"], binfo["height"]) == (1080, 1920)
+    assert binfo["r_frame_rate"] == "30/1" and binfo["color_space"] == "bt709"
+
+    ramped = apply_speed_ramp(plate, tmp_path / "ramped.mp4", keyframes=[(0.0, 0.7), (0.25, 2.0), (0.4, 1.0)], out_duration_s=0.4)
+    rinfo = probe_reel_mp4(ramped)
+    assert (rinfo["width"], rinfo["height"]) == (1080, 1920) and rinfo["r_frame_rate"] == "30/1"
+
+    # 3. Host-agnostic auto-detection works for BOTH exhibit-b AND editorial-dossier-studio
+    ex_dir = tmp_path / "ep_exhibit"
+    (ex_dir / "build").mkdir(parents=True)
+    _make_dummy_reel_mp4(ex_dir / "build" / "reel.mp4", frames=30)
+    hv, ha, kind = resolve_host_episode(episode_dir=ex_dir)
+    assert kind == "exhibit-b" and hv.name == "reel.mp4" and ha is None
+
+    ed_dir = tmp_path / "ep_dossier"
+    ed_dir.mkdir()
+    _make_dummy_reel_mp4(ed_dir / "4_video.mp4", frames=30)
+    _make_dummy_wav(ed_dir / "2_audio.wav", freq=260, dur=1.2)
+    hv2, ha2, kind2 = resolve_host_episode(episode_dir=ed_dir)
+    assert kind2 == "editorial-dossier-studio" and hv2.name == "4_video.mp4" and ha2 is not None
+
+    # 4. End-to-end host-agnostic editorial bridge (hook morph + breakout inset + sidechain-ducked MMAudio Foley)
+    foley = _make_dummy_wav(tmp_path / "hook_foley.wav", freq=180, dur=1.2)
+    spec = {
+        "hook": {"mp4": str(plate), "morph_to_box": [120, 440, 740, 520], "hold_full_frames": 4, "morph_frames": 4, "total_frames": 10},
+        "insets": [{"mp4": str(plate), "start_s": 0.4, "end_s": 0.9, "target_box": [120, 440, 740, 520], "breakout": True, "depth_dir": str(vdepth)}],
+        "foley_cues": [{"wav": str(foley), "start_s": 0.0, "dur_s": 0.8, "lead_s": 0.0, "tail_s": 0.2}],
+    }
+    res = build_hybrid_editorial_reel(hv2, spec, tmp_path / "hybrid.mp4", host_audio=ha2, out_strip=tmp_path / "hybrid_strip.png")
+    assert res["probe"]["width"] == 1080 and res["probe"]["height"] == 1920
+    assert res["audio"]["ducked"] is True and -15.5 <= res["audio"]["lufs"] <= -12.5
+
+
 def test_depth_title_emulsion_soundstage_and_composite_real_ffmpeg(tmp_path: Path) -> None:
-    # 1. Identity homography + baked MIT Kodak spectral LUT existence
     pts = [(0.0, 0.0), (100.0, 0.0), (100.0, 100.0), (0.0, 100.0)]
     c = find_perspective_coeffs(pts, pts)
     assert abs(c[0] - 1.0) < 1e-6 and abs(c[4] - 1.0) < 1e-6
     for lut_p in STOCK_LUTS.values():
         assert lut_p.is_file() and lut_p.stat().st_size > 500_000
 
-    # 2. Real 1080x1920 @ 30fps BT.709 3D occluded title pass (Blender rig mode)
     plate = _make_dummy_reel_mp4(tmp_path / "plate.mp4", frames=12)
     depth_dir = tmp_path / "depth"
     depth_dir.mkdir()
@@ -166,7 +226,6 @@ def test_depth_title_emulsion_soundstage_and_composite_real_ffmpeg(tmp_path: Pat
     assert (info["width"], info["height"]) == (1080, 1920)
     assert info["r_frame_rate"] == "30/1" and info["color_space"] == "bt709"
 
-    # 3. Soundstage EBU R128 -14 LUFS cinema mixer with J-cut & L-cut overlaps + v3.0 physical 35mm emulsion!
     f1 = _make_dummy_wav(tmp_path / "f1.wav", freq=220, dur=2.0)
     f2 = _make_dummy_wav(tmp_path / "f2.wav", freq=440, dur=2.0)
     sc = _make_dummy_wav(tmp_path / "score.wav", freq=330, dur=3.0)
@@ -188,7 +247,6 @@ def test_depth_title_emulsion_soundstage_and_composite_real_ffmpeg(tmp_path: Pat
     assert (ginfo["width"], ginfo["height"]) == (1080, 1920)
     assert ginfo["r_frame_rate"] == "30/1" and ginfo["color_space"] == "bt709"
 
-    # 4. Paper aperture + full-bleed-to-framed-plate morph + contact strip
     bg = Image.new("RGBA", (1080, 1920), (247, 243, 234, 255))
     ov = make_paper_aperture_overlay(bg, (78, 306, 796, 558))
     assert np.asarray(ov)[400, 300, 3] == 0 and np.asarray(ov)[100, 100, 3] == 255

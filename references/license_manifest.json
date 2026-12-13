@@ -74,10 +74,17 @@
     },
     {
       "id": "onnx-community/depth-anything-v2-small::onnx/model_int8.onnx",
-      "role": "Local CPU ($0.00) temporally stabilized monocular depth for universal 3D occluded titles on any video",
+      "role": "Local CPU ($0.00) temporally stabilized monocular depth for universal 3D occluded titles and subject break-out",
       "spdx": "Apache-2.0",
       "commercial_ok": true,
       "url": "https://huggingface.co/onnx-community/depth-anything-v2-small"
+    },
+    {
+      "id": "shozebDev/birefnet-lite-512-onnx::onnx/model.onnx",
+      "role": "Optional local CPU ($0.00) fixed-512x512 salient object matting for razor-sharp 3D editorial break-out silhouettes",
+      "spdx": "MIT",
+      "commercial_ok": true,
+      "url": "https://huggingface.co/shozebDev/birefnet-lite-512-onnx"
     }
   ]
 }

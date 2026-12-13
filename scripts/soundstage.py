@@ -64,6 +64,7 @@ acestep_image = (
     timeout=600,
     retries=0,
     scaledown_window=2,
+    enable_memory_snapshot=True,
     volumes={"/cache/audio": AUDIO_CACHE_VOL},
 )
 def render_foley_batch(items: list[dict[str, Any]]) -> dict[str, Any]:
