@@ -99,6 +99,7 @@ def test_validate_shots_role_routing_and_sha256_cache_hit(tmp_path: Path) -> Non
     assert validate_shots(shots) == []
     assert resolve_native_720p(shots[2]) is True
     assert resolve_native_720p(shots[3]) is False
+    assert resolve_native_720p({"key": "implicit_framed", "mode": "i2v_a14b", "hero_image": str(img), "prompt": "Inset"}) is False
     assert resolve_native_720p({**shots[3], "native_720p": True}) is True
     assert len(validate_shots([{"key": "bad key!", "mode": "unknown", "role": "weird", "prompt": ""}])) >= 4
 

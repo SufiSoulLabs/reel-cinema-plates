@@ -120,11 +120,15 @@ def default_frames_for_mode(mode: str) -> int:
 
 
 def resolve_native_720p(shot: dict[str, Any]) -> bool:
-    """Smart Modal H100 cost routing: framed editorial plates render at 480x832 (~$0.03/shot, ~60% savings)."""
+    """Smart Modal H100 cost routing (editorial-first default): framed plates render at 480x832 (~$0.03/shot).
+
+    Only renders native 720x1280 (~$0.10/shot) when explicitly marked role='hero_full' (with mode='i2v_a14b')
+    or native_720p=True, preventing accidental 720p GPU spend on framed editorial inset plates.
+    """
     if "native_720p" in shot and shot["native_720p"] is not None:
         return bool(shot["native_720p"])
-    role = str(shot.get("role") or "hero_full").strip()
-    if role == "framed_plate":
+    role = str(shot.get("role") or "framed_plate").strip()
+    if role != "hero_full":
         return False
     mode = str(shot.get("mode") or "i2v_a14b").strip()
     return mode == "i2v_a14b"
@@ -169,7 +173,7 @@ def shot_sha256(shot: dict[str, Any], asset_hashes: list[str]) -> str:
     payload = {
         "key": shot["key"],
         "mode": mode,
-        "role": str(shot.get("role") or "hero_full").strip(),
+        "role": str(shot.get("role") or "framed_plate").strip(),
         "prompt": str(shot["prompt"]).strip(),
         "style_suffix": shot.get("style_suffix", DEFAULT_STYLE_SUFFIX),
         "rig": shot.get("rig"),

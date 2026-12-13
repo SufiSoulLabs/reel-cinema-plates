@@ -1,49 +1,38 @@
-# `reel-cinema-plates` (`v3.0` — Standalone 35mm Cinema Studio)
+# `reel-cinema-plates` (`v3.0` — 35mm Cinema Companion for Editorial Reels)
 
-Standalone, 100% commercial-clean (`Apache-2.0` / `MIT` / `BSD-3-Clause`) **1080×1920 @ 30fps CFR BT.709** cinema studio for short-form Reels, Shorts, TikToks, and standalone 20–60s short films.
+Decoupled, 100% commercial-clean (`Apache-2.0` / `MIT` / `BSD-3-Clause`) **1080×1920 @ 30fps CFR BT.709** cinema plate & impossible-hook studio designed as a drop-in companion for **`editorial-dossier-studio`** (and any Swiss-editorial Reel pipeline) with zero repo coupling.
 
-Use its outputs either **standalone** (complete with J-cut/L-cut neural Foley, original 48 kHz film score, universal 3D depth-occluded titles on any clip, and digitized Kodak 35mm optics) OR drop its MP4 plates into any Reel workflow (`editorial-dossier-studio`, `social-media-video-agent`, DaVinci/Premiere) with zero repo coupling.
+## Editorial-First Video Engines (1 Warm Modal H100 Boot)
+All weights cache on Modal Volume `blender-vace-model-cache` (pre-warmed on cheap CPU via `warm_model_cache_cpu`), and every shot is SHA-256 cached locally (`$0.00` on re-runs):
 
-## Four Verified Video Engines (1 Warm Modal H100 Boot + Smart Cost Routing)
-All weights cache once on persistent Modal Volume `blender-vace-model-cache` (pre-warmed on cheap CPU via `warm_model_cache_cpu`), and every shot is SHA-256 cached locally (`$0.00` on re-runs):
-
-| Mode | Pipeline | License | Batched Cost / Shot | Best For |
+| Mode | Pipeline | License | Batched Cost / Shot | Editorial Role |
 | --- | --- | --- | ---: | --- |
-| `i2v_a14b` *(Flagship)* | `Wan2.2-I2V-A14B` (27B MoE) + `lightx2v/Wan2.2-Distill-Loras` 4-step high/low LoRAs | `Apache-2.0` | `~$0.03` (`framed_plate`) / `~$0.10` (`hero_full`) | Hero 35mm cinema shots & editorial inset plates (hands, faces, fluids, rain) |
-| `vace_depth` | Headless Blender 4.0.2 camera rig (`$0.00` CPU) + Dual Refs -> `Wan2.1-VACE-14B` + `LightX2V` 6-step | `Apache-2.0` | `~$0.05` (`~$0.16` 720p) | Impossible camera hooks (window dives, 180° orbits, god's-eye pullbacks) |
-| `vace_matchcut` | First+Last frame locked `Wan2.1-VACE-14B` + `LightX2V` 6-step (33f -> 41f eased swoop) | `Apache-2.0` | `~$0.07` | Seamless single-take camera swoops bridging two spatially aligned shots |
-| `i2v` *(Lightweight)* | `Wan2.2-TI2V-5B` 20-step native `704×1280 @ 24fps` | `Apache-2.0` | `~$0.07` | Fast fallback / rapid lookdev |
+| `i2v_a14b` *(Default: `framed_plate`)* | `Wan2.2-I2V-A14B` (27B MoE) + `LightX2V` 4-step high/low LoRAs | `Apache-2.0` | `~$0.03` (`framed_plate`) / `~$0.10` (`hero_full`) | Living 35mm plates inside Swiss-paper apertures (`framed_plate` default); full-bleed hooks (`hero_full`) |
+| `vace_depth` | Headless Blender 4.0.2 camera rig (`$0.00` CPU) + Dual Refs -> `Wan2.1-VACE-14B` + `LightX2V` 6-step | `Apache-2.0` | `~$0.05` | Impossible 2–3s opening hooks (window dives, 180° orbits, god's-eye pullbacks) |
+| `vace_matchcut` | First+Last frame locked `Wan2.1-VACE-14B` + `LightX2V` 6-step (33f -> 41f eased swoop) | `Apache-2.0` | `~$0.07` | Seamless single-take swoop bridging the opening hook into Beat 1 |
 
-Set `"role": "framed_plate"` on editorial inset plates to cut H100 GPU spend by ~60% (`480×832` -> upscaled cleanly inside the container via **MIT RIFE v4.26** `30fps` + **BSD-3-Clause RealESRGAN_x2plus** `1080×1920`).
+**Typical 4-Plate Editorial Reel Cost:** `1` impossible hook (`~$0.05`) + `3` framed living plates (`3 × ~$0.03`) = **`~$0.14` total Modal GPU** (~200+ Reels per `$30/mo` free credits). Every clip finishes inside the container via **MIT RIFE v4.26** (`30fps`) + **BSD-3-Clause RealESRGAN_x2plus** (`1080×1920`).
 
-## Cinema Soundstage (`scripts/soundstage.py`, 100% `MIT`)
-- **Frame-Locked Diegetic Foley:** [`hkchengrex/MMAudio`](https://github.com/hkchengrex/MMAudio) (`large_44k_v2`, `MIT`) watches each silent clip frame-by-frame and synthesizes synchronized pouring water, rain on glass, footsteps, and room tone on Modal `L40S` (`<$0.01/clip`).
-- **Original 48 kHz Film Score:** [`ACE-Music/ACE-Step-1.5`](https://github.com/ACE-Music/ACE-Step-1.5) (`MIT`) generates studio instrumental cinema scores in `<2s` on Modal `L40S` (`<$0.01/film`).
-- **Movie J-Cut / L-Cut Broadcast Mix (`$0.00` local):** Supports overlapping `lead_s` (J-cut pre-roll) and `tail_s` (L-cut overhang) + warm analog low-shelf glue + two-pass EBU R128 loudness normalization (`-14.0 LUFS`, `-1.2 dBTP`).
-
-## `$0.00` Local Physical Finishing & Universal 3D Titles
-- **[`scripts/film_emulsion.py`](scripts/film_emulsion.py):** Genuine digitized **Kodak Vision3 500T 5219 -> Kodak Vision 2383** and **Kodak 250D 5207 -> 2383** `.cube` 3D LUTs (baked from `MIT` [`JanLohse/spectral_film_lut`](https://github.com/JanLohse/spectral_film_lut)) + dual-radius red-layer base-reflection halation + **luminance-modulated midtone/shadow silver-halide grain** + **sub-pixel Panavision 35mm gate weave** + **subtle corner chromatic aberration** + lens vignette.
-- **[`scripts/video_depth.py`](scripts/video_depth.py) + [`scripts/depth_title.py`](scripts/depth_title.py):** 3D depth-occluded typography on **any** video clip at `$0.00` local CPU — either exact Blender camera projection + Mist Z-depth (`--mode blender_rig`) OR `Apache-2.0` `Depth-Anything-V2-Small` INT8 ONNX temporally stabilized depth (`--mode video_depth`).
-- **[`scripts/composite_helpers.py`](scripts/composite_helpers.py):** Full-bleed-to-framed-plate morphs, soft paper contact shadows, contact-strip verification, and BT.709 `30fps` CFR probing.
+## `$0.00` Local Editorial Finishing & Handoff
+- **[`scripts/composite_helpers.py`](scripts/composite_helpers.py):** Full-bleed-to-framed-card morphs (`render_fullbleed_to_frame_morph`), soft-shadow paper apertures (`make_paper_aperture_overlay`), contact strips, and `ffprobe` BT.709 `30fps` CFR verification.
+- **[`scripts/film_emulsion.py`](scripts/film_emulsion.py):** Digitized **Kodak Vision3 500T 5219 / 250D 5207 -> Kodak Vision 2383** spectral `.cube` LUTs (MIT [`JanLohse/spectral_film_lut`](https://github.com/JanLohse/spectral_film_lut)) + dual-radius red halation + midtone silver-halide grain + Panavision gate weave + subtle corner CA.
+- **[`scripts/video_depth.py`](scripts/video_depth.py) + [`scripts/depth_title.py`](scripts/depth_title.py):** `$0.00` local CPU 3D depth-occluded hook titles — exact Blender Mist Z-depth (`--mode blender_rig`) OR `Apache-2.0` `Depth-Anything-V2-Small` INT8 ONNX (`--mode video_depth`) on any shot.
+- **[`scripts/soundstage.py`](scripts/soundstage.py) *(Opt-In Only)*:** Skipped by default (`$0.00`) since `editorial-dossier-studio` owns voiceover + audio bed. Optional `MIT` `MMAudio` (`~$0.01/run` on `L40S`) for 2–3s opening-hook Foley + local J-cut/L-cut `-14.0 LUFS` mixer.
 
 ## Quickstart
 ```bash
 python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
 .venv/bin/pytest tests/ -q
 
-# 1. Generate 1080p@30fps cinema plates (SHA-256 cached; role="framed_plate" saves ~60% GPU)
+# 1. Generate 1080p@30fps editorial cinema plates (defaults to role="framed_plate", ~$0.03/shot, SHA-256 cached)
 .venv/bin/python scripts/cinema_worker.py shots.json --out-dir outputs/
 
-# 2. Optional $0.00 local CPU 3D depth-occluded title behind foreground subjects on ANY shot
-.venv/bin/python scripts/depth_title.py --mode video_depth --plate outputs/shot.mp4 \
-  --out-mp4 outputs/shot_titled.mp4 --eyebrow "CHAPTER II" --line1 "Rain" --line2 "on Glass"
+# 2. Optional $0.00 local CPU 3D depth-occluded hook title behind foreground subjects on ANY shot
+.venv/bin/python scripts/depth_title.py --mode video_depth --plate outputs/hook.mp4 \
+  --out-mp4 outputs/hook_titled.mp4 --eyebrow "EXHIBIT 01" --line1 "Opening" --line2 "Hook"
 
-# 3. Generate MMAudio frame-synced Foley + ACE-Step-1.5 score + J-cut/L-cut -14 LUFS master WAV
-.venv/bin/python scripts/soundstage.py soundstage.json --out-dir outputs/audio/
-
-# 4. Apply Kodak 5219 -> 2383 physical 35mm optics (halation, midtone grain, gate weave, CA) + mux ($0.00)
-.venv/bin/python scripts/film_emulsion.py outputs/raw_cut.mp4 outputs/final_35mm.mp4 \
-  --audio outputs/audio/master_cinema_audio.wav --stock kodak_500t_2383
+# 3. Apply Kodak 5219 -> 2383 physical 35mm optics ($0.00 local CPU) before handing off to editorial-dossier-studio
+.venv/bin/python scripts/film_emulsion.py outputs/hook_titled.mp4 outputs/hook_35mm.mp4 --stock kodak_500t_2383
 ```
 
 ## Commercial-Clean License Audit
