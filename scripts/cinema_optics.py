@@ -382,3 +382,227 @@ def apply_dynamic_light_sweep(
         out.append(np.clip(lit * 255.0, 0.0, 255.0).round().astype(np.uint8))
     return out
 
+
+def _build_linen_weave(h: int, w: int, seed: int = 35) -> np.ndarray:
+    """Deterministic subtle Belgian-linen warp/weft canvas tooth in [-1, 1] (pure NumPy + 8-bit PIL)."""
+    rng = np.random.default_rng(int(seed))
+    yy, xx = np.mgrid[0:h, 0:w].astype(np.float32)
+    # Irregular hand-loomed warp (vertical) and weft (horizontal) threads with gentle slub variation
+    warp_phase = xx * (math.tau / 4.2) + 0.35 * np.sin(yy * 0.045)
+    weft_phase = yy * (math.tau / 4.6) + 0.35 * np.sin(xx * 0.040)
+    weave = 0.55 * np.sin(warp_phase) + 0.45 * np.sin(weft_phase)
+    slub = rng.normal(0.0, 0.45, size=(h, w)).astype(np.float32)
+    raw = np.clip((weave * 0.55 + slub * 0.45) * 0.5 + 0.5, 0.0, 1.0)
+    # Always blur in 8-bit 'L' mode (PIL GaussianBlur rejects float32 'F' images)
+    u8 = (raw * 255.0).round().astype(np.uint8)
+    soft = np.asarray(Image.fromarray(u8, mode="L").filter(ImageFilter.GaussianBlur(radius=0.7)), dtype=np.float32) / 255.0
+    tooth = (soft - 0.5) * 2.0
+    std = float(tooth.std())
+    return (tooth / max(std, 1e-4)).astype(np.float32)
+
+
+def _despeckle_bright_outliers(rgb: np.ndarray, thresh: float = 0.09) -> np.ndarray:
+    """Remove isolated 1-2px bright white lint/scratch specks via fast pure-NumPy 3x3 neighborhood median."""
+    lum = 0.2126 * rgb[..., 0] + 0.7152 * rgb[..., 1] + 0.0722 * rgb[..., 2]
+    # 5x5 sparse ring of 8 neighbors at radius 2 catches both 1px and 2px thin white scratches cleanly
+    pad_l = np.pad(lum, ((2, 2), (2, 2)), mode="edge")
+    nbrs_l = np.stack([
+        pad_l[0:-4, 0:-4], pad_l[0:-4, 2:-2], pad_l[0:-4, 4:],
+        pad_l[2:-2, 0:-4],                    pad_l[2:-2, 4:],
+        pad_l[4:, 0:-4],   pad_l[4:, 2:-2],   pad_l[4:, 4:],
+    ], axis=0)
+    med_l = np.median(nbrs_l, axis=0)
+    # Only replace isolated bright spikes in dark/midtone areas (never touches bright lantern flame core!)
+    mask = (lum - med_l > float(thresh)) & (med_l < 0.62)
+    if not bool(mask.any()):
+        return rgb
+    pad_c = np.pad(rgb, ((2, 2), (2, 2), (0, 0)), mode="edge")
+    out = rgb.copy()
+    for c in range(3):
+        nbrs_c = np.stack([
+            pad_c[0:-4, 0:-4, c], pad_c[0:-4, 2:-2, c], pad_c[0:-4, 4:, c],
+            pad_c[2:-2, 0:-4, c],                       pad_c[2:-2, 4:, c],
+            pad_c[4:, 0:-4, c],   pad_c[4:, 2:-2, c],   pad_c[4:, 4:, c],
+        ], axis=0)
+        med_c = np.median(nbrs_c, axis=0)
+        out[..., c] = np.where(mask, med_c, rgb[..., c])
+    return out
+
+
+def _box_sum_integral(arr: np.ndarray, r: int) -> np.ndarray:
+    """Exact O(N) 2D box-sum over window [y:y+r+1, x:x+r+1] using padded integral image."""
+    h, w = arr.shape[:2]
+    # arr is padded by (r, r) on top/left or bottom/right; compute sum of (r+1)x(r+1) windows
+    win = r + 1
+    cs = np.cumsum(arr, axis=0, dtype=np.float64)
+    cs = np.pad(cs, ((1, 0), (0, 0)) + (((0, 0),) if arr.ndim == 3 else ()), mode="constant")
+    ysum = cs[win:, ...] - cs[:-win, ...]
+    cs2 = np.cumsum(ysum, axis=1, dtype=np.float64)
+    cs2 = np.pad(cs2, ((0, 0), (1, 0)) + (((0, 0),) if arr.ndim == 3 else ()), mode="constant")
+    xsum = cs2[:, win:, ...] - cs2[:, :-win, ...]
+    return (xsum / float(win * win)).astype(np.float32)
+
+
+def _kuwahara_gouache_pass(rgb: np.ndarray, radius: int = 3) -> np.ndarray:
+    """Fast O(N) 4-quadrant Kuwahara filter converting smooth CG gradients into flat opaque gouache brush planes."""
+    r = max(1, int(radius))
+    # Pad image by r on all 4 sides so 4 quadrants of size (r+1)x(r+1) align around every pixel
+    pad_rgb = np.pad(rgb, ((r, r), (r, r), (0, 0)), mode="edge")
+    lum = 0.2126 * pad_rgb[..., 0] + 0.7152 * pad_rgb[..., 1] + 0.0722 * pad_rgb[..., 2]
+    mean_rgb = _box_sum_integral(pad_rgb, r)   # shape (H+r, W+r, 3)
+    mean_l = _box_sum_integral(lum, r)         # shape (H+r, W+r)
+    mean_l2 = _box_sum_integral(lum * lum, r)  # shape (H+r, W+r)
+    var_l = np.maximum(mean_l2 - mean_l * mean_l, 0.0)
+
+    h, w = rgb.shape[:2]
+    # 4 overlapping quadrants around each pixel (y, x): TL, TR, BL, BR
+    qs_var = np.stack([
+        var_l[0:h, 0:w],
+        var_l[0:h, r : r + w],
+        var_l[r : r + h, 0:w],
+        var_l[r : r + h, r : r + w],
+    ], axis=0)
+    qs_rgb = np.stack([
+        mean_rgb[0:h, 0:w],
+        mean_rgb[0:h, r : r + w],
+        mean_rgb[r : r + h, 0:w],
+        mean_rgb[r : r + h, r : r + w],
+    ], axis=0)
+    best = np.argmin(qs_var, axis=0)
+    yy, xx = np.mgrid[0:h, 0:w]
+    return qs_rgb[best, yy, xx]
+
+
+def apply_painted_canvas_finish(
+    frames: list[np.ndarray],
+    depth_maps_m: list[np.ndarray],
+    *,
+    normal_maps: list[np.ndarray] | None = None,
+    light_pos_xy: tuple[float, float] = (0.50, 0.56),
+    breathe_strength: float = 0.14,
+    brush_strength: float = 0.45,
+    impasto_strength: float = 0.20,
+    linen_strength: float = 0.016,
+    mist_strength: float = 0.15,
+    seed: int = 35,
+) -> list[np.ndarray]:
+    """Finish a painted noir sequence into matte opaque gouache & dry oil on rough linen ($0.00 CPU, pure NumPy+PIL).
+
+    Combines 5 strictly non-photographic, zero-specular painter's passes:
+      1. Bright-Lint Outlier Despeckle: removes stray 1-2px white scratch specks in dark shadows without blurring brushwork.
+      2. O(N) Flat-Bristle Gouache Kuwahara Pass: breaks up smooth CG/satin surfaces into flat opaque hand-painted gouache planes.
+      3. Breathing Matte 3D Chiaroscuro (`specular=0.0`): warm tarnished-ochre Lambertian lantern breath on
+         exact Blender camera-space normals (`normal_*.png` or depth-derived fallback) + cool Prussian-slate shadow falloff.
+      4. 3D-Surface-Locked Impasto Micro-Relief: per-frame luminance gradient (`∇L`) projected along raking key light
+         and modulated by `normal_z` so subtle paint ridges move WITH the 3D geometry (eliminates 2D screen-door sliding).
+      5. Muted Bohemian Pigment Curve + Prussian-Midnight Aerial Depth Veil + Whispering Belgian-Linen Tooth:
+         tames electric digital blues into dusty Prussian-slate, locks velvety noir matte shadows (`>= 0.024`) and
+         chalky gouache ceiling (`<= 0.845`, zero blown speculars), and adds subtle linen tooth + Hopper edge vignette.
+    """
+    if not frames:
+        return []
+    n = len(frames)
+    if len(depth_maps_m) != n:
+        raise ValueError(f"Length mismatch: frames={n}, depth_maps_m={len(depth_maps_m)}")
+
+    h, w = frames[0].shape[:2]
+    yy, xx = np.mgrid[0:h, 0:w].astype(np.float32)
+    xn = xx / max(1.0, float(w - 1))
+    yn = yy / max(1.0, float(h - 1))
+
+    lx, ly = float(light_pos_xy[0]), float(light_pos_xy[1])
+    dx, dy = lx - xn, ly - yn
+    dz = np.full((h, w), 0.52, dtype=np.float32)
+    l_norm = np.maximum(np.sqrt(dx * dx + dy * dy + dz * dz), 1e-4)
+    ldx, ldy, ldz = dx / l_norm, dy / l_norm, dz / l_norm
+    light_falloff = np.exp(-((xn - lx) ** 2 + (yn - ly) ** 2) / (2.0 * 0.40 * 0.40)).astype(np.float32)
+
+    warm_ochre = np.array([1.08, 0.90, 0.66], dtype=np.float32)
+    cool_prussian = np.array([0.88, 0.93, 1.06], dtype=np.float32)
+    aerial_midnight = np.array([0.062, 0.078, 0.106], dtype=np.float32)
+
+    # Static whispering woven linen tooth (computed once for clip stability)
+    linen_tooth = _build_linen_weave(h, w, seed=seed) if linen_strength > 1e-5 else None
+    # Subtle Hopper chiaroscuro edge vignette (preserves center focus, never crushes to pure black)
+    rad2 = ((xn - 0.50) / 0.58) ** 2 + ((yn - 0.48) / 0.62) ** 2
+    vignette = (1.0 - 0.18 * np.clip(rad2, 0.0, 1.4) / 1.4).astype(np.float32)
+
+    # Adaptive Kuwahara brush radius scales cleanly with frame resolution (radius=3 at 1080p, 1 at tiny unit tests)
+    brush_r = max(1, min(4, int(round(min(h, w) / 340.0))))
+
+    out: list[np.ndarray] = []
+    for idx in range(n):
+        t = idx / max(1, n - 1)
+        rgb = frames[idx].astype(np.float32) / 255.0
+        z = depth_maps_m[idx]
+        if z.shape != (h, w):
+            z = np.asarray(
+                Image.fromarray(z.astype(np.float32), mode="F").resize((w, h), Image.Resampling.BILINEAR),
+                dtype=np.float32,
+            )
+        nrm = normal_maps[idx] if (normal_maps is not None and idx < len(normal_maps)) else _normals_from_depth(z)
+        if nrm.shape[:2] != (h, w):
+            chans = [
+                np.asarray(Image.fromarray(nrm[..., c], mode="F").resize((w, h), Image.Resampling.BILINEAR), dtype=np.float32)
+                for c in range(3)
+            ]
+            nrm = np.stack(chans, axis=-1)
+            nrm /= np.maximum(np.linalg.norm(nrm, axis=-1, keepdims=True), 1e-4)
+
+        # 0) Despeckle isolated 1-2px bright white scratch/lint artifacts in dark/midtone regions
+        if min(h, w) >= 32:
+            rgb = _despeckle_bright_outliers(rgb, thresh=0.085)
+
+        # 1) O(N) Flat-Bristle Gouache Kuwahara Pass (turns smooth satin/CG shading into flat matte brush planes)
+        if brush_strength > 1e-4 and min(h, w) >= 32:
+            kuw = _kuwahara_gouache_pass(rgb, radius=brush_r)
+            bs = float(np.clip(brush_strength, 0.0, 0.85))
+            rgb = rgb * (1.0 - bs) + kuw * bs
+
+        # 2) Breathing Matte 3D Chiaroscuro Point/Raking Light (strictly Lambertian, specular=0.0)
+        if breathe_strength > 1e-4:
+            breath = 1.0 + 0.14 * math.sin(math.tau * t * 2.1 + 0.4) + 0.08 * math.cos(math.tau * t * 3.7)
+            ndotl = np.clip(nrm[..., 0] * ldx + nrm[..., 1] * ldy + nrm[..., 2] * ldz, 0.0, 1.0)
+            warm_gain = ndotl * light_falloff * float(breathe_strength) * float(breath)
+            shadow_cool = (1.0 - ndotl) * (1.0 - 0.55 * light_falloff) * (float(breathe_strength) * 0.45)
+            rgb = rgb * (1.0 + warm_gain[..., None] * warm_ochre)
+            rgb = rgb * (1.0 - shadow_cool[..., None] * (1.0 - cool_prussian * 0.72))
+
+        # 3) 3D-Surface-Locked Impasto Micro-Relief (moves with painted object surfaces, zero 2D sliding!)
+        if impasto_strength > 1e-4:
+            lum = 0.2126 * rgb[..., 0] + 0.7152 * rgb[..., 1] + 0.0722 * rgb[..., 2]
+            gy, gx = np.gradient(lum)
+            ridge = np.clip(0.70 * gx - 0.70 * gy, -0.16, 0.16)
+            nz_weight = 0.35 + 0.65 * np.clip(nrm[..., 2], 0.0, 1.0)
+            # Midtone-weighted so dark shadows stay velvety and highlight ridges stay chalky matte
+            mid_weight = np.clip(4.0 * lum * (1.0 - lum), 0.12, 1.0)
+            rgb = rgb + (ridge * nz_weight * mid_weight * float(impasto_strength))[..., None]
+
+        # 4) Muted Bohemian Pigment Restraint + Deep Noir Matte Gouache Curve + Aerial Depth Veil
+        rgb = np.clip(rgb, 0.0, 1.0)
+        # Pull overly vivid electric cobalt/blue strongly toward dusty museum Prussian-slate
+        excess_b = np.clip(rgb[..., 2] - np.maximum(rgb[..., 0], rgb[..., 1]), 0.0, 1.0)
+        rgb[..., 2] -= excess_b * 0.54
+        rgb[..., 0] += excess_b * 0.12
+        rgb[..., 1] += excess_b * 0.14
+        # Gentle bohemian pigment muting (saturation 0.80)
+        lum2 = (0.2126 * rgb[..., 0] + 0.7152 * rgb[..., 1] + 0.0722 * rgb[..., 2])[..., None]
+        rgb = lum2 + (rgb - lum2) * 0.80
+        # Deep noir matte gouache curve: velvety charcoal blacks (>=0.024), chalky matte ceiling (<=0.844)
+        rgb = 0.024 + 0.820 * np.power(np.clip(rgb, 0.0, 1.0), 1.18)
+
+        if mist_strength > 1e-4:
+            far_veil = np.clip((z - 3.6) / 5.5, 0.0, 1.0) * float(mist_strength)
+            rgb = rgb * (1.0 - far_veil[..., None]) + aerial_midnight * far_veil[..., None]
+
+        # 5) Whispering Belgian-Linen Canvas Tooth + Soft Hopper Chiaroscuro Vignette
+        rgb = rgb * vignette[..., None]
+        if linen_tooth is not None:
+            lum3 = 0.2126 * rgb[..., 0] + 0.7152 * rgb[..., 1] + 0.0722 * rgb[..., 2]
+            tooth_w = 0.35 + 0.65 * np.clip(lum3, 0.0, 1.0)
+            rgb = rgb + (linen_tooth * tooth_w * float(linen_strength))[..., None]
+
+        out.append(np.clip(rgb * 255.0, 0.0, 255.0).round().astype(np.uint8))
+    return out
+
+

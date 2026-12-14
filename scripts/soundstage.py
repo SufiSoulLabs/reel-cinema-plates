@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
-"""Standalone Cinema Soundstage (v2.0 — 100% MIT commercial-clean):
-  1. Frame-Locked Diegetic Foley via `hkchengrex/MMAudio` (`large_44k_v2`, MIT) on Modal L40S (~3s/clip, <$0.01)
-  2. Custom 48kHz Studio Film Score via `ACE-Music/ACE-Step-1.5` (MIT, official Modal recipe) on L40S (~2s, <$0.01)
+"""Standalone Cinema Soundstage (v3.5 — Commercial-Clean Default + Non-Commercial Foley Guard):
+  1. Custom 48kHz Studio Film Score via `ACE-Music/ACE-Step-1.5` (MIT weights & code, commercial-clean) on L40S (~2s, <$0.01)
+  2. OPTIONAL Non-Commercial Diegetic Foley via `hkchengrex/MMAudio` (`large_44k_v2`: MIT code, CC-BY-NC-4.0 weights!)
+     on Modal L40S (~3s/clip, <$0.01) — blocked unless `allow_noncommercial_weights=True` / `--allow-noncommercial-weights`.
   3. Local $0.00 EBU R128 Cinema Mix (`-14.0 LUFS`, `-1.2 dBTP`) blending crossfaded Foley + film score cleanly.
 """
 from __future__ import annotations
@@ -315,15 +316,31 @@ def mix_cinema_soundtrack(
         }
 
 
-def run_soundstage(spec_path: Path, out_dir: Path) -> dict[str, Any]:
-    """Run MMAudio Foley + ACE-Step-1.5 score in parallel on Modal L40S, then mix locally to -14.0 LUFS."""
+def run_soundstage(
+    spec_path: Path,
+    out_dir: Path,
+    *,
+    allow_noncommercial_weights: bool = False,
+) -> dict[str, Any]:
+    """Run ACE-Step-1.5 score (MIT, commercial-clean) + optional MMAudio Foley (CC-BY-NC-4.0 opt-in) on Modal L40S,
+    then mix locally to -14.0 LUFS."""
     spec = json.loads(spec_path.read_text(encoding="utf-8"))
     base = spec_path.parent
     out_dir.mkdir(parents=True, exist_ok=True)
 
+    foley_specs = spec.get("foley_clips") or []
+    allow_nc = bool(allow_noncommercial_weights or spec.get("allow_noncommercial_weights"))
+    if foley_specs and not allow_nc:
+        raise PermissionError(
+            "hkchengrex/MMAudio pretrained weights (large_44k_v2) are licensed CC-BY-NC-4.0 (non-commercial). "
+            "For commercial output, use host narration/music, MIT ACE-Step-1.5, or local CC0 SFX. "
+            "To run MMAudio for non-commercial prototyping only, pass allow_noncommercial_weights=True "
+            "(or CLI --allow-noncommercial-weights)."
+        )
+
     foley_items: list[dict[str, Any]] = []
     foley_meta: list[dict[str, Any]] = []
-    for cl in spec.get("foley_clips") or []:
+    for cl in foley_specs:
         mp4 = Path(cl["mp4"])
         if not mp4.is_absolute():
             mp4 = base / mp4
@@ -395,11 +412,16 @@ def run_soundstage(spec_path: Path, out_dir: Path) -> dict[str, Any]:
 
 
 def main() -> int:
-    ap = argparse.ArgumentParser(description="Generate MMAudio Foley + ACE-Step-1.5 score + -14 LUFS cinema mix.")
+    ap = argparse.ArgumentParser(description="Generate MIT ACE-Step-1.5 score + optional CC-BY-NC MMAudio Foley + -14 LUFS mix.")
     ap.add_argument("spec", type=Path, help="Path to soundstage.json")
     ap.add_argument("--out-dir", type=Path, default=Path("outputs/audio"))
+    ap.add_argument(
+        "--allow-noncommercial-weights",
+        action="store_true",
+        help="Explicit opt-in required to invoke CC-BY-NC-4.0 MMAudio weights for non-commercial prototyping only.",
+    )
     args = ap.parse_args()
-    print(json.dumps(run_soundstage(args.spec, args.out_dir), indent=2))
+    print(json.dumps(run_soundstage(args.spec, args.out_dir, allow_noncommercial_weights=args.allow_noncommercial_weights), indent=2))
     return 0
 
 

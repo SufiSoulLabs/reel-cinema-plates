@@ -53,10 +53,13 @@
     },
     {
       "id": "hkchengrex/MMAudio::large_44k_v2",
-      "role": "Frame-locked multimodal video-to-audio diegetic Foley synthesis",
-      "spdx": "MIT",
-      "commercial_ok": true,
-      "url": "https://github.com/hkchengrex/MMAudio"
+      "role": "OPTIONAL non-commercial research/prototype diegetic Foley synthesis (disabled by default; requires explicit allow_noncommercial_weights=True opt-in)",
+      "spdx": "CC-BY-NC-4.0",
+      "code_spdx": "MIT",
+      "commercial_ok": false,
+      "non_commercial_opt_in": true,
+      "note": "Repository code is MIT, but pretrained weights on HuggingFace (hkchengrex/MMAudio) are licensed CC-BY-NC-4.0 (non-commercial). Use host narration/music, MIT ACE-Step-1.5, or CC0 SFX for commercial releases.",
+      "url": "https://huggingface.co/hkchengrex/MMAudio"
     },
     {
       "id": "ACE-Music/ACE-Step-1.5",

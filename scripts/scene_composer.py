@@ -51,6 +51,7 @@ ALLOWED_PHYSICS = frozenset({
 })
 ALLOWED_CAMERAS = frozenset({
     "push_through",
+    "arc_push",
     "probe_slalom",
     "vertigo_dolly_zoom",
     "bullet_orbit_180",
@@ -110,6 +111,25 @@ def _camera_curve_for_spec(spec: dict[str, Any]) -> dict[str, Any]:
                 (0.0, hy - standoff * 0.88, hz + 0.02),
             ],
             "tgt_start": (hx, hy - 0.65, hz + 0.08),
+            "tgt_end": (hx, hy, hz),
+        }
+    if cam == "arc_push":
+        return {
+            "lens": float(spec.get("lens", 24.0)),
+            "lens_end": float(spec.get("lens_end", 31.0)),
+            "vertigo_lock": False,
+            "bank_deg": float(spec.get("bank_deg", 2.2)),
+            "mist_start": 0.14,
+            "mist_depth": 11.0,
+            "pts": [
+                (-0.34, -1.55, hz + 0.12),
+                (-0.24, -0.45, hz + 0.18),
+                (-0.02, 0.62, hz + 0.22),
+                (0.24, hy - standoff * 1.48, hz + 0.14),
+                (0.16, hy - standoff * 1.12, hz + 0.06),
+                (0.04, hy - standoff * 0.90, hz + 0.02),
+            ],
+            "tgt_start": (hx - 0.06, hy - 0.55, hz + 0.06),
             "tgt_end": (hx, hy, hz),
         }
     if cam == "probe_slalom":
@@ -279,6 +299,7 @@ def build_composed_blender_script(
     height: int = 832,
     clay_frames: tuple[int, ...] = (1, 24, 48),
     export_normals: bool = True,
+    painterly_clay: bool = False,
 ) -> str:
     """Compile a declarative SceneSpec into a self-contained headless Blender 4.0.2 Python script."""
     errs = validate_scene_spec(spec)
@@ -291,6 +312,8 @@ def build_composed_blender_script(
     cfg = _camera_curve_for_spec(spec)
     n_frames = ((max(5, int(num_frames)) - 1) // 4) * 4 + 1
     w, h = (int(width) // 16) * 16, (int(height) // 16) * 16
+    p_clay = bool(painterly_clay or spec.get("painterly_clay", False))
+    use_clay_frames = tuple(int(f) for f in (spec.get("clay_frames") or clay_frames))
     props_list: list[dict[str, Any]] = []
     gltfs = resolved_gltfs or {}
     for idx, pr in enumerate(spec.get("props") or []):
@@ -315,8 +338,9 @@ PTS = [Vector(p) for p in {cfg["pts"]!r}]
 TGT_START, TGT_END = Vector({cfg["tgt_start"]!r}), Vector({cfg["tgt_end"]!r})
 LENS_START, LENS_END, VERTIGO_LOCK = {float(cfg["lens"])!r}, {float(cfg["lens_end"])!r}, {bool(cfg["vertigo_lock"])!r}
 MIST_START, MIST_DEPTH, BANK_DEG = {float(cfg["mist_start"])!r}, {float(cfg["mist_depth"])!r}, {float(cfg["bank_deg"])!r}
-CLAY_FRAMES = {tuple(int(f) for f in clay_frames)!r}
+CLAY_FRAMES = {use_clay_frames!r}
 EXPORT_NORMALS = {bool(export_normals)!r}
+PAINTERLY_CLAY = {p_clay!r}
 PROPS = {props_list!r}
 
 bpy.ops.wm.read_factory_settings(use_empty=True)
@@ -661,8 +685,24 @@ scene.render.engine = "CYCLES"; scene.cycles.device = "CPU"; scene.cycles.use_de
 scene.render.resolution_x, scene.render.resolution_y, scene.render.resolution_percentage = W, H, 100
 scene.render.image_settings.file_format = "PNG"; scene.render.image_settings.color_mode = "RGB"
 
-# Clay lookdev stills (for Clay-to-Photoreal Frame-0 Pixel-Lock & visual QA)
-scene.cycles.samples = 8; scene.cycles.max_bounces = 2; scene.use_nodes = False
+# Clay lookdev stills (for Clay-to-Painting / Clay-to-Photoreal Frame-0 Pixel-Lock & visual QA)
+scene.cycles.samples = 8; scene.cycles.max_bounces = 2
+if PAINTERLY_CLAY:
+    try:
+        scene.use_nodes = True; nt_c = scene.node_tree; nt_c.nodes.clear()
+        rl_c = nt_c.nodes.new("CompositorNodeRLayers")
+        kuw = nt_c.nodes.new("CompositorNodeKuwahara")
+        kuw.variation = "ANISOTROPIC"
+        kuw.size = 5
+        if hasattr(kuw, "uniformity"):
+            kuw.uniformity = 3
+        comp_c = nt_c.nodes.new("CompositorNodeComposite")
+        nt_c.links.new(rl_c.outputs["Image"], kuw.inputs["Image"])
+        nt_c.links.new(kuw.outputs["Image"], comp_c.inputs["Image"])
+    except Exception:
+        scene.use_nodes = False
+else:
+    scene.use_nodes = False
 for cf in CLAY_FRAMES:
     if 1 <= cf <= N_FRAMES:
         scene.frame_set(cf); scene.render.filepath = str(OUT_DIR / f"clay_f{{cf:02d}}.png")
@@ -702,6 +742,72 @@ bpy.ops.render.render(animation=True)
 '''
 
 
+def wobble_depth_sequence(
+    norm_dir: Path,
+    out_mp4: Path,
+    *,
+    amplitude_px: float = 1.6,
+    seed: int = 35,
+) -> Path:
+    """Apply a smooth, temporally consistent hand-drawn brushstroke wobble to normalized depth frames ($0.00 CPU).
+
+    Breaks up razor-sharp 1-pixel CAD edges (window mullions, metal rims) before Wan2.1-VACE so the model
+    paints organic hog-bristle silhouettes instead of tracing CG wireframes, while preserving 3D parallax.
+    """
+    from PIL import Image, ImageFilter
+
+    frames_p = sorted(norm_dir.glob("d_*.png"))
+    if not frames_p:
+        raise FileNotFoundError(f"No normalized d_*.png frames found in {norm_dir}")
+    first = np.asarray(Image.open(frames_p[0]).convert("L"), dtype=np.float32)
+    h, w = first.shape
+    rng = np.random.default_rng(seed)
+
+    def _smooth_field() -> np.ndarray:
+        raw = rng.uniform(0.0, 255.0, (h, w)).astype(np.uint8)
+        sm = np.asarray(Image.fromarray(raw, mode="L").filter(ImageFilter.GaussianBlur(radius=9.5)), dtype=np.float32)
+        sm -= float(sm.mean())
+        return sm / max(1e-5, float(sm.std()))
+
+    dx = _smooth_field() * float(amplitude_px)
+    dy = _smooth_field() * float(amplitude_px)
+    yy, xx = np.mgrid[0:h, 0:w].astype(np.float32)
+    sx = np.clip(xx + dx, 0.0, float(w - 1))
+    sy = np.clip(yy + dy, 0.0, float(h - 1))
+    x0 = np.floor(sx).astype(np.int32)
+    y0 = np.floor(sy).astype(np.int32)
+    x1 = np.minimum(x0 + 1, w - 1)
+    y1 = np.minimum(y0 + 1, h - 1)
+    fx = sx - x0
+    fy = sy - y0
+
+    wob_dir = norm_dir.parent / "depth_painterly"
+    wob_dir.mkdir(parents=True, exist_ok=True)
+    for idx, fp in enumerate(frames_p, start=1):
+        arr = np.asarray(Image.open(fp).convert("L"), dtype=np.float32)
+        warped = (
+            arr[y0, x0] * (1.0 - fx) * (1.0 - fy)
+            + arr[y0, x1] * fx * (1.0 - fy)
+            + arr[y1, x0] * (1.0 - fx) * fy
+            + arr[y1, x1] * fx * fy
+        )
+        # Gentle 0.65px brush softening kills 1px CAD aliasing without losing depth steps
+        im = Image.fromarray(np.clip(warped, 0.0, 255.0).round().astype(np.uint8), mode="L")
+        im = im.filter(ImageFilter.GaussianBlur(radius=0.65))
+        im.save(wob_dir / f"d_{idx:04d}.png")
+
+    out_mp4.parent.mkdir(parents=True, exist_ok=True)
+    subprocess.run(
+        [
+            "ffmpeg", "-y", "-v", "error", "-framerate", "16",
+            "-i", str(wob_dir / "d_%04d.png"),
+            "-c:v", "libx264", "-crf", "16", "-pix_fmt", "yuv420p", str(out_mp4),
+        ],
+        check=True,
+    )
+    return out_mp4
+
+
 def render_composed_scene(
     spec: dict[str, Any],
     out_dir: Path,
@@ -710,6 +816,8 @@ def render_composed_scene(
     width: int = 480,
     height: int = 832,
     export_normals: bool = True,
+    painterly_depth: bool = False,
+    painterly_clay: bool = False,
 ) -> dict[str, Any]:
     """Resolve any Poly Haven CC0 props, run headless Blender locally ($0.00), and return depth/normal/clay paths."""
     errs = validate_scene_spec(spec)
@@ -724,6 +832,8 @@ def render_composed_scene(
         elif pr.get("glb_path"):
             resolved_gltfs[idx] = str(Path(pr["glb_path"]).resolve())
 
+    use_p_clay = bool(painterly_clay or spec.get("painterly_clay", False))
+    use_p_depth = bool(painterly_depth or spec.get("painterly_depth", False))
     script_p = out_dir / "composed_scene.py"
     script_p.write_text(
         build_composed_blender_script(
@@ -733,12 +843,15 @@ def render_composed_scene(
             width=width,
             height=height,
             export_normals=export_normals,
+            painterly_clay=use_p_clay,
         ),
         encoding="utf-8",
     )
     env = {**os.environ, "OUT_DIR": str(out_dir)}
     subprocess.run(["blender", "--background", "--python-exit-code", "1", "--python", str(script_p)], env=env, check=True)
     depth_mp4 = normalize_depth_sequence(out_dir, out_dir / "composed_depth_norm.mp4")
+    if use_p_depth:
+        depth_mp4 = wobble_depth_sequence(out_dir / "depth_norm", out_dir / "composed_depth_painterly.mp4")
     return {
         "depth_mp4": depth_mp4,
         "rig_dir": out_dir,

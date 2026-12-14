@@ -24,21 +24,29 @@ from scripts.blender_rigs import (
 from scripts.cinema_optics import (
     apply_cinema_depth_optics,
     apply_dynamic_light_sweep,
+    apply_painted_canvas_finish,
     load_rig_depth_meters,
     load_rig_normals,
 )
 from scripts.cinema_worker import (
+    ALLOWED_LOOKS,
     ALLOWED_PHOTO_RIGS as WORKER_ALLOWED_PHOTO_RIGS,
     ALLOWED_RIGS as WORKER_ALLOWED_RIGS,
+    DEFAULT_LOOK,
+    PAINTED_NEG,
+    PAINTED_STYLE_SUFFIX,
     generate_plates,
     resolve_conditioning_scale,
+    resolve_look,
     resolve_motion_amplitude,
     resolve_nag_scale,
     resolve_native_720p,
+    resolve_negative_prompt,
     resolve_refine_strength,
     resolve_refine_wan22,
     resolve_reward_lora_weight,
     resolve_steps,
+    resolve_style_suffix,
     resolve_upscaler,
     shot_sha256,
     validate_shots,
@@ -71,8 +79,9 @@ from scripts.scene_composer import (
     eval_spec_mist_bounds,
     render_composed_scene,
     validate_scene_spec,
+    wobble_depth_sequence,
 )
-from scripts.soundstage import mix_cinema_soundtrack
+from scripts.soundstage import mix_cinema_soundtrack, run_soundstage
 from scripts.video_depth import temporal_smooth_depths
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -104,13 +113,29 @@ def _make_dummy_wav(path: Path, *, freq: int = 220, dur: float = 2.0) -> Path:
     return path
 
 
-def test_license_manifest_strictly_commercial_clean() -> None:
+def test_license_manifest_strictly_commercial_clean(tmp_path: Path) -> None:
     mf = json.loads((ROOT / "references" / "license_manifest.json").read_text(encoding="utf-8"))
     allowed = set(mf["allowed_spdx"])
     assert len(mf["models"]) >= 17
+    by_id = {m["id"]: m for m in mf["models"]}
+    # MMAudio pretrained weights are CC-BY-NC-4.0 (must be flagged non-commercial & opt-in!)
+    mma = by_id["hkchengrex/MMAudio::large_44k_v2"]
+    assert mma["spdx"] == "CC-BY-NC-4.0" and mma["commercial_ok"] is False and mma["non_commercial_opt_in"] is True
     for m in mf["models"]:
+        if m.get("non_commercial_opt_in"):
+            assert m["commercial_ok"] is False
+            continue
         assert m["commercial_ok"] is True
-        assert m["spdx"] in allowed, f"Disallowed SPDX license: {m}"
+        assert m["spdx"] in allowed, f"Disallowed SPDX license on default model: {m}"
+
+    # Verify soundstage blocks CC-BY-NC MMAudio unless explicitly opted in
+    spec_p = tmp_path / "sound.json"
+    spec_p.write_text(json.dumps({"foley_clips": [{"key": "s1", "mp4": "dummy.mp4", "duration": 2.0}]}), encoding="utf-8")
+    try:
+        run_soundstage(spec_p, tmp_path / "out")
+        raise AssertionError("Expected PermissionError for non-commercial MMAudio without opt-in")
+    except PermissionError as exc:
+        assert "CC-BY-NC-4.0" in str(exc)
 
 
 def test_blender_rigs_script_and_camera_poses() -> None:
@@ -197,25 +222,37 @@ def test_normalize_depth_sequence_preserves_midas_contrast_and_global_stability(
 
 
 def test_validate_shots_role_routing_and_sha256_cache_hit(tmp_path: Path) -> None:
+    assert DEFAULT_LOOK == "noir_painted" and ALLOWED_LOOKS == {"noir_painted", "cinema_35mm"}
     img = tmp_path / "hero.png"
     Image.new("RGB", (64, 64), (20, 30, 40)).save(img)
     shots = [
-        {"key": "hook", "mode": "vace_depth", "role": "hero_full", "rig": "vault_breach", "isolate_ref_bg": True, "prompt": "Surge through vault doors"},
-        {"key": "bridge", "mode": "vace_matchcut", "frame_start": str(img), "frame_end": str(img), "prompt": "Match cut"},
-        {"key": "hero_a14b", "mode": "i2v_a14b", "role": "hero_full", "steps": 6, "hero_image": str(img), "prompt": "27B MoE pour-over steam"},
-        {"key": "framed_a14b", "mode": "i2v_a14b", "role": "framed_plate", "hero_image": str(img), "prompt": "Inset editorial plate"},
-        {"key": "broll", "mode": "i2v", "hero_image": str(img), "prompt": "5B fallback steam"},
-        {"key": "photo3d", "mode": "vace_3d_photo", "role": "hero_full", "photo_rig": "vertigo_warp_3d", "hero_image": str(img), "prompt": "3D photo vertigo pull"},
+        {"key": "hook", "mode": "vace_depth", "look": "cinema_35mm", "role": "hero_full", "rig": "vault_breach", "isolate_ref_bg": True, "prompt": "Surge through vault doors"},
+        {"key": "bridge", "mode": "vace_matchcut", "look": "cinema_35mm", "frame_start": str(img), "frame_end": str(img), "prompt": "Match cut"},
+        {"key": "hero_a14b", "mode": "i2v_a14b", "look": "cinema_35mm", "role": "hero_full", "steps": 6, "hero_image": str(img), "prompt": "27B MoE pour-over steam"},
+        {"key": "framed_a14b", "mode": "i2v_a14b", "look": "cinema_35mm", "role": "framed_plate", "hero_image": str(img), "prompt": "Inset editorial plate"},
+        {"key": "broll", "mode": "i2v", "look": "cinema_35mm", "hero_image": str(img), "prompt": "5B fallback steam"},
+        {"key": "photo3d", "mode": "vace_3d_photo", "look": "cinema_35mm", "role": "hero_full", "photo_rig": "vertigo_warp_3d", "hero_image": str(img), "prompt": "3D photo vertigo pull"},
         {
             "key": "composed",
             "mode": "vace_depth",
+            "look": "cinema_35mm",
             "role": "hero_full",
             "frame0_image": str(img),
             "scene_spec": {"stage": "corridor", "opener": "dilating_iris", "camera": "push_through", "props": [{"primitive": "shard_ring", "physics": "rigidbody_freeze"}]},
             "prompt": "Push through brass iris into brutalist corridor",
         },
+        # Default look (omitted -> 'noir_painted')
+        {
+            "key": "painted_hero",
+            "mode": "vace_depth",
+            "role": "hero_full",
+            "frame0_image": str(img),
+            "scene_spec": {"stage": "chamber", "opener": "arched_window", "camera": "arc_push"},
+            "prompt": "Arc smoothly through garret window toward brass lantern",
+        },
     ]
     assert validate_shots(shots) == []
+    # 1. Explicit cinema_35mm routing
     assert resolve_conditioning_scale(shots[0]) == 0.85
     assert resolve_conditioning_scale(shots[1]) == 1.0
     assert resolve_conditioning_scale(shots[5]) == 0.92
@@ -236,7 +273,19 @@ def test_validate_shots_role_routing_and_sha256_cache_hit(tmp_path: Path) -> Non
     assert resolve_native_720p(shots[3]) is False and resolve_steps(shots[3]) == 4
     assert resolve_native_720p({"key": "implicit_framed", "mode": "i2v_a14b", "hero_image": str(img), "prompt": "Inset"}) is False
     assert resolve_native_720p({**shots[3], "native_720p": True}) is True
-    assert len(validate_shots([{"key": "bad key!", "mode": "unknown", "role": "weird", "upscaler": "bad", "steps": 99, "conditioning_scale": 9.0, "nag_scale": -1.0, "motion_amplitude": 9.0, "reward_lora_weight": 5.0, "refine_strength": 0.99, "photo_rig": "nope", "scene_spec": {"stage": "mars"}, "prompt": ""}])) >= 13
+
+    # 2. Default noir_painted routing (when 'look' is omitted)
+    ph = shots[7]
+    assert resolve_look(ph) == "noir_painted"
+    assert resolve_style_suffix(ph) == PAINTED_STYLE_SUFFIX
+    assert resolve_negative_prompt(ph) == PAINTED_NEG
+    assert resolve_native_720p(ph) is True
+    assert resolve_conditioning_scale(ph) == 0.68
+    assert resolve_nag_scale(ph) == 3.5
+    assert resolve_upscaler(ph) == "bicubic"
+    assert resolve_refine_wan22(ph) is False
+    assert resolve_reward_lora_weight({"key": "pi2v", "mode": "i2v_a14b", "hero_image": str(img), "prompt": "Painted"}) == 0.0
+    assert len(validate_shots([{"key": "bad key!", "mode": "unknown", "look": "neon_plastic", "role": "weird", "upscaler": "bad", "steps": 99, "conditioning_scale": 9.0, "nag_scale": -1.0, "motion_amplitude": 9.0, "reward_lora_weight": 5.0, "refine_strength": 0.99, "photo_rig": "nope", "scene_spec": {"stage": "mars"}, "prompt": ""}])) >= 14
 
     manifest = tmp_path / "shots.json"
     manifest.write_text(json.dumps({"shots": [shots[2]]}), encoding="utf-8")
@@ -389,7 +438,8 @@ def test_depth_title_emulsion_soundstage_and_composite_real_ffmpeg(tmp_path: Pat
 
 def test_scene_composer_all_axes_and_real_blender_smoke(tmp_path: Path) -> None:
     assert len(ALLOWED_STAGES) == 7 and len(ALLOWED_OPENERS) == 7
-    assert len(ALLOWED_PHYSICS) == 5 and len(ALLOWED_CAMERAS) == 7
+    assert len(ALLOWED_PHYSICS) == 5 and len(ALLOWED_CAMERAS) == 8
+    assert "arc_push" in ALLOWED_CAMERAS
     assert "Camera_01" in EDITORIAL_CC0_PROPS
 
     # Validate script AST + analytical camera/mist evaluators across every stage, opener, physics, and camera
@@ -413,18 +463,56 @@ def test_scene_composer_all_axes_and_real_blender_smoke(tmp_path: Path) -> None:
         assert validate_scene_spec(spec) == []
         ast.parse(build_composed_blender_script(spec, num_frames=9, width=160, height=288))
 
-    # Real headless Blender 4.0.2 fast smoke test (5 frames @ 160x288): verifies clay + Mist Z + exact Normals!
+    # Real headless Blender 4.0.2 fast smoke test (5 frames @ 160x288): verifies Kuwahara clay + painterly depth + Normals!
     smoke_spec = {
         "stage": "corridor",
         "opener": "dilating_iris",
-        "camera": "push_through",
+        "camera": "arc_push",
         "clay_frames": [1, 5],
         "props": [{"primitive": "shard_ring", "loc": [0.0, 3.1, 1.05], "physics": "rigidbody_freeze"}],
     }
-    res = render_composed_scene(smoke_spec, tmp_path / "blender_smoke", num_frames=5, width=160, height=288, export_normals=True)
+    res = render_composed_scene(
+        smoke_spec, tmp_path / "blender_smoke", num_frames=5, width=160, height=288,
+        export_normals=True, painterly_clay=True, painterly_depth=True,
+    )
     assert Path(res["depth_mp4"]).is_file() and Path(res["clay_f01"]).is_file()
     assert (tmp_path / "blender_smoke" / "depth_0001.png").is_file()
     assert (tmp_path / "blender_smoke" / "normal_0001.png").is_file()
+    assert (tmp_path / "blender_smoke" / "depth_painterly" / "d_0001.png").is_file()
+
+
+def test_painted_canvas_finish_and_depth_wobble(tmp_path: Path) -> None:
+    # 1. Painterly depth edge wobble perturbs razor-straight silhouette edges organically
+    ndir = tmp_path / "depth_norm"
+    ndir.mkdir()
+    sharp = np.full((96, 64), 40, dtype=np.uint8)
+    sharp[:, 32:] = 220
+    for i in range(1, 5):
+        Image.fromarray(sharp, mode="L").save(ndir / f"d_{i:04d}.png")
+    w_mp4 = wobble_depth_sequence(ndir, tmp_path / "depth_wobble.mp4", amplitude_px=1.6, seed=35)
+    assert w_mp4.is_file() and w_mp4.stat().st_size > 200
+    w1 = np.asarray(Image.open(tmp_path / "depth_painterly" / "d_0001.png").convert("L"))
+    assert not np.array_equal(sharp, w1)
+    assert float(np.abs(w1.astype(np.float32) - sharp.astype(np.float32)).mean()) < 15.0
+
+    # 2. apply_painted_canvas_finish() enforces matte ceiling (<= 235), rich noir floor, & 3D normal response
+    h, w = 96, 64
+    base_fr = np.full((h, w, 3), 120, dtype=np.uint8)
+    # Include a bright white highlight patch (255) that matte gouache curve must pull down below pure clipped white
+    base_fr[10:25, 10:25] = (255, 255, 255)
+    z_map = np.full((h, w), 2.8, dtype=np.float32)
+    z_map[:20, :] = 8.0
+    n_map = np.zeros((h, w, 3), dtype=np.float32)
+    n_map[:, : w // 2] = (0.75, 0.15, 0.64)   # faces lantern at center-right
+    n_map[:, w // 2 :] = (-0.75, 0.15, 0.64)  # faces away
+    painted = apply_painted_canvas_finish(
+        [base_fr, base_fr, base_fr], [z_map] * 3, normal_maps=[n_map] * 3,
+        light_pos_xy=(0.50, 0.56), breathe_strength=0.14, impasto_strength=0.18,
+        linen_strength=0.014, mist_strength=0.15, seed=35,
+    )
+    assert len(painted) == 3 and painted[0].shape == (h, w, 3) and painted[0].dtype == np.uint8
+    assert int(painted[0][14:22, 14:22].max()) <= 238, "Matte gouache curve must prevent clipped glossy specular white!"
+    assert int(painted[0].min()) >= 4, "Deep noir matte blacks must remain velvety and readable!"
 
 
 def test_photo_3d_cam_all_rigs_and_vertigo_invariant(tmp_path: Path) -> None:

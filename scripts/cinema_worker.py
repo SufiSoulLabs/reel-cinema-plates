@@ -71,7 +71,20 @@ ESRGAN_URL = "https://github.com/xinntao/Real-ESRGAN/releases/download/v0.2.1/Re
 
 ALLOWED_MODES = frozenset({"i2v_a14b", "i2v", "vace_depth", "vace_matchcut", "vace_3d_photo"})
 ALLOWED_ROLES = frozenset({"framed_plate", "hero_full"})
-ALLOWED_UPSCALERS = frozenset({"flashvsr_plus", "esrgan"})
+ALLOWED_LOOKS = frozenset({"noir_painted", "cinema_35mm"})
+DEFAULT_LOOK = "noir_painted"
+ALLOWED_UPSCALERS = frozenset({"flashvsr_plus", "esrgan", "bicubic"})
+PAINTED_STYLE_SUFFIX = (
+    " Authentic hand-painted noir bohemian fine-art painting in matte opaque gouache with touches of dry oil "
+    "paint on rough unprimed woven linen canvas, visible flat hog-bristle brushstrokes and dry-brush scumbling "
+    "on every surface, severely muted Prussian-slate charcoal raw-umber and tarnished-ochre palette, quiet "
+    "Edward Hopper nocturnal chiaroscuro solitude, completely matte non-reflective paint surfaces."
+)
+PAINTED_NEG = (
+    "photograph, photography, photorealistic, live-action, DSLR, 35mm film, camera lens flare, heavy bokeh, "
+    "glossy, shiny metal, specular reflection, plastic CGI, 3d render, smooth airbrushed, polished surface, "
+    "anime, cartoon, cel-shaded, comic outlines, bright neon, oversaturated, morphing geometry, flickering, watermark"
+)
 DEFAULT_STYLE_SUFFIX = (
     " Shot on Kodak Vision3 500T 35mm cinema film, warm amber tungsten highlights contrasting deep "
     "Prussian-slate shadows, rich readable shadow detail with zero crushed blacks, natural 35mm grain, "
@@ -165,11 +178,32 @@ def default_frames_for_mode(mode: str) -> int:
     return 97      # 4.0s @ 24fps native (i2v 5B)
 
 
-def resolve_native_720p(shot: dict[str, Any]) -> bool:
-    """Smart Modal H100 cost routing (editorial-first default): framed plates render at 480x832 (~$0.03/shot).
+def resolve_look(shot: dict[str, Any]) -> str:
+    """Resolve visual look preset: 'noir_painted' (default matte gouache & oil on linen) or 'cinema_35mm'."""
+    return str(shot.get("look") or DEFAULT_LOOK).strip()
 
-    Only renders native 720x1280 (~$0.10/shot) when explicitly marked role='hero_full' (with mode='i2v_a14b')
-    or native_720p=True, preventing accidental 720p GPU spend on framed editorial inset plates.
+
+def resolve_style_suffix(shot: dict[str, Any]) -> str | None:
+    """Resolve prompt style suffix respecting explicit override (including empty/None) and look preset."""
+    if "style_suffix" in shot:
+        return shot["style_suffix"]
+    return PAINTED_STYLE_SUFFIX if resolve_look(shot) == "noir_painted" else DEFAULT_STYLE_SUFFIX
+
+
+def resolve_negative_prompt(shot: dict[str, Any]) -> str:
+    """Resolve negative prompt fed into MIT NAG & diffusion pipeline."""
+    if shot.get("negative_prompt"):
+        return str(shot["negative_prompt"])
+    return PAINTED_NEG if resolve_look(shot) == "noir_painted" else DEFAULT_NEG
+
+
+def resolve_native_720p(shot: dict[str, Any]) -> bool:
+    """Smart Modal H100 cost routing: framed plates stay at 480x832 (~$0.03/shot).
+
+    For role='hero_full':
+      - look='noir_painted': renders native 720x1280 for vace_depth, vace_3d_photo, and i2v_a14b so VACE paints
+        real 720p brushstrokes directly without photo-trained ESRGAN hallucination (~$0.07/shot).
+      - look='cinema_35mm': renders native 720x1280 for i2v_a14b.
     """
     if "native_720p" in shot and shot["native_720p"] is not None:
         return bool(shot["native_720p"])
@@ -177,6 +211,8 @@ def resolve_native_720p(shot: dict[str, Any]) -> bool:
     if role != "hero_full":
         return False
     mode = str(shot.get("mode") or "i2v_a14b").strip()
+    if resolve_look(shot) == "noir_painted":
+        return mode in ("vace_depth", "vace_3d_photo", "i2v_a14b")
     return mode == "i2v_a14b"
 
 
@@ -193,29 +229,33 @@ def resolve_steps(shot: dict[str, Any]) -> int:
 
 
 def resolve_conditioning_scale(shot: dict[str, Any]) -> float:
-    """Resolve VACE depth/control conditioning scale (0.85 on vace_depth, 0.92 on vace_3d_photo)."""
+    """Resolve VACE depth/control conditioning scale (0.68 on painted vace_depth kills CAD-clean edges; 0.85 on cinema_35mm)."""
     mode = str(shot.get("mode") or "i2v_a14b").strip()
     if shot.get("conditioning_scale") is not None:
         return float(shot["conditioning_scale"])
     if mode == "vace_depth":
-        return 0.85
+        return 0.68 if resolve_look(shot) == "noir_painted" else 0.85
     if mode == "vace_3d_photo":
         return 0.92
     return 1.0
 
 
 def resolve_nag_scale(shot: dict[str, Any]) -> float:
-    """Resolve MIT Normalized Attention Guidance scale for 4-6 step CFG-free LightX2V runs (0/1 disables)."""
+    """Resolve MIT Normalized Attention Guidance scale (3.5 on noir_painted suppresses photo/CG drift without 6-step lint/oversat)."""
     mode = str(shot.get("mode") or "i2v_a14b").strip()
     if shot.get("nag_scale") is not None:
         return float(shot["nag_scale"])
-    return 4.0 if mode in ("vace_depth", "vace_matchcut", "vace_3d_photo", "i2v_a14b") else 0.0
+    if mode not in ("vace_depth", "vace_matchcut", "vace_3d_photo", "i2v_a14b"):
+        return 0.0
+    return 3.5 if resolve_look(shot) == "noir_painted" else 4.0
 
 
 def resolve_upscaler(shot: dict[str, Any]) -> str:
-    """Resolve 1080p video super-resolution engine: Apache-2.0 FlashVSR+ for hero/VACE shots, ESRGAN fast default for framed plates."""
+    """Resolve 1080p upscaler: 'bicubic' on noir_painted (zero ESRGAN/FlashVSR+ photo artifacts); FlashVSR+/ESRGAN on cinema_35mm."""
     if shot.get("upscaler") is not None:
         return str(shot["upscaler"]).strip()
+    if resolve_look(shot) == "noir_painted":
+        return "bicubic"
     mode = str(shot.get("mode") or "i2v_a14b").strip()
     role = str(shot.get("role") or "framed_plate").strip()
     if mode in ("vace_depth", "vace_matchcut", "vace_3d_photo") or role == "hero_full":
@@ -232,17 +272,21 @@ def resolve_motion_amplitude(shot: dict[str, Any]) -> float:
 
 
 def resolve_reward_lora_weight(shot: dict[str, Any]) -> float:
-    """Resolve Apache-2.0 Alibaba PAI HPS2.1/MPS aesthetic reward LoRA weight on Wan2.2-I2V-A14B."""
+    """Resolve Apache-2.0 Alibaba PAI HPS2.1/MPS aesthetic reward LoRA weight (0.0 on noir_painted to avoid photo bias)."""
     mode = str(shot.get("mode") or "i2v_a14b").strip()
     if shot.get("reward_lora_weight") is not None:
         return float(shot["reward_lora_weight"])
+    if resolve_look(shot) == "noir_painted":
+        return 0.0
     return 0.35 if mode == "i2v_a14b" else 0.0
 
 
 def resolve_refine_wan22(shot: dict[str, Any]) -> bool:
-    """Resolve zero-weight Wan2.2 Low-Noise Expert (transformer_2 + MPS LoRA) 2-step SDEdit refiner for VACE shots."""
+    """Resolve zero-weight Wan2.2 Low-Noise Expert refiner (disabled on noir_painted to prevent photographic drift)."""
     if "refine_wan22" in shot and shot["refine_wan22"] is not None:
         return bool(shot["refine_wan22"])
+    if resolve_look(shot) == "noir_painted":
+        return False
     mode = str(shot.get("mode") or "i2v_a14b").strip()
     role = str(shot.get("role") or "framed_plate").strip()
     return mode in ("vace_depth", "vace_3d_photo") and role == "hero_full"
@@ -272,6 +316,9 @@ def validate_shots(shots: list[dict[str, Any]]) -> list[str]:
         seen.add(key)
         if mode not in ALLOWED_MODES:
             errors.append(f"shots[{i}] ({key}): invalid mode {mode!r}; allowed={sorted(ALLOWED_MODES)}")
+        look = s.get("look")
+        if look is not None and str(look).strip() not in ALLOWED_LOOKS:
+            errors.append(f"shots[{i}] ({key}): invalid look {look!r}; allowed={sorted(ALLOWED_LOOKS)}")
         role = s.get("role")
         if role is not None and str(role).strip() not in ALLOWED_ROLES:
             errors.append(f"shots[{i}] ({key}): invalid role {role!r}; allowed={sorted(ALLOWED_ROLES)}")
@@ -327,9 +374,11 @@ def shot_sha256(shot: dict[str, Any], asset_hashes: list[str]) -> str:
     payload = {
         "key": shot["key"],
         "mode": mode,
+        "look": resolve_look(shot),
         "role": str(shot.get("role") or "framed_plate").strip(),
         "prompt": str(shot["prompt"]).strip(),
-        "style_suffix": shot.get("style_suffix", DEFAULT_STYLE_SUFFIX),
+        "style_suffix": resolve_style_suffix(shot),
+        "negative_prompt": resolve_negative_prompt(shot),
         "rig": shot.get("rig"),
         "photo_rig": shot.get("photo_rig"),
         "scene_spec": shot.get("scene_spec"),
@@ -347,7 +396,7 @@ def shot_sha256(shot: dict[str, Any], asset_hashes: list[str]) -> str:
         "out_frames": shot.get("out_frames"),
         "seed": int(shot.get("seed", 42)),
         "asset_hashes": asset_hashes,
-        "pipeline_ver": "rcp-v3.4-universal-photo3d-wan22refine-flashvsrplus",
+        "pipeline_ver": "rcp-v3.5-noir-painted-bicubic-720p",
     }
     return hashlib.sha256(json.dumps(payload, sort_keys=True).encode("utf-8")).hexdigest()
 
@@ -540,7 +589,8 @@ def render_batch_h100(jobs: list[dict[str, Any]]) -> dict[str, Any]:
             else:
                 pipe.enable_model_cpu_offload()
                 timings["a14b_placement"] = 0.0
-            nag_procs = _install_nag(pipe, DEFAULT_NEG) if any(float(j.get("nag_scale", 0.0)) > 1.0 for j in a14b_jobs) else []
+            active_a14b_neg: str | None = None
+            nag_procs: list[_NAGCrossAttnProcessor] = []
             timings["a14b_load_s"] = round(time.perf_counter() - tl, 1)
             print(f"[a14b] loaded Wan2.2-I2V-A14B ({'direct_cuda' if direct_vram else 'cpu_offload'}) in {timings['a14b_load_s']}s")
 
@@ -582,11 +632,15 @@ def render_batch_h100(jobs: list[dict[str, Any]]) -> dict[str, Any]:
                 else:
                     pipe.set_adapters(["high", "low"], adapter_weights=[hi_w, 1.0])
                 active_motion_amp[0] = float(j.get("motion_amplitude", 1.15))
+                neg_text = str(j.get("negative_prompt") or DEFAULT_NEG)
+                if float(j.get("nag_scale", 4.0)) > 1.0 and neg_text != active_a14b_neg:
+                    nag_procs = _install_nag(pipe, neg_text)
+                    active_a14b_neg = neg_text
                 for p in nag_procs:
                     p.nag_scale = float(j.get("nag_scale", 4.0))
                 img = ImageOps.fit(Image.open(io.BytesIO(j["hero_bytes"])).convert("RGB"), (w, h), method=Image.Resampling.LANCZOS)
                 kw: dict[str, Any] = dict(
-                    image=img, prompt=j["prompt"], negative_prompt=DEFAULT_NEG,
+                    image=img, prompt=j["prompt"], negative_prompt=neg_text,
                     height=h, width=w, num_frames=n_f, num_inference_steps=n_steps,
                     guidance_scale=1.0, guidance_scale_2=1.0,
                     generator=torch.Generator(device="cuda").manual_seed(int(j["seed"])),
@@ -620,7 +674,8 @@ def render_batch_h100(jobs: list[dict[str, Any]]) -> dict[str, Any]:
             pipe.load_lora_weights(hf_hub_download(repo_id=LIGHTX2V_VACE_REPO, filename=LIGHTX2V_VACE_FILE), adapter_name="lightx2v")
             pipe.set_adapters(["lightx2v"], adapter_weights=[1.0])
             pipe.to("cuda")
-            nag_procs = _install_nag(pipe, DEFAULT_NEG) if any(float(j.get("nag_scale", 0.0)) > 1.0 for j in vace_jobs) else []
+            active_neg: str | None = None
+            nag_procs: list[_NAGCrossAttnProcessor] = []
             timings["vace_load_s"] = round(time.perf_counter() - tl, 1)
 
             for j in vace_jobs:
@@ -629,6 +684,10 @@ def render_batch_h100(jobs: list[dict[str, Any]]) -> dict[str, Any]:
                 c_scale = float(j.get("conditioning_scale", 0.92 if j["mode"] == "vace_3d_photo" else (0.85 if j["mode"] == "vace_depth" else 1.0)))
                 n_steps = int(j.get("steps") or 6)
                 upscaler = str(j.get("upscaler") or "flashvsr_plus")
+                neg_text = str(j.get("negative_prompt") or DEFAULT_NEG)
+                if float(j.get("nag_scale", 4.0)) > 1.0 and neg_text != active_neg:
+                    nag_procs = _install_nag(pipe, neg_text)
+                    active_neg = neg_text
                 for p in nag_procs:
                     p.nag_scale = float(j.get("nag_scale", 4.0))
                 if j["mode"] == "vace_matchcut":
@@ -640,7 +699,7 @@ def render_batch_h100(jobs: list[dict[str, Any]]) -> dict[str, Any]:
                     out = pipe(
                         video=[img_a] + [gray] * (n_f - 2) + [img_b],
                         mask=[bm] + [wm] * (n_f - 2) + [bm],
-                        prompt=j["prompt"], negative_prompt=DEFAULT_NEG,
+                        prompt=j["prompt"], negative_prompt=neg_text,
                         height=h, width=w, num_frames=n_f, num_inference_steps=n_steps,
                         guidance_scale=1.0, conditioning_scale=c_scale,
                         generator=torch.Generator(device="cuda").manual_seed(int(j["seed"])),
@@ -660,7 +719,7 @@ def render_batch_h100(jobs: list[dict[str, Any]]) -> dict[str, Any]:
                     hero_ref = ImageOps.fit(Image.open(io.BytesIO(j["hero_bytes"])).convert("RGB"), (w, h), method=Image.Resampling.LANCZOS)
                     out = pipe(
                         video=w_frames, mask=m_frames, reference_images=[hero_ref],
-                        prompt=j["prompt"], negative_prompt=DEFAULT_NEG,
+                        prompt=j["prompt"], negative_prompt=neg_text,
                         height=h, width=w, num_frames=len(w_frames), num_inference_steps=n_steps,
                         guidance_scale=1.0, conditioning_scale=c_scale,
                         generator=torch.Generator(device="cuda").manual_seed(int(j["seed"])),
@@ -681,7 +740,7 @@ def render_batch_h100(jobs: list[dict[str, Any]]) -> dict[str, Any]:
                         for b in (j.get("ref_bytes") or [])
                     )
                     kw = dict(
-                        video=frames, mask=None, prompt=j["prompt"], negative_prompt=DEFAULT_NEG,
+                        video=frames, mask=None, prompt=j["prompt"], negative_prompt=neg_text,
                         height=h, width=w, num_frames=len(frames), num_inference_steps=n_steps,
                         guidance_scale=1.0, conditioning_scale=c_scale,
                         generator=torch.Generator(device="cuda").manual_seed(int(j["seed"])),
@@ -946,8 +1005,19 @@ def render_batch_h100(jobs: list[dict[str, Any]]) -> dict[str, Any]:
                 )
                 assert proc.stdin is not None
 
-                used_fvsr = False
-                if upscaler == "flashvsr_plus" and fvsr_pipe is not None:
+                used_upscaler = False
+                if upscaler == "bicubic":
+                    for rf in rife_frames:
+                        fr = rf.unsqueeze(0).cuda().float().clamp_(0.0, 1.0)
+                        sc = max(1920 / fr.shape[2], 1080 / fr.shape[3])
+                        nh, nw = int(round(fr.shape[2] * sc)), int(round(fr.shape[3] * sc))
+                        rs = F.interpolate(fr, size=(nh, nw), mode="bicubic", align_corners=False, antialias=True)
+                        y0, x0 = (nh - 1920) // 2, (nw - 1080) // 2
+                        proc.stdin.write((rs[0, :, y0 : y0 + 1920, x0 : x0 + 1080].clamp_(0.0, 1.0).permute(1, 2, 0) * 255.0).round().byte().cpu().numpy().tobytes())
+                    used_upscaler = True
+                    timings[f"upscaler_{key}"] = 0.0  # bicubic (zero photo-VSR/ESRGAN hallucination)
+                    print(f"[bicubic] {key} upscaled {len(rife_frames)}f cleanly ({w0}x{h0} -> 1080x1920)")
+                elif upscaler == "flashvsr_plus" and fvsr_pipe is not None:
                     try:
                         # Exact 9:16 128-multiple canvas (1152x2048 -> bicubic supersample to 1080x1920, 0% aspect distortion)
                         lq = torch.stack(rife_frames, dim=1).unsqueeze(0).float() * 2.0 - 1.0  # [1, 3, F, H, W] in [-1, 1]
@@ -963,7 +1033,7 @@ def render_batch_h100(jobs: list[dict[str, Any]]) -> dict[str, Any]:
                             fr = (fr.clamp(-1.0, 1.0) * 0.5 + 0.5) if is_signed else fr.clamp(0.0, 1.0)
                             rs = F.interpolate(fr, size=(1920, 1080), mode="bicubic", align_corners=False, antialias=True)
                             proc.stdin.write((rs[0].clamp(0.0, 1.0).permute(1, 2, 0) * 255.0).round().byte().cpu().numpy().tobytes())
-                        used_fvsr = True
+                        used_upscaler = True
                         timings[f"upscaler_{key}"] = 2.0  # flashvsr_plus
                         print(f"[flashvsr+] {key} upscaled {n_fv}f via 1-step RY-DMD (1152x2048 -> 1080x1920)")
                         del lq, res_fv, vid
@@ -971,7 +1041,7 @@ def render_batch_h100(jobs: list[dict[str, Any]]) -> dict[str, Any]:
                     except Exception as exc:
                         print(f"[flashvsr+] {key} runtime fallback to RealESRGAN ({exc})")
 
-                if not used_fvsr:
+                if not used_upscaler:
                     esr_m = _get_esr()
                     for rf in rife_frames:
                         sr = esr_m(rf.unsqueeze(0).cuda().half()).float().clamp_(0.0, 1.0)
@@ -1020,6 +1090,7 @@ def generate_plates(manifest_path: Path, out_dir: Path) -> dict[str, Any]:
 
     for s in shots:
         key, mode = str(s["key"]), str(s.get("mode") or "i2v_a14b")
+        look = resolve_look(s)
         paths = [
             p for p in [
                 _resolve(s.get("hero_image")), _resolve(s.get("last_image")),
@@ -1039,8 +1110,10 @@ def generate_plates(manifest_path: Path, out_dir: Path) -> dict[str, Any]:
         job: dict[str, Any] = {
             "key": key,
             "mode": mode,
+            "look": look,
             "role": str(s.get("role") or "framed_plate").strip(),
-            "prompt": build_prompt(s["prompt"], s.get("style_suffix", DEFAULT_STYLE_SUFFIX)),
+            "prompt": build_prompt(s["prompt"], resolve_style_suffix(s)),
+            "negative_prompt": resolve_negative_prompt(s),
             "native_720p": resolve_native_720p(s),
             "steps": resolve_steps(s),
             "conditioning_scale": resolve_conditioning_scale(s),
@@ -1092,7 +1165,14 @@ def generate_plates(manifest_path: Path, out_dir: Path) -> dict[str, Any]:
             if dp is None:
                 if s.get("scene_spec") is not None:
                     from scripts.scene_composer import render_composed_scene
-                    c_res = render_composed_scene(s["scene_spec"], out_dir / f"_rig_{key}", num_frames=job["frames"])
+                    is_painted = look == "noir_painted"
+                    c_res = render_composed_scene(
+                        s["scene_spec"],
+                        out_dir / f"_rig_{key}",
+                        num_frames=job["frames"],
+                        painterly_depth=is_painted,
+                        painterly_clay=is_painted,
+                    )
                     dp = Path(c_res["depth_mp4"])
                 else:
                     from scripts.blender_rigs import render_blender_rig_depth
