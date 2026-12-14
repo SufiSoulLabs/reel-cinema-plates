@@ -467,8 +467,8 @@ def test_depth_title_emulsion_soundstage_and_composite_real_ffmpeg(tmp_path: Pat
 
 def test_scene_composer_all_axes_and_real_blender_smoke(tmp_path: Path) -> None:
     assert len(ALLOWED_STAGES) == 12 and len(ALLOWED_OPENERS) == 7
-    assert len(ALLOWED_PHYSICS) == 5 and len(ALLOWED_CAMERAS) == 8
-    assert len(ALLOWED_LIGHTING_MOODS) == 4 and len(ALLOWED_KINETIC_ACCENTS) == 4
+    assert len(ALLOWED_PHYSICS) == 4 and len(ALLOWED_CAMERAS) == 8
+    assert len(ALLOWED_LIGHTING_MOODS) == 4 and len(ALLOWED_KINETIC_ACCENTS) == 3
     assert {"rain_alley", "spiral_stairwell", "attic_skylight", "night_train_car", "observatory_dome"}.issubset(ALLOWED_STAGES)
     assert "arc_push" in ALLOWED_CAMERAS
     assert "Camera_01" in EDITORIAL_CC0_PROPS
@@ -1033,6 +1033,119 @@ def test_v42_sticky_uv_opener_faceted_normals_signed_light_and_atmosphere(tmp_pa
         facet_normals=True, edge_breakup=0.25, step_cadence=2, atmosphere="dust_motes", seed=42,
     )
     assert float(np.abs(sweep[0].astype(np.float32) - sweep[-1].astype(np.float32)).mean()) > 1.5
+
+
+def test_v421_ponytail_audit_fixes(tmp_path: Path, monkeypatch) -> None:
+    import hashlib
+    import inspect
+    import math
+    import time
+    import pytest
+    from scripts.cinema_optics import _despeckle_bright_outliers
+    from scripts.composite_helpers import _read_rgb_frames
+    from scripts.editorial_bridge import build_hybrid_editorial_reel
+    from scripts.scene_composer import _camera_curve_for_spec
+    from scripts.soundstage import mix_cinema_soundtrack
+
+    # 1. Pure silence no longer crashes two-pass loudnorm (exit 222)
+    sil_wav = tmp_path / "silent_mix.wav"
+    sil_res = mix_cinema_soundtrack([], None, sil_wav, total_duration_s=1.0)
+    assert sil_wav.is_file() and sil_wav.stat().st_size > 1000
+    assert not math.isfinite(sil_res["lufs"])
+
+    # 2. Enclosed stages clamp camera waypoints strictly inside interior walls
+    for st, r_lim in (("observatory_dome", 2.56), ("spiral_stairwell", 2.26)):
+        for cam in ("push_through", "arc_push", "vertigo_dolly_zoom"):
+            pts = _camera_curve_for_spec({"stage": st, "camera": cam})["pts"]
+            assert all(math.hypot(x, y - 3.10) <= r_lim for x, y, _ in pts), f"{st}+{cam} leaked outside wall"
+    pts_sh = _camera_curve_for_spec({"stage": "vertical_shaft", "camera": "push_through"})["pts"]
+    assert all(abs(x) <= 1.86 and abs(y - 3.10) <= 1.86 for x, y, _ in pts_sh)
+
+    # 3. validate_shots() catches invalid light_event & atmosphere offline before H100 boot
+    hero = tmp_path / "hero.png"
+    Image.new("RGB", (64, 64), (40, 50, 60)).save(hero)
+    bad_errs = validate_shots([{
+        "key": "bad_v42", "mode": "i2v_a14b", "hero_image": str(hero),
+        "prompt": "test", "light_event": "moonbeam", "atmosphere": "snow",
+    }])
+    assert any("light_event" in e for e in bad_errs) and any("atmosphere" in e for e in bad_errs)
+
+    # 4. _despeckle_bright_outliers() at 1080p runs fast (<300ms steady-state vs old 2,780ms) and removes bright 1px lint specks
+    arr1080 = np.full((1920, 1080, 3), 0.15, dtype=np.float32)
+    arr1080[500, 500] = (0.95, 0.95, 0.95)
+    _despeckle_bright_outliers(arr1080, thresh=0.085)  # warm up page faults
+    t0 = time.perf_counter()
+    cleaned = _despeckle_bright_outliers(arr1080, thresh=0.085)
+    dt_ms = (time.perf_counter() - t0) * 1000.0
+    assert dt_ms < 300.0, f"1080p despeckle too slow: {dt_ms:.1f}ms"
+    assert float(cleaned[500, 500, 0]) < 0.25
+
+    # 5. editorial_bridge fails loudly on missing foley_cues WAV & keeps looping breakout mask synced
+    host_mp4 = tmp_path / "host_6f.mp4"
+    ins_mp4 = tmp_path / "ins_2f.mp4"
+    subprocess.run([
+        "ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", "color=c=0x101418:s=1080x1920:r=30",
+        "-frames:v", "6", "-c:v", "libx264", "-pix_fmt", "yuv420p", str(host_mp4),
+    ], check=True)
+    subprocess.run([
+        "ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", "color=c=0xe8d090:s=1080x1920:r=30",
+        "-frames:v", "2", "-c:v", "libx264", "-pix_fmt", "yuv420p", str(ins_mp4),
+    ], check=True)
+    with pytest.raises(FileNotFoundError, match="foley_cues"):
+        build_hybrid_editorial_reel(
+            host_mp4,
+            {"foley_cues": [{"wav": "does_not_exist.wav", "start_s": 0.0, "dur_s": 0.5}]},
+            tmp_path / "fail_out.mp4",
+        )
+    mdir = tmp_path / "loop_masks"
+    mdir.mkdir()
+    Image.new("L", (64, 112), 255).save(mdir / "vdepth_0001.png")
+    Image.new("L", (64, 112), 0).save(mdir / "vdepth_0002.png")
+    out_loop = tmp_path / "loop_out.mp4"
+    build_hybrid_editorial_reel(
+        host_mp4,
+        {"insets": [{
+            "mp4": str(ins_mp4), "start_s": 0.0, "end_s": 0.20, "target_box": [120, 420, 840, 620],
+            "breakout": True, "depth_dir": str(mdir), "depth_cutoff": 0.50, "light_spill": 0.0,
+        }]},
+        out_loop,
+    )
+    frs_out, _, _ = _read_rgb_frames(out_loop)
+    # Inset wraps every 2 frames: f0 & f2 break out bright cream above target_box (y=360); f1 & f3 stay dark host!
+    assert float(frs_out[0][350:390, 400:680].mean()) > 150.0
+    assert float(frs_out[1][350:390, 400:680].mean()) < 40.0
+    assert float(frs_out[2][350:390, 400:680].mean()) > 150.0
+    assert float(frs_out[3][350:390, 400:680].mean()) < 40.0
+
+    # 6. generate_plates resumes saved _raw_{key}.mp4 locally without re-dispatching Modal H100
+    raw_dir = tmp_path / "resume_out"
+    raw_dir.mkdir()
+    shot_r = {
+        "key": "resume_s1", "mode": "i2v_a14b", "look": "noir_painted",
+        "hero_image": str(hero), "prompt": "painted test",
+    }
+    h_r = shot_sha256(shot_r, [hashlib.sha256(hero.read_bytes()).hexdigest()[:16]])
+    _make_dummy_reel_mp4(raw_dir / "_raw_resume_s1.mp4", frames=3)
+    (raw_dir / "cinema_manifest.json").write_text(json.dumps({"_raw:resume_s1": h_r}), encoding="utf-8")
+    manifest_r = tmp_path / "resume_manifest.json"
+    manifest_r.write_text(json.dumps({"shots": [shot_r]}), encoding="utf-8")
+
+    def _boom(*args, **kwargs):
+        raise AssertionError("Should not dispatch Modal when matching _raw MP4 exists")
+
+    def _fake_finish(raw_mp4, out_mp4, shot, **kwargs):
+        out_mp4.write_bytes(raw_mp4.read_bytes())
+        return out_mp4
+
+    monkeypatch.setattr("scripts.cinema_worker._dispatch_modal_batch", _boom)
+    monkeypatch.setattr("scripts.cinema_worker.finish_noir_painted_plate", _fake_finish)
+    res_r = generate_plates(manifest_r, raw_dir)
+    assert res_r["status"] == "CACHE_HIT" and "resume_s1" in res_r["cached"]
+    assert (raw_dir / "resume_s1.mp4").is_file() and not (raw_dir / "_raw_resume_s1.mp4").exists()
+
+    # 7. render_projected_painting defaults apply_shadow_gobo to False consistently
+    assert inspect.signature(render_projected_painting).parameters["apply_shadow_gobo"].default is False
+
 
 
 

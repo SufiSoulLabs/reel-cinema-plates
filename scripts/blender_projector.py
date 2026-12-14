@@ -853,7 +853,7 @@ def render_projected_painting(
     bleed_jump_m: float = 0.22,
     feather_mask_px: float = 2.5,
     keyframe_overscans: dict[int, float] | None = None,
-    apply_shadow_gobo: bool = True,
+    apply_shadow_gobo: bool = False,
     shadow_floor: float = 0.54,
     living_mask_boxes: list[tuple[float, float, float, float]] | None = None,
     painterly_geometry: bool = False,

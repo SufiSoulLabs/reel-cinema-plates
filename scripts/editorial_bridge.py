@@ -121,10 +121,10 @@ def duck_foley_under_host_audio(
             fade_out = min(dur_s * 0.35, max(0.16, float(cue.get("tail_s", 0.35))))
             delay_ms = int(round(start_s * 1000.0))
 
-            cmd.extend(["-i", str(wp)])
+            cmd.extend(["-stream_loop", "-1", "-i", str(wp)])
             fc.append(
                 f"[{in_idx}:a]aresample=48000,aformat=channel_layouts=stereo,"
-                f"aloop=loop=-1:size=480000,atrim=0:{dur_s:.3f},asetpts=PTS-STARTPTS,"
+                f"atrim=0:{dur_s:.3f},asetpts=PTS-STARTPTS,"
                 f"afade=t=in:st=0:d={fade_in:.3f},afade=t=out:st={max(0.0, dur_s - fade_out):.3f}:d={fade_out:.3f},"
                 f"volume={gain:.3f},adelay={delay_ms}|{delay_ms},apad=whole_dur={total_duration_s:.3f},"
                 f"atrim=0:{total_duration_s:.3f}[fc{k}]"
@@ -154,33 +154,12 @@ def duck_foley_under_host_audio(
         cmd.extend(["-filter_complex", ";".join(fc), "-map", "[mix]", "-ar", "48000", "-ac", "2", str(pre)])
         subprocess.run(cmd, check=True)
 
-        p1 = subprocess.run(
-            ["ffmpeg", "-v", "info", "-i", str(pre), "-af", "loudnorm=I=-14.0:TP=-1.2:LRA=7.0:print_format=json", "-f", "null", "-"],
-            capture_output=True, text=True, check=True,
-        )
-        st = json.loads(p1.stderr[p1.stderr.rfind("{") : p1.stderr.rfind("}") + 1])
-        subprocess.run(
-            [
-                "ffmpeg", "-y", "-v", "error", "-i", str(pre),
-                "-af", (
-                    f"loudnorm=I=-14.0:TP=-1.2:LRA=7.0:linear=true:"
-                    f"measured_I={st['input_i']}:measured_LRA={st['input_lra']}:"
-                    f"measured_TP={st['input_tp']}:measured_thresh={st['input_thresh']}:"
-                    f"offset={st['target_offset']}"
-                ),
-                "-ar", "48000", "-ac", "2", str(out_wav),
-            ],
-            check=True,
-        )
-        p2 = subprocess.run(
-            ["ffmpeg", "-v", "info", "-i", str(out_wav), "-af", "loudnorm=I=-14:TP=-1.2:LRA=7:print_format=json", "-f", "null", "-"],
-            capture_output=True, text=True, check=True,
-        )
-        j2 = json.loads(p2.stderr[p2.stderr.rfind("{") : p2.stderr.rfind("}") + 1])
+        from scripts.soundstage import loudnorm_two_pass
+        stats = loudnorm_two_pass(pre, out_wav)
         return {
             "out_wav": str(out_wav),
-            "lufs": float(j2["input_i"]),
-            "true_peak_db": float(j2["input_tp"]),
+            "lufs": stats["lufs"],
+            "true_peak_db": stats["true_peak_db"],
             "foley_cues": len(foley_cues),
             "ducked": bool(host_has_audio and foley_cues),
         }
@@ -315,7 +294,8 @@ def build_hybrid_editorial_reel(
             span = max(1, f_end - f_start)
             for k, fi in enumerate(range(f_start, f_end)):
                 u = k / max(1, span - 1)
-                src_rgb = ins_frames[min(len(ins_frames) - 1, k % len(ins_frames))]
+                src_idx = k % len(ins_frames)
+                src_rgb = ins_frames[src_idx]
                 sc = max(ew / float(W), eh / float(H)) * (1.0 + 0.03 * u)
                 rw, rh = max(ew, int(round(W * sc))), max(eh, int(round(H * sc)))
                 x0, y0 = (rw - ew) // 2, int(round((rh - eh) * 0.44))
@@ -334,7 +314,8 @@ def build_hybrid_editorial_reel(
                     canvas = np.asarray(imc, dtype=np.uint8).copy()
 
                 if do_breakout and mask_frames:
-                    mf = u * (len(mask_frames) - 1)
+                    u_m = src_idx / max(1, len(ins_frames) - 1)
+                    mf = u_m * (len(mask_frames) - 1)
                     m0, m1 = min(len(mask_frames) - 1, int(mf)), min(len(mask_frames) - 1, int(mf) + 1)
                     raw_m = mask_frames[m0] * (1.0 - (mf - m0)) + mask_frames[m1] * (mf - m0)
                     m_res = np.asarray(
@@ -357,13 +338,14 @@ def build_hybrid_editorial_reel(
                         canvas[ey0:ey1, ex0:ex1] = np.clip(roi * (1.0 - a3) + p_exp.astype(np.float32) * a3, 0, 255).astype(np.uint8)
                 host_frames[fi] = canvas
 
-        # 3) Mix auto-ducked J-cut MMAudio hook Foley under host narration
+        # 3) Mix auto-ducked J-cut CC0 SFX cues under host narration
         total_dur_s = n_total / float(FPS)
-        foley_cues = [
-            {**c, "wav": str(_res(c["wav"]))}
-            for c in (spec.get("foley_cues") or [])
-            if _res(c.get("wav")) and _res(c.get("wav")).is_file()
-        ]
+        foley_cues: list[dict[str, Any]] = []
+        for c in spec.get("foley_cues") or []:
+            wp = _res(c.get("wav"))
+            if wp is None or not wp.is_file():
+                raise FileNotFoundError(f"Missing foley_cues WAV: {wp or c.get('wav')!r}")
+            foley_cues.append({**c, "wav": str(wp)})
         audio_src = host_audio if (host_audio and host_audio.is_file()) else host_video
         master_wav = tmp / "bridge_audio.wav"
         mix_info = duck_foley_under_host_audio(

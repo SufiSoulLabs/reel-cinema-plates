@@ -52,9 +52,6 @@ def predict_depth_frame(sess, rgb_u8: np.ndarray, *, infer_size: int = 392) -> n
     return np.asarray(Image.fromarray(d, mode="F").resize((w, h), Image.Resampling.BILINEAR), dtype=np.float32)
 
 
-# Backward-compatible private aliases used by photo_3d_cam.py
-_load_depth_session = load_depth_session
-_predict_depth_frame = predict_depth_frame
 
 
 def temporal_smooth_depths(depths: list[np.ndarray], *, alpha: float = 0.38) -> list[np.ndarray]:

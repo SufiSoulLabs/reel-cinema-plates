@@ -50,7 +50,6 @@ ALLOWED_OPENERS = frozenset({
 ALLOWED_PHYSICS = frozenset({
     "static",
     "rotate",
-    "swing_open",
     "rigidbody_freeze",
     "orbit_ring",
 })
@@ -74,7 +73,6 @@ ALLOWED_KINETIC_ACCENTS = frozenset({
     "none",
     "swaying_lamp",
     "drifting_slats",
-    "opening_shutter",
 })
 ALLOWED_LIVING_ZONE_KINDS = frozenset({
     "flame_core",
@@ -126,15 +124,39 @@ def validate_scene_spec(spec: dict[str, Any]) -> list[str]:
     return errs
 
 
+def _clamp_pts_for_stage(stage: str, pts: list[tuple[float, float, float]], hy: float) -> list[tuple[float, float, float]]:
+    """Keep camera waypoints strictly inside closed cylindrical/shaft stages so walls never block the lens."""
+    if stage == "observatory_dome":
+        r_max = 2.55  # interior dome ribs sit at r=2.95m around (0, hy)
+    elif stage == "spiral_stairwell":
+        r_max = 2.25  # circular stone walls sit at r=2.75m around (0, hy)
+    elif stage == "vertical_shaft":
+        half = 1.85   # 4 shaft walls sit at ±2.20m around (0, hy)
+        return [(max(-half, min(half, x)), max(hy - half, min(hy + half, y)), z) for x, y, z in pts]
+    else:
+        return pts
+    clamped: list[tuple[float, float, float]] = []
+    for x, y, z in pts:
+        dy = y - hy
+        r = math.hypot(x, dy)
+        if r > r_max:
+            sc = r_max / r
+            clamped.append((x * sc, hy + dy * sc, z))
+        else:
+            clamped.append((x, y, z))
+    return clamped
+
+
 def _camera_curve_for_spec(spec: dict[str, Any]) -> dict[str, Any]:
     """PACE-style bounding-box camera solver (arXiv:2609.19853): frames any hero target cleanly."""
+    stage = str(spec.get("stage", "corridor")).strip()
     cam = str(spec.get("camera", "push_through")).strip()
     hx, hy, hz = [float(v) for v in spec.get("hero_pos", (0.0, 3.10, 1.06))]
     hero_h = max(0.18, float(spec.get("hero_height_m", 0.42)))
     standoff = max(0.65, min(2.2, hero_h * 2.45))
 
     if cam == "push_through":
-        return {
+        cfg = {
             "lens": float(spec.get("lens", 24.0)),
             "lens_end": float(spec.get("lens_end", 32.0)),
             "vertigo_lock": False,
@@ -152,8 +174,8 @@ def _camera_curve_for_spec(spec: dict[str, Any]) -> dict[str, Any]:
             "tgt_start": (hx, hy - 0.65, hz + 0.08),
             "tgt_end": (hx, hy, hz),
         }
-    if cam == "arc_push":
-        return {
+    elif cam == "arc_push":
+        cfg = {
             "lens": float(spec.get("lens", 24.0)),
             "lens_end": float(spec.get("lens_end", 31.0)),
             "vertigo_lock": False,
@@ -171,8 +193,8 @@ def _camera_curve_for_spec(spec: dict[str, Any]) -> dict[str, Any]:
             "tgt_start": (hx - 0.06, hy - 0.55, hz + 0.06),
             "tgt_end": (hx, hy, hz),
         }
-    if cam == "probe_slalom":
-        return {
+    elif cam == "probe_slalom":
+        cfg = {
             "lens": float(spec.get("lens", 22.0)),
             "lens_end": float(spec.get("lens_end", 28.0)),
             "vertigo_lock": False,
@@ -190,8 +212,8 @@ def _camera_curve_for_spec(spec: dict[str, Any]) -> dict[str, Any]:
             "tgt_start": (hx, hy - 0.50, hz),
             "tgt_end": (hx, hy, hz),
         }
-    if cam == "vertigo_dolly_zoom":
-        return {
+    elif cam == "vertigo_dolly_zoom":
+        cfg = {
             "lens": float(spec.get("lens", 24.0)),
             "lens_end": float(spec.get("lens_end", 72.0)),
             "vertigo_lock": True,
@@ -209,11 +231,11 @@ def _camera_curve_for_spec(spec: dict[str, Any]) -> dict[str, Any]:
             "tgt_start": (hx, hy, hz),
             "tgt_end": (hx, hy, hz),
         }
-    if cam == "bullet_orbit_180":
+    elif cam == "bullet_orbit_180":
         r = max(1.15, standoff * 1.25)
         angles = [math.radians(-145 + i * 36.0) for i in range(6)]
         pts = [(hx + r * math.sin(a), hy - r * math.cos(a), hz + 0.12 + 0.06 * math.sin(i)) for i, a in enumerate(angles)]
-        return {
+        cfg = {
             "lens": float(spec.get("lens", 35.0)),
             "lens_end": float(spec.get("lens_end", 38.0)),
             "vertigo_lock": False,
@@ -224,8 +246,8 @@ def _camera_curve_for_spec(spec: dict[str, Any]) -> dict[str, Any]:
             "tgt_start": (hx, hy, hz),
             "tgt_end": (hx, hy, hz),
         }
-    if cam == "cinebot_plunge":
-        return {
+    elif cam == "cinebot_plunge":
+        cfg = {
             "lens": float(spec.get("lens", 26.0)),
             "lens_end": float(spec.get("lens_end", 36.0)),
             "vertigo_lock": False,
@@ -243,8 +265,8 @@ def _camera_curve_for_spec(spec: dict[str, Any]) -> dict[str, Any]:
             "tgt_start": (hx, hy, hz - 0.05),
             "tgt_end": (hx, hy, hz),
         }
-    if cam == "crane_rise":
-        return {
+    elif cam == "crane_rise":
+        cfg = {
             "lens": float(spec.get("lens", 28.0)),
             "lens_end": float(spec.get("lens_end", 24.0)),
             "vertigo_lock": False,
@@ -262,25 +284,27 @@ def _camera_curve_for_spec(spec: dict[str, Any]) -> dict[str, Any]:
             "tgt_start": (hx, hy, hz),
             "tgt_end": (hx, hy + 0.35, hz + 0.08),
         }
-    # whip_reveal
-    return {
-        "lens": float(spec.get("lens", 24.0)),
-        "lens_end": float(spec.get("lens_end", 35.0)),
-        "vertigo_lock": False,
-        "bank_deg": float(spec.get("bank_deg", 7.0)),
-        "mist_start": 0.14,
-        "mist_depth": 11.0,
-        "pts": [
-            (hx - 1.45, hy - 2.20, hz + 0.14),
-            (hx - 0.85, hy - 1.75, hz + 0.12),
-            (hx - 0.25, hy - 1.40, hz + 0.08),
-            (hx + 0.12, hy - standoff * 1.18, hz + 0.05),
-            (hx + 0.04, hy - standoff * 0.98, hz + 0.03),
-            (hx, hy - standoff * 0.88, hz + 0.02),
-        ],
-        "tgt_start": (hx - 0.90, hy + 0.60, hz + 0.15),
-        "tgt_end": (hx, hy, hz),
-    }
+    else:  # whip_reveal
+        cfg = {
+            "lens": float(spec.get("lens", 24.0)),
+            "lens_end": float(spec.get("lens_end", 35.0)),
+            "vertigo_lock": False,
+            "bank_deg": float(spec.get("bank_deg", 7.0)),
+            "mist_start": 0.14,
+            "mist_depth": 11.0,
+            "pts": [
+                (hx - 1.45, hy - 2.20, hz + 0.14),
+                (hx - 0.85, hy - 1.75, hz + 0.12),
+                (hx - 0.25, hy - 1.40, hz + 0.08),
+                (hx + 0.12, hy - standoff * 1.18, hz + 0.05),
+                (hx + 0.04, hy - standoff * 0.98, hz + 0.03),
+                (hx, hy - standoff * 0.88, hz + 0.02),
+            ],
+            "tgt_start": (hx - 0.90, hy + 0.60, hz + 0.15),
+            "tgt_end": (hx, hy, hz),
+        }
+    cfg["pts"] = _clamp_pts_for_stage(stage, cfg["pts"], hy)
+    return cfg
 
 
 def _eval_spec_pos_tgt(spec: dict[str, Any], t: float) -> tuple[np.ndarray, np.ndarray, float]:

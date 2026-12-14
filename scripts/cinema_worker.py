@@ -376,6 +376,17 @@ def validate_shots(shots: list[dict[str, Any]]) -> list[str]:
         rs = s.get("refine_strength")
         if rs is not None and (not isinstance(rs, (int, float)) or not (0.12 <= float(rs) <= 0.50)):
             errors.append(f"shots[{i}] ({key}): refine_strength must be in [0.12, 0.50], got {rs!r}")
+        if s.get("light_event") is not None or s.get("atmosphere") is not None:
+            root = Path(__file__).resolve().parent.parent
+            if str(root) not in sys.path:
+                sys.path.insert(0, str(root))
+            from scripts.cinema_optics import ALLOWED_PAINTED_ATMOSPHERES, ALLOWED_PAINTED_LIGHT_EVENTS
+            le = s.get("light_event")
+            if le is not None and str(le).strip() not in ALLOWED_PAINTED_LIGHT_EVENTS:
+                errors.append(f"shots[{i}] ({key}): invalid light_event {le!r}; allowed={sorted(ALLOWED_PAINTED_LIGHT_EVENTS)}")
+            atm = s.get("atmosphere")
+            if atm is not None and str(atm).strip() not in ALLOWED_PAINTED_ATMOSPHERES:
+                errors.append(f"shots[{i}] ({key}): invalid atmosphere {atm!r}; allowed={sorted(ALLOWED_PAINTED_ATMOSPHERES)}")
         if not str(s.get("prompt") or "").strip():
             errors.append(f"shots[{i}] ({key}): non-empty prompt required")
         rig = s.get("rig")
@@ -915,9 +926,8 @@ def _run_batch_h100_impl(jobs: list[dict[str, Any]]) -> dict[str, Any]:
                     if hasattr(pipe_r.vae, "enable_tiling"):
                         pipe_r.vae.enable_tiling()
                     pipe_r.to("cuda")
-                    pipe_r.transformer_2 = None  # prevent double-attaching NAG or double-moving same module
-                    nag_r = _install_nag(pipe_r, DEFAULT_NEG)
-                    pipe_r.transformer_2 = pipe_r.transformer
+                    active_ref_neg: str | None = None
+                    nag_r: list[_NAGCrossAttnProcessor] = []
                     timings["wan22_refine_load_s"] = round(time.perf_counter() - tr_load, 1)
                     print(f"[wan22_refine] loaded Low-Noise Expert transformer_2 (mps={has_mps}) in {timings['wan22_refine_load_s']}s")
 
@@ -932,6 +942,12 @@ def _run_batch_h100_impl(jobs: list[dict[str, Any]]) -> dict[str, Any]:
                             h, w = frs[0].shape[0], frs[0].shape[1]
                             n_f = len(frs)
                             sigma_0 = max(0.12, min(0.50, float(j.get("refine_strength", 0.28))))
+                            neg_text_r = str(j.get("negative_prompt") or DEFAULT_NEG)
+                            if float(j.get("nag_scale", 4.0)) > 1.0 and neg_text_r != active_ref_neg:
+                                pipe_r.transformer_2 = None
+                                nag_r = _install_nag(pipe_r, neg_text_r)
+                                pipe_r.transformer_2 = pipe_r.transformer
+                                active_ref_neg = neg_text_r
                             for p in nag_r:
                                 p.nag_scale = float(j.get("nag_scale", 4.0))
 
@@ -1018,7 +1034,7 @@ def _run_batch_h100_impl(jobs: list[dict[str, Any]]) -> dict[str, Any]:
                 w, h, n_f = 704, 1280, ((int(j["frames"]) - 1) // 4) * 4 + 1
                 img = ImageOps.fit(Image.open(io.BytesIO(j["hero_bytes"])).convert("RGB"), (w, h), method=Image.Resampling.LANCZOS)
                 out = pipe(
-                    image=img, prompt=j["prompt"], negative_prompt=DEFAULT_NEG,
+                    image=img, prompt=j["prompt"], negative_prompt=str(j.get("negative_prompt") or DEFAULT_NEG),
                     height=h, width=w, num_frames=n_f, num_inference_steps=20, guidance_scale=5.0,
                     generator=torch.Generator(device="cuda").manual_seed(int(j["seed"])),
                 ).frames[0]
@@ -1394,6 +1410,28 @@ def generate_plates(manifest_path: Path, out_dir: Path) -> dict[str, Any]:
             cached.append(key)
             continue
 
+        # Resume local painted finish if a previous run already saved matching raw Modal bytes ($0.00 GPU!)
+        raw_resume = out_dir / f"_raw_{key}.mp4"
+        if resolve_painted_finish(s) and cache.get(f"_raw:{key}") == h and raw_resume.is_file():
+            r_dir = _resolve(s.get("rig_dir"))
+            if r_dir is None:
+                pr_cand = _resolve(s.get("projected_rgb_mp4"))
+                for cand in (pr_cand.parent if pr_cand else None, out_dir / f"_proj_{key}", out_dir / f"_rig_{key}"):
+                    if cand is not None and any(cand.glob("depth_*.png")):
+                        r_dir = cand
+                        break
+            z_cand = out_dir / f"_photo3d_{key}" / f"{s.get('photo_rig') or 'dolly_push_3d'}_z_maps.npy"
+            finish_noir_painted_plate(
+                raw_resume, out_dir / f"{key}.mp4", s,
+                rig_dir=r_dir, z_maps_npy=z_cand if z_cand.is_file() else None, work_dir=out_dir,
+            )
+            raw_resume.unlink(missing_ok=True)
+            cache.pop(f"_raw:{key}", None)
+            cache[key] = h
+            mf_path.write_text(json.dumps(cache, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+            cached.append(key)
+            continue
+
         shot_rig_dir: Path | None = _resolve(s.get("rig_dir"))
         shot_z_npy: Path | None = None
 
@@ -1563,10 +1601,12 @@ def generate_plates(manifest_path: Path, out_dir: Path) -> dict[str, Any]:
         if resolve_painted_finish(s_meta):
             raw_mp4 = out_dir / f"_raw_{key}.mp4"
             raw_mp4.write_bytes(mp4_bytes)
+            cache[f"_raw:{key}"] = hashes[key]
             raw_paths[key] = raw_mp4
         else:
             (out_dir / f"{key}.mp4").write_bytes(mp4_bytes)
             cache[key] = hashes[key]
+    mf_path.write_text(json.dumps(cache, indent=2, sort_keys=True) + "\n", encoding="utf-8")
 
     finished_painted: list[str] = []
     for key, raw_mp4 in raw_paths.items():
@@ -1575,6 +1615,7 @@ def generate_plates(manifest_path: Path, out_dir: Path) -> dict[str, Any]:
         finish_noir_painted_plate(raw_mp4, dst_mp4, s_meta, rig_dir=r_dir, z_maps_npy=z_npy, work_dir=out_dir)
         raw_mp4.unlink(missing_ok=True)
         finished_painted.append(key)
+        cache.pop(f"_raw:{key}", None)
         cache[key] = hashes[key]
         mf_path.write_text(json.dumps(cache, indent=2, sort_keys=True) + "\n", encoding="utf-8")
 

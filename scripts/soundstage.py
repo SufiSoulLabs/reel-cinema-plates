@@ -84,6 +84,46 @@ def render_score(
     return {"wav_bytes": wav_bytes, "elapsed_s": round(time.perf_counter() - t0, 2)}
 
 
+def loudnorm_two_pass(pre_wav: Path, out_wav: Path) -> dict[str, float]:
+    """Two-pass EBU R128 loudnorm (-14.0 LUFS / -1.2 dBTP); skips pass 2 cleanly on pure silence."""
+    import math
+    import shutil
+
+    p1 = subprocess.run(
+        ["ffmpeg", "-v", "info", "-i", str(pre_wav), "-af", "loudnorm=I=-14.0:TP=-1.2:LRA=7.0:print_format=json", "-f", "null", "-"],
+        capture_output=True, text=True, check=True,
+    )
+    st = json.loads(p1.stderr[p1.stderr.rfind("{") : p1.stderr.rfind("}") + 1])
+    in_i = float(st["input_i"])
+    if not math.isfinite(in_i) or in_i <= -90.0:
+        shutil.copyfile(pre_wav, out_wav)
+        return {"lufs": float("-inf"), "true_peak_db": float("-inf"), "lra": 0.0}
+
+    subprocess.run(
+        [
+            "ffmpeg", "-y", "-v", "error", "-i", str(pre_wav),
+            "-af", (
+                f"loudnorm=I=-14.0:TP=-1.2:LRA=7.0:linear=true:"
+                f"measured_I={st['input_i']}:measured_LRA={st['input_lra']}:"
+                f"measured_TP={st['input_tp']}:measured_thresh={st['input_thresh']}:"
+                f"offset={st['target_offset']}"
+            ),
+            "-ar", "48000", "-ac", "2", str(out_wav),
+        ],
+        check=True,
+    )
+    p2 = subprocess.run(
+        ["ffmpeg", "-v", "info", "-i", str(out_wav), "-af", "loudnorm=I=-14:TP=-1.2:LRA=7:print_format=json", "-f", "null", "-"],
+        capture_output=True, text=True, check=True,
+    )
+    j2 = json.loads(p2.stderr[p2.stderr.rfind("{") : p2.stderr.rfind("}") + 1])
+    return {
+        "lufs": float(j2["input_i"]),
+        "true_peak_db": float(j2["input_tp"]),
+        "lra": float(j2["input_lra"]),
+    }
+
+
 def mix_cinema_soundtrack(
     foley_segments: list[tuple[Path, float] | dict[str, Any]],
     score_wav: Path | None,
@@ -137,10 +177,10 @@ def mix_cinema_soundtrack(
             fade_out = min(aud_dur * 0.35, max(crossfade_s, tail_s))
             delay_ms = int(round(aud_start * 1000.0))
 
-            cmd.extend(["-i", str(wp)])
+            cmd.extend(["-stream_loop", "-1", "-i", str(wp)])
             fc.append(
                 f"[{idx}:a]aresample=48000,aformat=channel_layouts=stereo,"
-                f"aloop=loop=-1:size=480000,atrim=0:{aud_dur:.3f},asetpts=PTS-STARTPTS,"
+                f"atrim=0:{aud_dur:.3f},asetpts=PTS-STARTPTS,"
                 f"afade=t=in:st=0:d={fade_in:.3f},"
                 f"afade=t=out:st={max(0.0, aud_dur - fade_out):.3f}:d={fade_out:.3f},"
                 f"volume={seg_gain:.3f},adelay={delay_ms}|{delay_ms},apad=whole_dur={total_duration_s:.3f},"
@@ -176,34 +216,12 @@ def mix_cinema_soundtrack(
         cmd.extend(["-filter_complex", ";".join(fc), "-map", "[mix]", "-ar", "48000", "-ac", "2", str(pre)])
         subprocess.run(cmd, check=True)
 
-        p1 = subprocess.run(
-            ["ffmpeg", "-v", "info", "-i", str(pre), "-af", "loudnorm=I=-14.0:TP=-1.2:LRA=7.0:print_format=json", "-f", "null", "-"],
-            capture_output=True, text=True, check=True,
-        )
-        st = json.loads(p1.stderr[p1.stderr.rfind("{") : p1.stderr.rfind("}") + 1])
-        subprocess.run(
-            [
-                "ffmpeg", "-y", "-v", "error", "-i", str(pre),
-                "-af", (
-                    f"loudnorm=I=-14.0:TP=-1.2:LRA=7.0:linear=true:"
-                    f"measured_I={st['input_i']}:measured_LRA={st['input_lra']}:"
-                    f"measured_TP={st['input_tp']}:measured_thresh={st['input_thresh']}:"
-                    f"offset={st['target_offset']}"
-                ),
-                "-ar", "48000", "-ac", "2", str(out_wav),
-            ],
-            check=True,
-        )
-        p2 = subprocess.run(
-            ["ffmpeg", "-v", "info", "-i", str(out_wav), "-af", "loudnorm=I=-14:TP=-1.2:LRA=7:print_format=json", "-f", "null", "-"],
-            capture_output=True, text=True, check=True,
-        )
-        j2 = json.loads(p2.stderr[p2.stderr.rfind("{") : p2.stderr.rfind("}") + 1])
+        stats = loudnorm_two_pass(pre, out_wav)
         return {
             "out_wav": str(out_wav),
-            "lufs": float(j2["input_i"]),
-            "true_peak_db": float(j2["input_tp"]),
-            "lra": float(j2["input_lra"]),
+            "lufs": stats["lufs"],
+            "true_peak_db": stats["true_peak_db"],
+            "lra": stats["lra"],
             "j_l_cuts": j_l_cuts,
         }
 
