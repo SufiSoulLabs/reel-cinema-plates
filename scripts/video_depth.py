@@ -31,6 +31,32 @@ def ensure_depth_onnx(cache_path: Path = DEFAULT_CACHE) -> Path:
     return cache_path
 
 
+def load_depth_session(onnx_path: Path = DEFAULT_CACHE):
+    """Load cached Apache-2.0 Depth-Anything-V2-Small INT8 ONNX session on local CPU."""
+    import onnxruntime as ort
+
+    model_file = ensure_depth_onnx(onnx_path)
+    return ort.InferenceSession(str(model_file), providers=["CPUExecutionProvider"])
+
+
+def predict_depth_frame(sess, rgb_u8: np.ndarray, *, infer_size: int = 392) -> np.ndarray:
+    """Predict raw relative inverse depth (higher = nearer) for a single HxWx3 uint8 RGB frame."""
+    h, w = rgb_u8.shape[:2]
+    sz = max(140, (int(infer_size) // 14) * 14)
+    in_name = sess.get_inputs()[0].name
+    im = Image.fromarray(np.asarray(rgb_u8, dtype=np.uint8)).resize((sz, sz), Image.Resampling.BILINEAR)
+    arr = np.asarray(im, dtype=np.float32) / 255.0
+    inp = (arr.transpose(2, 0, 1)[None, ...] - IMAGENET_MEAN) / IMAGENET_STD
+    pred = sess.run(None, {in_name: inp})[0]
+    d = np.squeeze(pred).astype(np.float32)
+    return np.asarray(Image.fromarray(d, mode="F").resize((w, h), Image.Resampling.BILINEAR), dtype=np.float32)
+
+
+# Backward-compatible private aliases used by photo_3d_cam.py
+_load_depth_session = load_depth_session
+_predict_depth_frame = predict_depth_frame
+
+
 def temporal_smooth_depths(depths: list[np.ndarray], *, alpha: float = 0.38) -> list[np.ndarray]:
     """Apply zero-phase forward+backward exponential moving average to eliminate inter-frame matte flicker."""
     if len(depths) <= 1:
@@ -59,13 +85,7 @@ def extract_video_depth_maps(
     Returns the sorted list of saved depth PNG paths (matching every source frame via linear interpolation
     across sample_stride for blazingly fast CPU execution: ~120 frames in ~8-12s at $0.00!).
     """
-    import onnxruntime as ort
-
-    # Ensure infer_size is a multiple of 14 (ViT-Small patch size)
-    sz = max(140, (int(infer_size) // 14) * 14)
-    model_file = ensure_depth_onnx(onnx_path)
-    sess = ort.InferenceSession(str(model_file), providers=["CPUExecutionProvider"])
-    in_name = sess.get_inputs()[0].name
+    sess = load_depth_session(onnx_path)
 
     # Decode source frames cleanly at modest working resolution (360x640) for fast CPU preprocessing
     dw, dh = 360, 640
@@ -87,13 +107,7 @@ def extract_video_depth_maps(
     raw_key_depths: dict[int, np.ndarray] = {}
 
     for idx in key_idxs:
-        im = Image.fromarray(frames[idx]).resize((sz, sz), Image.Resampling.BILINEAR)
-        arr = np.asarray(im, dtype=np.float32) / 255.0
-        inp = (arr.transpose(2, 0, 1)[None, ...] - IMAGENET_MEAN) / IMAGENET_STD
-        pred = sess.run(None, {in_name: inp})[0]
-        d = np.squeeze(pred).astype(np.float32)
-        d_resized = np.asarray(Image.fromarray(d).resize((dw, dh), Image.Resampling.BILINEAR), dtype=np.float32)
-        raw_key_depths[idx] = d_resized
+        raw_key_depths[idx] = predict_depth_frame(sess, frames[idx], infer_size=infer_size)
 
     # Global robust percentile normalization across the whole shot so depth cutoff stays locked!
     all_vals = np.concatenate([d.ravel()[::8] for d in raw_key_depths.values()])

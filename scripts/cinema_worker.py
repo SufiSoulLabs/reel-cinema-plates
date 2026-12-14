@@ -254,6 +254,21 @@ def resolve_nag_scale(shot: dict[str, Any]) -> float:
     return 3.5 if resolve_look(shot) == "noir_painted" else 4.0
 
 
+def resolve_painted_finish(shot: dict[str, Any]) -> bool:
+    """Auto-apply $0.00 CPU apply_painted_canvas_finish() after Modal render for all look='noir_painted' shots."""
+    if "painted_finish" in shot and shot["painted_finish"] is not None:
+        return bool(shot["painted_finish"])
+    return resolve_look(shot) == "noir_painted"
+
+
+def resolve_brush_strength(shot: dict[str, Any]) -> float:
+    """Mode-aware Kuwahara gouache strength: 0.0 on vace_3d_project (preserves projected brushwork) vs 0.42 on depth/I2V."""
+    if shot.get("brush_strength") is not None:
+        return max(0.0, min(0.85, float(shot["brush_strength"])))
+    mode = str(shot.get("mode") or "i2v_a14b").strip()
+    return 0.0 if mode == "vace_3d_project" else 0.42
+
+
 def resolve_upscaler(shot: dict[str, Any]) -> str:
     """Resolve 1080p upscaler: 'bicubic' on noir_painted (zero ESRGAN/FlashVSR+ photo artifacts); FlashVSR+/ESRGAN on cinema_35mm."""
     if shot.get("upscaler") is not None:
@@ -424,6 +439,8 @@ def shot_sha256(shot: dict[str, Any], asset_hashes: list[str]) -> str:
         "steps": resolve_steps(shot),
         "conditioning_scale": resolve_conditioning_scale(shot),
         "nag_scale": resolve_nag_scale(shot),
+        "painted_finish": resolve_painted_finish(shot),
+        "brush_strength": resolve_brush_strength(shot) if resolve_painted_finish(shot) else 0.0,
         "upscaler": resolve_upscaler(shot),
         "motion_amplitude": resolve_motion_amplitude(shot),
         "reward_lora_weight": resolve_reward_lora_weight(shot),
@@ -434,7 +451,7 @@ def shot_sha256(shot: dict[str, Any], asset_hashes: list[str]) -> str:
         "out_frames": shot.get("out_frames"),
         "seed": int(shot.get("seed", 42)),
         "asset_hashes": asset_hashes,
-        "pipeline_ver": "rcp-v4.0-3d-projected-living-painting",
+        "pipeline_ver": "rcp-v4.0.1-16bit-painted-finish",
     }
     return hashlib.sha256(json.dumps(payload, sort_keys=True).encode("utf-8")).hexdigest()
 
@@ -444,7 +461,7 @@ def build_prompt(prompt: str, style_suffix: str | None = DEFAULT_STYLE_SUFFIX) -
     return f"{clean}.{style_suffix}" if style_suffix else f"{clean}."
 
 
-@app.function(
+@app.cls(
     image=cinema_gpu_image,
     gpu="H100",
     timeout=1200,
@@ -453,8 +470,31 @@ def build_prompt(prompt: str, style_suffix: str | None = DEFAULT_STYLE_SUFFIX) -
     enable_memory_snapshot=True,
     volumes={CACHE_MOUNT: model_cache},
 )
-def render_batch_h100(jobs: list[dict[str, Any]]) -> dict[str, Any]:
-    """Run all VACE + Wan2.2-I2V-A14B (MIT NAG + direct-VRAM 480p fast path) + RIFE 30fps + RealESRGAN 1080p in 1 GPU boot."""
+class CinemaH100Worker:
+    """Memory-snapshotted H100 worker (deploy once via `modal deploy scripts/cinema_worker.py` to activate CPU snapshots)."""
+
+    @modal.enter(snap=True)
+    def _snapshot_imports(self) -> None:
+        """Pre-import heavy Python/PyTorch/Diffusers/Spandrel runtime BEFORE Modal takes the CPU memory snapshot."""
+        import imageio.v3  # noqa: F401
+        import numpy  # noqa: F401
+        import spandrel  # noqa: F401
+        import torch  # noqa: F401
+        import torch.nn.functional  # noqa: F401
+        from diffusers import AutoencoderKLWan, WanImageToVideoPipeline, WanVACEPipeline  # noqa: F401
+        from diffusers.schedulers.scheduling_unipc_multistep import UniPCMultistepScheduler  # noqa: F401
+        from huggingface_hub import hf_hub_download  # noqa: F401
+        from PIL import Image, ImageOps  # noqa: F401
+
+        self._snapshotted = True
+
+    @modal.method()
+    def render_batch(self, jobs: list[dict[str, Any]]) -> dict[str, Any]:
+        return _run_batch_h100_impl(jobs)
+
+
+def _run_batch_h100_impl(jobs: list[dict[str, Any]]) -> dict[str, Any]:
+    """Run all VACE + Wan2.2-I2V-A14B (MIT NAG + direct-VRAM 480p fast path) + RIFE 30fps + upscaler in 1 GPU boot."""
     import gc, subprocess, tempfile, types, urllib.request, zipfile
     import imageio.v3 as iio
     import numpy as np
@@ -1145,8 +1185,150 @@ def render_batch_h100(jobs: list[dict[str, Any]]) -> dict[str, Any]:
     return {"clips": clips_out, "timings": timings, "elapsed_s": round(time.perf_counter() - t0, 2)}
 
 
+def finish_noir_painted_plate(
+    raw_mp4: Path,
+    out_mp4: Path,
+    shot: dict[str, Any],
+    *,
+    rig_dir: Path | None = None,
+    z_maps_npy: Path | None = None,
+    work_dir: Path | None = None,
+) -> Path:
+    """Apply $0.00 local CPU `apply_painted_canvas_finish()` to any rendered `look='noir_painted'` MP4 plate."""
+    import subprocess
+    import numpy as np
+    from PIL import Image
+
+    root = Path(__file__).resolve().parent.parent
+    if str(root) not in sys.path:
+        sys.path.insert(0, str(root))
+    from scripts.blender_rigs import eval_rig_mist_bounds
+    from scripts.cinema_optics import apply_painted_canvas_finish, load_rig_depth_meters, load_rig_normals
+    from scripts.composite_helpers import probe_reel_mp4
+    from scripts.scene_composer import eval_spec_mist_bounds
+
+    info = probe_reel_mp4(raw_mp4)
+    w, h = int(info["width"]), int(info["height"])
+    raw_bytes = subprocess.check_output(
+        ["ffmpeg", "-v", "error", "-i", str(raw_mp4), "-f", "rawvideo", "-pix_fmt", "rgb24", "-"]
+    )
+    frame_sz = w * h * 3
+    n = len(raw_bytes) // frame_sz
+    if n <= 0:
+        raise RuntimeError(f"Decoded 0 frames from {raw_mp4}")
+    frames = [
+        np.frombuffer(raw_bytes[i * frame_sz : (i + 1) * frame_sz], dtype=np.uint8).reshape((h, w, 3)).copy()
+        for i in range(n)
+    ]
+
+    z_maps: list[np.ndarray] | None = None
+    n_maps: list[np.ndarray] | None = None
+
+    if rig_dir is not None and any(rig_dir.glob("depth_*.png")):
+        if shot.get("scene_spec") is not None:
+            ms, md = eval_spec_mist_bounds(shot["scene_spec"])
+        elif shot.get("rig"):
+            ms, md = eval_rig_mist_bounds(str(shot["rig"]))
+        else:
+            ms, md = 0.14, 11.0
+        z_maps = load_rig_depth_meters(rig_dir, ms, md, target_n=n, target_size=(w, h))
+        if any(rig_dir.glob("normal_*.png")):
+            n_maps = load_rig_normals(rig_dir, target_n=n, target_size=(w, h))
+    elif z_maps_npy is not None and z_maps_npy.is_file():
+        z_src = np.load(str(z_maps_npy))
+        n_src = len(z_src)
+        z_maps = []
+        for k in range(n):
+            pos = (k / max(1, n - 1)) * (n_src - 1)
+            i0 = min(n_src - 1, int(pos))
+            i1 = min(n_src - 1, i0 + 1)
+            frac = pos - i0
+            zb = z_src[i0].astype(np.float32) * (1.0 - frac) + z_src[i1].astype(np.float32) * frac
+            z_maps.append(np.asarray(Image.fromarray(zb, mode="F").resize((w, h), Image.Resampling.BILINEAR), dtype=np.float32))
+    else:
+        # Universal $0.00 CPU Apache-2.0 Depth-Anything-V2-Small fallback (i2v_a14b / vace_matchcut / pre-baked depth)
+        from scripts.video_depth import extract_video_depth_maps
+
+        vd_dir = (work_dir or out_mp4.parent) / f"_vdepth_{shot['key']}"
+        d_files = extract_video_depth_maps(raw_mp4, vd_dir)
+        raw_near = [np.asarray(Image.open(p).convert("L"), dtype=np.float32) / 255.0 for p in d_files]
+        n_src = len(raw_near)
+        z_near, z_far = 1.4, 8.5
+        z_maps = []
+        for k in range(n):
+            pos = (k / max(1, n - 1)) * (n_src - 1)
+            i0 = min(n_src - 1, int(pos))
+            i1 = min(n_src - 1, i0 + 1)
+            frac = pos - i0
+            nm = raw_near[i0] * (1.0 - frac) + raw_near[i1] * frac
+            inv_z = (1.0 / z_far) + nm * ((1.0 / z_near) - (1.0 / z_far))
+            zm = (1.0 / np.maximum(inv_z, 1e-4)).astype(np.float32)
+            z_maps.append(np.asarray(Image.fromarray(zm, mode="F").resize((w, h), Image.Resampling.BILINEAR), dtype=np.float32))
+
+    lp = shot.get("light_pos_xy")
+    light_xy = (float(lp[0]), float(lp[1])) if isinstance(lp, (list, tuple)) and len(lp) == 2 else (0.50, 0.56)
+    finished = apply_painted_canvas_finish(
+        frames,
+        z_maps,
+        normal_maps=n_maps,
+        light_pos_xy=light_xy,
+        breathe_strength=float(shot.get("breathe_strength", 0.12)),
+        brush_strength=resolve_brush_strength(shot),
+        impasto_strength=float(shot.get("impasto_strength", 0.16)),
+        linen_strength=float(shot.get("linen_strength", 0.014)),
+        mist_strength=float(shot.get("mist_strength", 0.12)),
+        seed=int(shot.get("seed", 42)),
+    )
+
+    out_mp4.parent.mkdir(parents=True, exist_ok=True)
+    enc = subprocess.Popen(
+        [
+            "ffmpeg", "-y", "-v", "error",
+            "-f", "rawvideo", "-vcodec", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{w}x{h}", "-r", "30", "-i", "-",
+            "-an", "-c:v", "libx264", "-preset", "medium", "-crf", "16", "-pix_fmt", "yuv420p",
+            "-r", "30", "-vsync", "cfr",
+            "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709",
+            "-movflags", "+faststart", str(out_mp4),
+        ],
+        stdin=subprocess.PIPE,
+    )
+    assert enc.stdin is not None
+    for fr in finished:
+        enc.stdin.write(fr.tobytes())
+    enc.stdin.close()
+    if enc.wait() != 0:
+        raise RuntimeError(f"FFmpeg encode failed for painted finish: {out_mp4}")
+    return out_mp4
+
+
+def _dispatch_modal_batch(
+    pending: list[dict[str, Any]],
+    *,
+    modes_needed: list[str],
+    upscalers_needed: list[str],
+    use_reward: bool,
+    use_refine: bool,
+) -> dict[str, Any]:
+    """Use deployed memory-snapshotted CinemaH100Worker when available, falling back to ephemeral app.run()."""
+    try:
+        worker_cls = modal.Cls.from_name(APP_NAME, "CinemaH100Worker")
+        warm_fn = modal.Function.from_name(APP_NAME, "warm_model_cache_cpu")
+        warm_info = warm_fn.remote(
+            modes_needed, upscalers=upscalers_needed, use_reward_lora=use_reward, use_wan22_refine=use_refine,
+        )
+        print(f"[cache] deployed cpu pre-warm: {warm_info}", flush=True)
+        return worker_cls().render_batch.remote(pending)
+    except Exception:
+        with modal.enable_output(), app.run():
+            warm_info = warm_model_cache_cpu.remote(
+                modes_needed, upscalers=upscalers_needed, use_reward_lora=use_reward, use_wan22_refine=use_refine,
+            )
+            print(f"[cache] cpu pre-warm: {warm_info}", flush=True)
+            return CinemaH100Worker().render_batch.remote(pending)
+
+
 def generate_plates(manifest_path: Path, out_dir: Path) -> dict[str, Any]:
-    """Generate and SHA-256 cache all declared shots in one warm Modal H100 batch."""
+    """Generate, auto-finish (`noir_painted`), and SHA-256 cache all declared shots in one warm Modal H100 batch."""
     manifest_path = manifest_path.resolve()
     base_dir = manifest_path.parent
     raw = json.loads(manifest_path.read_text(encoding="utf-8"))
@@ -1168,6 +1350,7 @@ def generate_plates(manifest_path: Path, out_dir: Path) -> dict[str, Any]:
     pending: list[dict[str, Any]] = []
     cached: list[str] = []
     hashes: dict[str, str] = {}
+    finish_meta: dict[str, tuple[dict[str, Any], Path | None, Path | None]] = {}
 
     for s in shots:
         key, mode = str(s["key"]), str(s.get("mode") or "i2v_a14b")
@@ -1189,6 +1372,9 @@ def generate_plates(manifest_path: Path, out_dir: Path) -> dict[str, Any]:
         if cache.get(key) == h and (out_dir / f"{key}.mp4").is_file():
             cached.append(key)
             continue
+
+        shot_rig_dir: Path | None = _resolve(s.get("rig_dir"))
+        shot_z_npy: Path | None = None
 
         job: dict[str, Any] = {
             "key": key,
@@ -1249,6 +1435,9 @@ def generate_plates(manifest_path: Path, out_dir: Path) -> dict[str, Any]:
                 )
                 pr_p = Path(proj_res["projected_rgb_mp4"])
                 pm_p = Path(proj_res["disocclusion_mask_mp4"])
+                shot_rig_dir = Path(proj_res["rig_dir"])
+            elif shot_rig_dir is None and any(pr_p.parent.glob("depth_*.png")):
+                shot_rig_dir = pr_p.parent
             assert pr_p.is_file() and pm_p.is_file(), f"Missing projected_rgb_mp4/disocclusion_mask_mp4: {pr_p}, {pm_p}"
             job["projected_bytes"] = pr_p.read_bytes()
             job["mask_bytes"] = pm_p.read_bytes()
@@ -1268,6 +1457,7 @@ def generate_plates(manifest_path: Path, out_dir: Path) -> dict[str, Any]:
                 width=720 if job["native_720p"] else 480,
                 height=1280 if job["native_720p"] else 832,
             )
+            shot_z_npy = Path(p_res["z_maps_npy"])
             job["warped_bytes"] = Path(p_res["warped_mp4"]).read_bytes()
             job["mask_bytes"] = Path(p_res["mask_mp4"]).read_bytes()
             job["hero_bytes"] = hp.read_bytes()
@@ -1277,12 +1467,13 @@ def generate_plates(manifest_path: Path, out_dir: Path) -> dict[str, Any]:
                 sys.path.insert(0, str(root))
             dp = _resolve(s.get("depth_mp4"))
             if dp is None:
+                rig_out = out_dir / f"_rig_{key}"
                 if s.get("scene_spec") is not None:
                     from scripts.scene_composer import render_composed_scene
                     is_painted = look == "noir_painted"
                     c_res = render_composed_scene(
                         s["scene_spec"],
-                        out_dir / f"_rig_{key}",
+                        rig_out,
                         num_frames=job["frames"],
                         painterly_depth=is_painted,
                         painterly_clay=is_painted,
@@ -1291,7 +1482,10 @@ def generate_plates(manifest_path: Path, out_dir: Path) -> dict[str, Any]:
                     dp = Path(c_res["depth_mp4"])
                 else:
                     from scripts.blender_rigs import render_blender_rig_depth
-                    dp = render_blender_rig_depth(str(s["rig"]), out_dir / f"_rig_{key}", num_frames=job["frames"])
+                    dp = render_blender_rig_depth(str(s["rig"]), rig_out, num_frames=job["frames"])
+                shot_rig_dir = rig_out
+            elif shot_rig_dir is None and any(dp.parent.glob("depth_*.png")):
+                shot_rig_dir = dp.parent
             job["depth_bytes"] = dp.read_bytes()
             f0p = _resolve(s.get("frame0_image"))
             if f0p and f0p.is_file():
@@ -1316,6 +1510,7 @@ def generate_plates(manifest_path: Path, out_dir: Path) -> dict[str, Any]:
                 else:
                     ref_bytes.append(p.read_bytes())
             job["ref_bytes"] = ref_bytes
+        finish_meta[key] = (s, shot_rig_dir, shot_z_npy)
         pending.append(job)
 
     if not pending:
@@ -1325,19 +1520,31 @@ def generate_plates(manifest_path: Path, out_dir: Path) -> dict[str, Any]:
     upscalers_needed = sorted({str(j["upscaler"]) for j in pending})
     use_reward = any(float(j.get("reward_lora_weight", 0.0)) > 0.0 for j in pending)
     use_refine = any(bool(j.get("refine_wan22", False)) for j in pending)
-    with modal.enable_output(), app.run():
-        warm_info = warm_model_cache_cpu.remote(
-            modes_needed, upscalers=upscalers_needed, use_reward_lora=use_reward, use_wan22_refine=use_refine,
-        )
-        print(f"[cache] cpu pre-warm: {warm_info}", flush=True)
-        res = render_batch_h100.remote(pending)
+    res = _dispatch_modal_batch(
+        pending,
+        modes_needed=modes_needed,
+        upscalers_needed=upscalers_needed,
+        use_reward=use_reward,
+        use_refine=use_refine,
+    )
 
+    finished_painted: list[str] = []
     for key, mp4_bytes in res["clips"].items():
-        (out_dir / f"{key}.mp4").write_bytes(mp4_bytes)
+        dst_mp4 = out_dir / f"{key}.mp4"
+        s_meta, r_dir, z_npy = finish_meta[key]
+        if resolve_painted_finish(s_meta):
+            raw_mp4 = out_dir / f"_raw_{key}.mp4"
+            raw_mp4.write_bytes(mp4_bytes)
+            finish_noir_painted_plate(raw_mp4, dst_mp4, s_meta, rig_dir=r_dir, z_maps_npy=z_npy, work_dir=out_dir)
+            raw_mp4.unlink(missing_ok=True)
+            finished_painted.append(key)
+        else:
+            dst_mp4.write_bytes(mp4_bytes)
         cache[key] = hashes[key]
     mf_path.write_text(json.dumps(cache, indent=2, sort_keys=True) + "\n", encoding="utf-8")
     return {
         "status": "OK", "generated": sorted(res["clips"]), "cached": cached,
+        "painted_finished": sorted(finished_painted),
         "elapsed_s": res["elapsed_s"], "timings": res.get("timings", {}),
     }
 

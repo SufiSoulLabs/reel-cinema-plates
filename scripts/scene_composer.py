@@ -893,11 +893,15 @@ if not STOP_BEFORE_RENDER:
     nt.links.new(rl.outputs["Mist"], inv.inputs["Color"])
     nt.links.new(inv.outputs["Color"], comp.inputs["Image"])
     if EXPORT_NORMALS:
-        # Map world/camera normals [-1, 1] -> [0, 1] via VectorMath / Mix so PNG preserves negative components!
+        # Map world/camera normals [-1, 1] -> [0, 1] in 16-bit linear RGB PNG (zero 8-bit stair-stepping!)
         fout = nt.nodes.new("CompositorNodeOutputFile")
         fout.base_path = str(OUT_DIR)
         fout.format.file_format = "PNG"
         fout.format.color_mode = "RGB"
+        fout.format.color_depth = "16"
+        fout.format.color_management = "OVERRIDE"
+        fout.format.view_settings.view_transform = "Raw"
+        fout.format.view_settings.look = "None"
         fout.file_slots[0].path = "normal_"
         scale_n = nt.nodes.new("CompositorNodeMixRGB")
         scale_n.blend_type = "MULTIPLY"
@@ -908,7 +912,8 @@ if not STOP_BEFORE_RENDER:
         nt.links.new(rl.outputs["Normal"], scale_n.inputs[1])
         nt.links.new(scale_n.outputs["Image"], bias_n.inputs[1])
         nt.links.new(bias_n.outputs["Image"], fout.inputs[0])
-    scene.view_settings.view_transform = "Standard"; scene.view_settings.look = "None"
+    scene.render.image_settings.file_format = "PNG"; scene.render.image_settings.color_mode = "BW"; scene.render.image_settings.color_depth = "16"
+    scene.view_settings.view_transform = "Raw"; scene.view_settings.look = "None"
     scene.render.filepath = str(OUT_DIR / "depth_")
     bpy.ops.render.render(animation=True)
 '''

@@ -40,9 +40,9 @@ def _estimate_depth_meters(
         lo, hi = float(np.percentile(d, 2.0)), float(np.percentile(d, 98.0))
         norm = np.clip((d - lo) / max(1e-5, hi - lo), 0.0, 1.0)
     else:
-        from scripts.video_depth import _load_depth_session, _predict_depth_frame
-        sess = _load_depth_session()
-        inv_d = _predict_depth_frame(sess, rgb_u8).astype(np.float32)  # higher = nearer
+        from scripts.video_depth import load_depth_session, predict_depth_frame
+        sess = load_depth_session()
+        inv_d = predict_depth_frame(sess, rgb_u8).astype(np.float32)  # higher = nearer
         lo, hi = float(np.percentile(inv_d, 2.0)), float(np.percentile(inv_d, 98.0))
         norm = np.clip((inv_d - lo) / max(1e-5, hi - lo), 0.0, 1.0)
     # Map normalized nearness [0=far, 1=near] to inverse-linear metric depth in meters

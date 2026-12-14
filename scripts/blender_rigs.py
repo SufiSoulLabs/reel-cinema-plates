@@ -508,10 +508,22 @@ scene.world.mist_settings.falloff = "LINEAR"; scene.world.mist_settings.start = 
 scene.use_nodes = True; nt = scene.node_tree; nt.nodes.clear()
 rl, inv, comp = nt.nodes.new("CompositorNodeRLayers"), nt.nodes.new("CompositorNodeInvert"), nt.nodes.new("CompositorNodeComposite")
 nt.links.new(rl.outputs["Mist"], inv.inputs["Color"]); nt.links.new(inv.outputs["Color"], comp.inputs["Image"])
-scene.view_settings.view_transform = "Standard"; scene.view_settings.look = "None"
+scene.render.image_settings.file_format = "PNG"; scene.render.image_settings.color_mode = "BW"; scene.render.image_settings.color_depth = "16"
+scene.view_settings.view_transform = "Raw"; scene.view_settings.look = "None"
 scene.render.filepath = str(OUT_DIR / "depth_")
 bpy.ops.render.render(animation=True)
 '''
+
+
+def _read_depth_png_linear(path: str | Path) -> np.ndarray:
+    """Read 16-bit linear Mist PNG (`uint16 / 65535`) or legacy 8-bit sRGB PNG (`(u8 / 255)^2.2`)."""
+    with Image.open(path) as im:
+        raw = np.asarray(im)
+    if raw.dtype == np.uint16 or raw.dtype == np.int32:
+        arr = raw[..., 0] if raw.ndim == 3 else raw
+        return np.clip(arr.astype(np.float32) / 65535.0, 0.0, 1.0)
+    gray = raw[..., 0] if raw.ndim == 3 else raw
+    return np.power(np.clip(gray.astype(np.float32) / 255.0, 0.0, 1.0), 2.2)
 
 
 def normalize_depth_sequence(
@@ -521,11 +533,11 @@ def normalize_depth_sequence(
     fps: int = 16,
     gamma: float = 1.15,
 ) -> Path:
-    """Undo Blender sRGB gamma and apply clip-global MiDaS-range percentile contrast (ReShot rule: zero depth breathing)."""
+    """Convert raw Blender Mist depth (16-bit linear or legacy 8-bit sRGB) to clip-global MiDaS-range contrast (zero breathing)."""
     files = sorted(glob.glob(str(raw_dir / "depth_*.png")))
     if not files:
         raise FileNotFoundError(f"No depth_*.png frames found in {raw_dir}")
-    lin = [np.power(np.asarray(Image.open(f).convert("L"), dtype=np.float32) / 255.0, 2.2) for f in files]
+    lin = [_read_depth_png_linear(f) for f in files]
     stack = np.stack(lin, axis=0)
     lo = float(np.percentile(stack, 1.0))
     hi = float(np.percentile(stack, 99.5))

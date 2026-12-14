@@ -354,8 +354,31 @@ fout.base_path = str(OUT_DIR)
 fout.format.file_format = "PNG"
 fout.format.color_mode = "RGB"
 fout.file_slots[0].path = "proj_mask_"
+fout.file_slots[0].use_node_format = False
+fout.file_slots[0].format.file_format = "PNG"
+fout.file_slots[0].format.color_mode = "BW"
+fout.file_slots[0].format.color_depth = "8"
+fout.file_slots[0].format.color_management = "OVERRIDE"
+fout.file_slots[0].format.view_settings.view_transform = "Raw"
+fout.file_slots[0].format.view_settings.look = "None"
+
 fout.file_slots.new("depth_")
+fout.file_slots[1].use_node_format = False
+fout.file_slots[1].format.file_format = "PNG"
+fout.file_slots[1].format.color_mode = "BW"
+fout.file_slots[1].format.color_depth = "16"
+fout.file_slots[1].format.color_management = "OVERRIDE"
+fout.file_slots[1].format.view_settings.view_transform = "Raw"
+fout.file_slots[1].format.view_settings.look = "None"
+
 fout.file_slots.new("normal_")
+fout.file_slots[2].use_node_format = False
+fout.file_slots[2].format.file_format = "PNG"
+fout.file_slots[2].format.color_mode = "RGB"
+fout.file_slots[2].format.color_depth = "16"
+fout.file_slots[2].format.color_management = "OVERRIDE"
+fout.file_slots[2].format.view_settings.view_transform = "Raw"
+fout.file_slots[2].format.view_settings.look = "None"
 
 sky_gt = cnt.nodes.new("CompositorNodeMath"); sky_gt.operation = "GREATER_THAN"; sky_gt.inputs[1].default_value = 0.995
 mask_max = cnt.nodes.new("CompositorNodeMath"); mask_max.operation = "MAXIMUM"; mask_max.use_clamp = True

@@ -23,6 +23,7 @@ from scripts.blender_rigs import (
 )
 from scripts.blender_projector import build_projector_blender_script, render_projected_painting
 from scripts.cinema_optics import (
+    _png_bit_depth,
     apply_cinema_depth_optics,
     apply_dynamic_light_sweep,
     apply_painted_canvas_finish,
@@ -34,10 +35,12 @@ from scripts.cinema_worker import (
     ALLOWED_MODES,
     ALLOWED_PHOTO_RIGS as WORKER_ALLOWED_PHOTO_RIGS,
     ALLOWED_RIGS as WORKER_ALLOWED_RIGS,
+    CinemaH100Worker,
     DEFAULT_LOOK,
     PAINTED_NEG,
     PAINTED_STYLE_SUFFIX,
     generate_plates,
+    resolve_brush_strength,
     resolve_conditioning_scale,
     resolve_keyframe_indices,
     resolve_look,
@@ -45,6 +48,7 @@ from scripts.cinema_worker import (
     resolve_nag_scale,
     resolve_native_720p,
     resolve_negative_prompt,
+    resolve_painted_finish,
     resolve_refine_strength,
     resolve_refine_wan22,
     resolve_reward_lora_weight,
@@ -516,6 +520,8 @@ def test_scene_composer_all_axes_and_real_blender_smoke(tmp_path: Path) -> None:
     assert Path(res["depth_mp4"]).is_file() and Path(res["clay_f01"]).is_file()
     assert (tmp_path / "blender_smoke" / "depth_0001.png").is_file()
     assert (tmp_path / "blender_smoke" / "normal_0001.png").is_file()
+    assert _png_bit_depth(tmp_path / "blender_smoke" / "depth_0001.png") == 16
+    assert _png_bit_depth(tmp_path / "blender_smoke" / "normal_0001.png") == 16
     assert (tmp_path / "blender_smoke" / "depth_painterly" / "d_0001.png").is_file()
 
 
@@ -667,6 +673,13 @@ def test_blender_projector_real_3d_projection_and_pure_blender_fastpath(tmp_path
     assert 0.0 <= float(res["mean_mask_frac"]) < 0.75
     assert (tmp_path / "proj_smoke" / "depth_0001.png").is_file()
     assert (tmp_path / "proj_smoke" / "normal_0001.png").is_file()
+    # v4.0.1: verify true 16-bit linear depth & 16-bit linear RGB normals (no 8-bit quantization!)
+    assert _png_bit_depth(tmp_path / "proj_smoke" / "depth_0001.png") == 16
+    assert _png_bit_depth(tmp_path / "proj_smoke" / "normal_0001.png") == 16
+    z16 = load_rig_depth_meters(tmp_path / "proj_smoke", 0.14, 11.0, target_n=1, target_size=(w, h))[0]
+    assert len(np.unique(z16)) > 256, "16-bit Blender depth must preserve >256 distinct levels!"
+    n16 = load_rig_normals(tmp_path / "proj_smoke", target_n=1, target_size=(w, h))[0]
+    assert n16.shape == (h, w, 3) and abs(float(np.linalg.norm(n16[h // 2, w // 2])) - 1.0) < 1e-3
 
     # Exact keyframe frames must be pixel-locked (mask == 0)
     m1 = np.asarray(Image.open(tmp_path / "proj_smoke" / "vace_mask" / "m_0001.png").convert("L"))
@@ -676,3 +689,118 @@ def test_blender_projector_real_3d_projection_and_pure_blender_fastpath(tmp_path
     pinfo = probe_reel_mp4(pure_out)
     assert (pinfo["width"], pinfo["height"]) == (1080, 1920)
     assert pinfo["r_frame_rate"] == "30/1" and pinfo["color_space"] == "bt709"
+
+
+def test_v401_depth_import_auto_painted_finish_snapshot_and_16bit(tmp_path: Path, monkeypatch) -> None:
+    import scripts.cinema_worker as cw
+    import scripts.video_depth as vd
+    from scripts.photo_3d_cam import _estimate_depth_meters
+
+    # 1. Fix #1: photo_3d_cam default depth path (NO depth_override!) imports load_depth_session & predict_depth_frame cleanly
+    assert callable(vd.load_depth_session) and callable(vd.predict_depth_frame)
+
+    class _DummyInput:
+        name = "pixel_values"
+
+    class _DummySess:
+        def get_inputs(self):
+            return [_DummyInput()]
+
+        def run(self, _outs, feed):
+            inp = feed["pixel_values"]
+            _, _, sh, sw = inp.shape
+            grad = np.linspace(0.0, 10.0, sh * sw, dtype=np.float32).reshape(1, sh, sw)
+            return [grad]
+
+    monkeypatch.setattr(vd, "load_depth_session", lambda *_a, **_kw: _DummySess())
+    rgb = np.full((96, 64, 3), 120, dtype=np.uint8)
+    zm = _estimate_depth_meters(rgb)
+    assert zm.shape == (96, 64) and zm.dtype == np.float32
+    assert 1.25 <= float(zm.min()) <= 1.45 and 8.2 <= float(zm.max()) <= 8.6
+
+    # 2. Fix #3: CinemaH100Worker is a @app.cls with @modal.enter(snap=True) pre-importing ML runtime
+    assert CinemaH100Worker is not None
+    assert hasattr(CinemaH100Worker, "_snapshot_imports") and hasattr(CinemaH100Worker, "render_batch")
+
+    # 3. Fix #4: 16-bit RGB normal PNG lossless decoding (>1000 distinct unit directions survive via ffmpeg rgb48le!)
+    n16_dir = tmp_path / "norm16"
+    n16_dir.mkdir()
+    theta = np.linspace(-1.2, 1.2, 64 * 64, dtype=np.float32).reshape(64, 64)
+    nx = np.round((np.sin(theta) * 0.5 + 0.5) * 65535.0).astype("<u2")
+    ny = np.full((64, 64), 32768, dtype="<u2")
+    nz = np.round((np.cos(theta) * 0.5 + 0.5) * 65535.0).astype("<u2")
+    arr_rgb16 = np.stack([nx, ny, nz], axis=-1)
+    subprocess.run(
+        [
+            "ffmpeg", "-y", "-v", "error",
+            "-f", "rawvideo", "-pix_fmt", "rgb48le", "-s", "64x64", "-i", "-",
+            "-pix_fmt", "rgb48be", str(n16_dir / "normal_0001.png"),
+        ],
+        input=arr_rgb16.tobytes(),
+        check=True,
+    )
+    assert _png_bit_depth(n16_dir / "normal_0001.png") == 16
+    dec_n = load_rig_normals(n16_dir, target_n=1, target_size=(64, 64))[0]
+    assert len(np.unique(dec_n[..., 0])) > 1000, "16-bit RGB normals must NOT truncate to 8-bit!"
+
+    # 4. Fix #2: generate_plates() automatically runs apply_painted_canvas_finish() on Modal-rendered noir_painted shots!
+    assert resolve_painted_finish({"key": "a", "mode": "vace_3d_project", "prompt": "x"}) is True
+    assert resolve_painted_finish({"key": "b", "mode": "i2v_a14b", "look": "cinema_35mm", "prompt": "x"}) is False
+    assert resolve_painted_finish({"key": "c", "mode": "i2v_a14b", "painted_finish": False, "prompt": "x"}) is False
+    assert resolve_brush_strength({"key": "a", "mode": "vace_3d_project", "prompt": "x"}) == 0.0
+    assert resolve_brush_strength({"key": "d", "mode": "vace_depth", "prompt": "x"}) == 0.42
+
+    # Build a synthetic bright-white (255) raw MP4 + 16-bit rig_dir; verify auto-finish pulls white down below matte ceiling!
+    rig_dir = tmp_path / "auto_rig"
+    rig_dir.mkdir()
+    d16 = np.full((64, 36), 32768, dtype="<u2")
+    subprocess.run(
+        [
+            "ffmpeg", "-y", "-v", "error",
+            "-f", "rawvideo", "-pix_fmt", "gray16le", "-s", "36x64", "-i", "-",
+            "-pix_fmt", "gray16be", str(rig_dir / "depth_0001.png"),
+        ],
+        input=d16.tobytes(),
+        check=True,
+    )
+    raw_white_mp4 = tmp_path / "raw_white.mp4"
+    subprocess.run(
+        [
+            "ffmpeg", "-y", "-v", "error",
+            "-f", "lavfi", "-i", "color=c=white:s=96x160:r=30:d=0.10",
+            "-c:v", "libx264", "-preset", "ultrafast", "-crf", "16", "-pix_fmt", "yuv420p",
+            str(raw_white_mp4),
+        ],
+        check=True,
+    )
+    hero_img = tmp_path / "hero.png"
+    Image.new("RGB", (64, 64), (40, 50, 60)).save(hero_img)
+    manifest = tmp_path / "shots_auto.json"
+    manifest.write_text(
+        json.dumps({
+            "shots": [{
+                "key": "auto_painted",
+                "mode": "i2v_a14b",
+                "hero_image": str(hero_img),
+                "rig_dir": str(rig_dir),
+                "prompt": "Matte gouache lantern in quiet garret",
+            }]
+        }),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(
+        cw,
+        "_dispatch_modal_batch",
+        lambda *_a, **_kw: {"clips": {"auto_painted": raw_white_mp4.read_bytes()}, "elapsed_s": 0.1, "timings": {}},
+    )
+    out_dir = tmp_path / "auto_out"
+    res = generate_plates(manifest, out_dir)
+    assert res["status"] == "OK" and res["painted_finished"] == ["auto_painted"]
+    finished_mp4 = out_dir / "auto_painted.mp4"
+    assert finished_mp4.is_file()
+    raw_out = subprocess.check_output(
+        ["ffmpeg", "-v", "error", "-i", str(finished_mp4), "-vframes", "1", "-f", "rawvideo", "-pix_fmt", "rgb24", "-"]
+    )
+    first_fr = np.frombuffer(raw_out, dtype=np.uint8).reshape(160, 96, 3)
+    assert int(first_fr.max()) <= 240, f"Expected matte gouache finish to pull pure white <=240, got {int(first_fr.max())}"
+
