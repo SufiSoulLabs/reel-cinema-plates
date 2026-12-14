@@ -21,6 +21,7 @@ from scripts.blender_rigs import (
     eval_rig_mist_bounds,
     normalize_depth_sequence,
 )
+from scripts.blender_projector import build_projector_blender_script, render_projected_painting
 from scripts.cinema_optics import (
     apply_cinema_depth_optics,
     apply_dynamic_light_sweep,
@@ -30,6 +31,7 @@ from scripts.cinema_optics import (
 )
 from scripts.cinema_worker import (
     ALLOWED_LOOKS,
+    ALLOWED_MODES,
     ALLOWED_PHOTO_RIGS as WORKER_ALLOWED_PHOTO_RIGS,
     ALLOWED_RIGS as WORKER_ALLOWED_RIGS,
     DEFAULT_LOOK,
@@ -37,6 +39,7 @@ from scripts.cinema_worker import (
     PAINTED_STYLE_SUFFIX,
     generate_plates,
     resolve_conditioning_scale,
+    resolve_keyframe_indices,
     resolve_look,
     resolve_motion_amplitude,
     resolve_nag_scale,
@@ -52,6 +55,7 @@ from scripts.cinema_worker import (
     validate_shots,
 )
 from scripts.composite_helpers import (
+    apply_charcoal_wash_transition,
     apply_film_gate_flash,
     apply_optical_whip_cut,
     apply_paper_light_spill,
@@ -70,6 +74,8 @@ from scripts.photo_3d_cam import ALLOWED_PHOTO_RIGS, eval_photo_rig_pose, render
 from scripts.polyhaven_cache import EDITORIAL_CC0_PROPS
 from scripts.scene_composer import (
     ALLOWED_CAMERAS,
+    ALLOWED_KINETIC_ACCENTS,
+    ALLOWED_LIGHTING_MOODS,
     ALLOWED_OPENERS,
     ALLOWED_PHYSICS,
     ALLOWED_STAGES,
@@ -116,25 +122,21 @@ def _make_dummy_wav(path: Path, *, freq: int = 220, dur: float = 2.0) -> Path:
 def test_license_manifest_strictly_commercial_clean(tmp_path: Path) -> None:
     mf = json.loads((ROOT / "references" / "license_manifest.json").read_text(encoding="utf-8"))
     allowed = set(mf["allowed_spdx"])
-    assert len(mf["models"]) >= 17
-    by_id = {m["id"]: m for m in mf["models"]}
-    # MMAudio pretrained weights are CC-BY-NC-4.0 (must be flagged non-commercial & opt-in!)
-    mma = by_id["hkchengrex/MMAudio::large_44k_v2"]
-    assert mma["spdx"] == "CC-BY-NC-4.0" and mma["commercial_ok"] is False and mma["non_commercial_opt_in"] is True
+    assert len(mf["models"]) >= 16
+    ids = {m["id"] for m in mf["models"]}
+    # Non-commercial MMAudio (CC-BY-NC-4.0) was removed in v4.0 — 100% of models must be commercial-clean!
+    assert "hkchengrex/MMAudio::large_44k_v2" not in ids
     for m in mf["models"]:
-        if m.get("non_commercial_opt_in"):
-            assert m["commercial_ok"] is False
-            continue
         assert m["commercial_ok"] is True
-        assert m["spdx"] in allowed, f"Disallowed SPDX license on default model: {m}"
+        assert m["spdx"] in allowed, f"Disallowed SPDX license: {m}"
 
-    # Verify soundstage blocks CC-BY-NC MMAudio unless explicitly opted in
+    # Verify soundstage rejects legacy non-commercial foley_clips cleanly
     spec_p = tmp_path / "sound.json"
     spec_p.write_text(json.dumps({"foley_clips": [{"key": "s1", "mp4": "dummy.mp4", "duration": 2.0}]}), encoding="utf-8")
     try:
         run_soundstage(spec_p, tmp_path / "out")
-        raise AssertionError("Expected PermissionError for non-commercial MMAudio without opt-in")
-    except PermissionError as exc:
+        raise AssertionError("Expected ValueError for removed non-commercial MMAudio foley_clips")
+    except ValueError as exc:
         assert "CC-BY-NC-4.0" in str(exc)
 
 
@@ -247,11 +249,23 @@ def test_validate_shots_role_routing_and_sha256_cache_hit(tmp_path: Path) -> Non
             "mode": "vace_depth",
             "role": "hero_full",
             "frame0_image": str(img),
+            "frame_last_image": str(img),
             "scene_spec": {"stage": "chamber", "opener": "arched_window", "camera": "arc_push"},
             "prompt": "Arc smoothly through garret window toward brass lantern",
         },
+        # v4.0 True 3D Projected Living Painting (default noir_painted)
+        {
+            "key": "projected_hero",
+            "mode": "vace_3d_project",
+            "role": "hero_full",
+            "scene_spec": {"stage": "rain_alley", "opener": "arched_window", "camera": "arc_push", "lighting_mood": "hopper_moonlight_slash"},
+            "keyframes": {"0": str(img), "-1": str(img)},
+            "prompt": "Arc smoothly down wet nocturnal alley painted in matte gouache",
+        },
     ]
+    assert "vace_3d_project" in ALLOWED_MODES
     assert validate_shots(shots) == []
+    assert resolve_keyframe_indices(["0", "-1", "24"], 49) == [0, 24, 48]
     # 1. Explicit cinema_35mm routing
     assert resolve_conditioning_scale(shots[0]) == 0.85
     assert resolve_conditioning_scale(shots[1]) == 1.0
@@ -285,7 +299,18 @@ def test_validate_shots_role_routing_and_sha256_cache_hit(tmp_path: Path) -> Non
     assert resolve_upscaler(ph) == "bicubic"
     assert resolve_refine_wan22(ph) is False
     assert resolve_reward_lora_weight({"key": "pi2v", "mode": "i2v_a14b", "hero_image": str(img), "prompt": "Painted"}) == 0.0
+
+    # 3. v4.0 True 3D Projected Living Painting routing
+    pj = shots[8]
+    assert resolve_look(pj) == "noir_painted"
+    assert resolve_conditioning_scale(pj) == 0.95
+    assert resolve_native_720p(pj) is True
+    assert resolve_upscaler(pj) == "bicubic"
+    assert resolve_nag_scale(pj) == 3.5
+    assert resolve_refine_wan22(pj) is False
+
     assert len(validate_shots([{"key": "bad key!", "mode": "unknown", "look": "neon_plastic", "role": "weird", "upscaler": "bad", "steps": 99, "conditioning_scale": 9.0, "nag_scale": -1.0, "motion_amplitude": 9.0, "reward_lora_weight": 5.0, "refine_strength": 0.99, "photo_rig": "nope", "scene_spec": {"stage": "mars"}, "prompt": ""}])) >= 14
+    assert len(validate_shots([{"key": "bad_proj", "mode": "vace_3d_project", "prompt": "Missing projection inputs"}])) >= 1
 
     manifest = tmp_path / "shots.json"
     manifest.write_text(json.dumps({"shots": [shots[2]]}), encoding="utf-8")
@@ -437,14 +462,24 @@ def test_depth_title_emulsion_soundstage_and_composite_real_ffmpeg(tmp_path: Pat
 
 
 def test_scene_composer_all_axes_and_real_blender_smoke(tmp_path: Path) -> None:
-    assert len(ALLOWED_STAGES) == 7 and len(ALLOWED_OPENERS) == 7
+    assert len(ALLOWED_STAGES) == 12 and len(ALLOWED_OPENERS) == 7
     assert len(ALLOWED_PHYSICS) == 5 and len(ALLOWED_CAMERAS) == 8
+    assert len(ALLOWED_LIGHTING_MOODS) == 4 and len(ALLOWED_KINETIC_ACCENTS) == 4
+    assert {"rain_alley", "spiral_stairwell", "attic_skylight", "night_train_car", "observatory_dome"}.issubset(ALLOWED_STAGES)
     assert "arc_push" in ALLOWED_CAMERAS
     assert "Camera_01" in EDITORIAL_CC0_PROPS
 
-    # Validate script AST + analytical camera/mist evaluators across every stage, opener, physics, and camera
+    # Validate script AST + analytical camera/mist evaluators across every stage, opener, physics, mood, accent, and camera
     for st in sorted(ALLOWED_STAGES):
         spec = {"stage": st, "opener": "dilating_iris", "camera": "push_through"}
+        assert validate_scene_spec(spec) == []
+        ast.parse(build_composed_blender_script(spec, num_frames=9, width=160, height=288))
+    for mood in sorted(ALLOWED_LIGHTING_MOODS):
+        spec = {"stage": "chamber", "opener": "arched_window", "camera": "arc_push", "lighting_mood": mood}
+        assert validate_scene_spec(spec) == []
+        ast.parse(build_composed_blender_script(spec, num_frames=9, width=160, height=288))
+    for acc in sorted(ALLOWED_KINETIC_ACCENTS):
+        spec = {"stage": "rain_alley", "opener": "none", "camera": "push_through", "kinetic_accent": acc}
         assert validate_scene_spec(spec) == []
         ast.parse(build_composed_blender_script(spec, num_frames=9, width=160, height=288))
     for op in sorted(ALLOWED_OPENERS):
@@ -463,11 +498,14 @@ def test_scene_composer_all_axes_and_real_blender_smoke(tmp_path: Path) -> None:
         assert validate_scene_spec(spec) == []
         ast.parse(build_composed_blender_script(spec, num_frames=9, width=160, height=288))
 
-    # Real headless Blender 4.0.2 fast smoke test (5 frames @ 160x288): verifies Kuwahara clay + painterly depth + Normals!
+    # Real headless Blender 4.0.2 fast smoke test (5 frames @ 160x288): verifies painterly_geometry + Kuwahara clay + Normals!
     smoke_spec = {
         "stage": "corridor",
         "opener": "dilating_iris",
         "camera": "arc_push",
+        "lighting_mood": "hopper_moonlight_slash",
+        "kinetic_accent": "swaying_lamp",
+        "painterly_geometry": True,
         "clay_frames": [1, 5],
         "props": [{"primitive": "shard_ring", "loc": [0.0, 3.1, 1.05], "physics": "rigidbody_freeze"}],
     }
@@ -580,3 +618,61 @@ def test_dynamic_light_sweep_frame0_hook_and_cinema_transitions(tmp_path: Path) 
     winfo = probe_reel_mp4(whipped)
     assert (winfo["width"], winfo["height"]) == (1080, 1920) and winfo["r_frame_rate"] == "30/1" and winfo["color_space"] == "bt709"
 
+    washed = apply_charcoal_wash_transition(clip_a, clip_b, tmp_path / "washed.mp4", wash_frames=4)
+    cinfo = probe_reel_mp4(washed)
+    assert (cinfo["width"], cinfo["height"]) == (1080, 1920) and cinfo["r_frame_rate"] == "30/1" and cinfo["color_space"] == "bt709"
+
+
+def test_blender_projector_real_3d_projection_and_pure_blender_fastpath(tmp_path: Path) -> None:
+    spec = {
+        "stage": "chamber",
+        "opener": "none",
+        "camera": "arc_push",
+        "painterly_geometry": False,
+    }
+    w, h = 160, 288
+    yy, xx = np.mgrid[0:h, 0:w]
+    k1 = tmp_path / "k1.png"
+    k5 = tmp_path / "k5.png"
+    # Synthetic rich matte gouache-like pattern for keyframe 1 and keyframe 5
+    arr1 = np.stack([
+        (40 + (xx * 110 // w)).astype(np.uint8),
+        (35 + (yy * 80 // h)).astype(np.uint8),
+        (55 + ((xx + yy) * 40 // (w + h))).astype(np.uint8),
+    ], axis=-1)
+    arr5 = np.stack([
+        (60 + (yy * 90 // h)).astype(np.uint8),
+        (45 + (xx * 75 // w)).astype(np.uint8),
+        (40 + ((xx + yy) * 35 // (w + h))).astype(np.uint8),
+    ], axis=-1)
+    Image.fromarray(arr1).save(k1)
+    Image.fromarray(arr5).save(k5)
+
+    # AST check first
+    ast.parse(build_projector_blender_script(spec, {1: k1, 5: k5}, num_frames=5, width=w, height=h))
+
+    pure_out = tmp_path / "pure_blender.mp4"
+    res = render_projected_painting(
+        spec,
+        {1: k1, 5: k5},
+        tmp_path / "proj_smoke",
+        num_frames=5,
+        width=w,
+        height=h,
+        pure_blender_out=pure_out,
+    )
+    assert Path(res["projected_rgb_mp4"]).is_file()
+    assert Path(res["disocclusion_mask_mp4"]).is_file()
+    assert Path(res["pure_blender_mp4"]).is_file()
+    assert 0.0 <= float(res["mean_mask_frac"]) < 0.75
+    assert (tmp_path / "proj_smoke" / "depth_0001.png").is_file()
+    assert (tmp_path / "proj_smoke" / "normal_0001.png").is_file()
+
+    # Exact keyframe frames must be pixel-locked (mask == 0)
+    m1 = np.asarray(Image.open(tmp_path / "proj_smoke" / "vace_mask" / "m_0001.png").convert("L"))
+    m5 = np.asarray(Image.open(tmp_path / "proj_smoke" / "vace_mask" / "m_0005.png").convert("L"))
+    assert int(m1.max()) == 0 and int(m5.max()) == 0
+
+    pinfo = probe_reel_mp4(pure_out)
+    assert (pinfo["width"], pinfo["height"]) == (1080, 1920)
+    assert pinfo["r_frame_rate"] == "30/1" and pinfo["color_space"] == "bt709"

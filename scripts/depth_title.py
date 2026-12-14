@@ -220,7 +220,7 @@ def render_video_depth_title(
     y_frac: float = 0.36,
     scale_frac: float = 0.78,
     parallax_px: float = 16.0,
-    bokeh_radius: float = 0.5,
+    bokeh_radius: float = 0.0,
     fade_in_s: float = 0.45,
     fade_out_s: float = 0.45,
     accent_rgb: tuple[int, int, int] = (242, 197, 107),

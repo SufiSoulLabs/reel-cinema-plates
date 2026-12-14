@@ -1,9 +1,7 @@
 #!/usr/bin/env python3
-"""Standalone Cinema Soundstage (v3.5 — Commercial-Clean Default + Non-Commercial Foley Guard):
-  1. Custom 48kHz Studio Film Score via `ACE-Music/ACE-Step-1.5` (MIT weights & code, commercial-clean) on L40S (~2s, <$0.01)
-  2. OPTIONAL Non-Commercial Diegetic Foley via `hkchengrex/MMAudio` (`large_44k_v2`: MIT code, CC-BY-NC-4.0 weights!)
-     on Modal L40S (~3s/clip, <$0.01) — blocked unless `allow_noncommercial_weights=True` / `--allow-noncommercial-weights`.
-  3. Local $0.00 EBU R128 Cinema Mix (`-14.0 LUFS`, `-1.2 dBTP`) blending crossfaded Foley + film score cleanly.
+"""Standalone Cinema Soundstage (v4.0 — 100% Commercial-Clean MIT + Local $0.00 EBU R128 Mixer):
+  1. Custom 48kHz Studio Film Score via `ACE-Music/ACE-Step-1.5` (MIT weights & code) on Modal L40S (~2s, <$0.01)
+  2. Local $0.00 EBU R128 Cinema Mix (`-14.0 LUFS`, `-1.2 dBTP`) blending optional local CC0 SFX + film score cleanly.
 """
 from __future__ import annotations
 
@@ -18,37 +16,11 @@ from typing import Any
 import modal
 
 APP_NAME = "reel-cinema-soundstage"
-AUDIO_CACHE_VOL = modal.Volume.from_name("reel-cinema-audio-cache", create_if_missing=True)
 ACESTEP_CACHE_VOL = modal.Volume.from_name("ACE-Step-v15-model-cache", create_if_missing=True)
 
 app = modal.App(APP_NAME)
 
-# 1) Isolated clean container for MIT hkchengrex/MMAudio (watches silent video -> synchronized 44.1kHz Foley!)
-mmaudio_image = (
-    modal.Image.from_registry("nvidia/cuda:12.4.1-cudnn-runtime-ubuntu22.04", add_python="3.11")
-    .env({
-        "DEBIAN_FRONTEND": "noninteractive",
-        "HF_HOME": "/cache/audio/hf",
-        "TORCH_HOME": "/cache/audio/torch",
-        "PYTHONPATH": "/opt/mmaudio",
-        "PYTHONUNBUFFERED": "1",
-    })
-    .apt_install("git", "ffmpeg", "libsndfile1")
-    .pip_install(
-        "torch==2.6.0", "torchvision==0.21.0", "torchaudio==2.6.0",
-        index_url="https://download.pytorch.org/whl/cu124",
-    )
-    .run_commands("git clone --depth 1 https://github.com/hkchengrex/MMAudio.git /opt/mmaudio")
-    .pip_install(
-        "av>=12.0.0", "soundfile>=0.12.1", "open_clip_torch>=2.26.1",
-        "einops>=0.6", "hydra-core>=1.3.2", "torchdiffeq>=0.2.5", "librosa>=0.10.0",
-        "nitrous-ema", "huggingface_hub>=0.26", "scipy>=1.11", "Pillow>=10.0",
-        "opencv-python-headless>=4.8", "tqdm>=4.66", "requests", "timm>=1.0.0",
-    )
-    .run_commands("pip install --no-deps tensordict==0.7.2 && pip install colorlog hydra_colorlog python-dotenv cloudpickle")
-)
-
-# 2) Official Modal container recipe for MIT ACE-Music/ACE-Step-1.5 (48kHz original cinema score in <2s!)
+# Official Modal container recipe for MIT ACE-Music/ACE-Step-1.5 (48kHz original cinema score in <2s!)
 acestep_image = (
     modal.Image.from_registry("nvidia/cuda:13.0.0-cudnn-devel-ubuntu22.04", add_python="3.12")
     .apt_install("git", "ffmpeg")
@@ -57,86 +29,6 @@ acestep_image = (
     .env({"ACESTEP_PROJECT_ROOT": "/opt/ace-step", "HF_HUB_ENABLE_HF_TRANSFER": "1", "PYTHONUNBUFFERED": "1"})
     .entrypoint([])
 )
-
-
-@app.function(
-    image=mmaudio_image,
-    gpu="L40S",
-    timeout=600,
-    retries=0,
-    scaledown_window=2,
-    enable_memory_snapshot=True,
-    volumes={"/cache/audio": AUDIO_CACHE_VOL},
-)
-def render_foley_batch(items: list[dict[str, Any]]) -> dict[str, Any]:
-    """Generate frame-locked 44.1kHz diegetic Foley WAVs for a batch of silent cinema clips using MIT MMAudio."""
-    import os
-    import soundfile as sf
-    import torch
-
-    AUDIO_CACHE_VOL.reload()
-    before_n = sum(1 for _ in Path("/cache/audio").rglob("*") if _.is_file()) if Path("/cache/audio").exists() else 0
-    weights_root = Path("/cache/audio/mmaudio_work")
-    weights_root.mkdir(parents=True, exist_ok=True)
-    os.chdir(str(weights_root))
-
-    from mmaudio.eval_utils import all_model_cfg, generate, load_video
-    from mmaudio.model.flow_matching import FlowMatching
-    from mmaudio.model.networks import get_my_mmaudio
-    from mmaudio.model.utils.features_utils import FeaturesUtils
-
-    t0 = time.perf_counter()
-    model = all_model_cfg["large_44k_v2"]
-    model.download_if_needed()
-    seq_cfg = model.seq_cfg
-
-    device, dtype = "cuda", torch.bfloat16
-    net = get_my_mmaudio(model.model_name).to(device, dtype).eval()
-    net.load_weights(torch.load(model.model_path, map_location=device, weights_only=True))
-    fm = FlowMatching(min_sigma=0, inference_mode="euler", num_steps=25)
-    feature_utils = FeaturesUtils(
-        tod_vae_ckpt=model.vae_path,
-        synchformer_ckpt=model.synchformer_ckpt,
-        enable_conditions=True,
-        mode=model.mode,
-        bigvgan_vocoder_ckpt=model.bigvgan_16k_path,
-        need_vae_encoder=False,
-    ).to(device, dtype).eval()
-
-    wavs_out: dict[str, bytes] = {}
-    with tempfile.TemporaryDirectory() as td, torch.inference_mode():
-        tmp = Path(td)
-        for it in items:
-            key = str(it["key"])
-            vp = tmp / f"{key}.mp4"
-            vp.write_bytes(it["mp4_bytes"])
-            dur = float(it.get("duration", 5.0))
-            vinfo = load_video(vp, dur)
-            seq_cfg.duration = vinfo.duration_sec
-            net.update_seq_lengths(seq_cfg.latent_seq_len, seq_cfg.clip_seq_len, seq_cfg.sync_seq_len)
-            rng = torch.Generator(device=device).manual_seed(int(it.get("seed", 42)))
-            audios = generate(
-                vinfo.clip_frames.unsqueeze(0),
-                vinfo.sync_frames.unsqueeze(0),
-                [str(it.get("prompt", ""))],
-                negative_text=[str(it.get("negative_prompt", "music, singing, speech, talking, loud distortion"))],
-                feature_utils=feature_utils,
-                net=net,
-                fm=fm,
-                rng=rng,
-                cfg_strength=float(it.get("cfg_strength", 4.5)),
-            )
-            audio_np = audios.float().cpu()[0].numpy().T
-            out_wav = tmp / f"{key}.wav"
-            sf.write(str(out_wav), audio_np, int(seq_cfg.sampling_rate), subtype="PCM_16")
-            wavs_out[key] = out_wav.read_bytes()
-            print(f"[mmaudio] {key}: {vinfo.duration_sec:.2f}s synced Foley generated")
-
-    os.chdir("/tmp")
-    after_n = sum(1 for _ in Path("/cache/audio").rglob("*") if _.is_file())
-    if after_n != before_n:
-        AUDIO_CACHE_VOL.commit()
-    return {"wavs": wavs_out, "elapsed_s": round(time.perf_counter() - t0, 2)}
 
 
 @app.function(
@@ -316,83 +208,48 @@ def mix_cinema_soundtrack(
         }
 
 
-def run_soundstage(
-    spec_path: Path,
-    out_dir: Path,
-    *,
-    allow_noncommercial_weights: bool = False,
-) -> dict[str, Any]:
-    """Run ACE-Step-1.5 score (MIT, commercial-clean) + optional MMAudio Foley (CC-BY-NC-4.0 opt-in) on Modal L40S,
-    then mix locally to -14.0 LUFS."""
+def run_soundstage(spec_path: Path, out_dir: Path) -> dict[str, Any]:
+    """Generate MIT ACE-Step-1.5 stereo film score on Modal L40S and mix with optional local CC0 SFX to -14.0 LUFS."""
     spec = json.loads(spec_path.read_text(encoding="utf-8"))
     base = spec_path.parent
     out_dir.mkdir(parents=True, exist_ok=True)
 
-    foley_specs = spec.get("foley_clips") or []
-    allow_nc = bool(allow_noncommercial_weights or spec.get("allow_noncommercial_weights"))
-    if foley_specs and not allow_nc:
-        raise PermissionError(
-            "hkchengrex/MMAudio pretrained weights (large_44k_v2) are licensed CC-BY-NC-4.0 (non-commercial). "
-            "For commercial output, use host narration/music, MIT ACE-Step-1.5, or local CC0 SFX. "
-            "To run MMAudio for non-commercial prototyping only, pass allow_noncommercial_weights=True "
-            "(or CLI --allow-noncommercial-weights)."
+    if spec.get("foley_clips"):
+        raise ValueError(
+            "MMAudio (CC-BY-NC-4.0 non-commercial weights) was removed in v4.0 to keep this repo 100% commercial-clean. "
+            "Supply local CC0 WAVs via 'sfx_segments' and/or generate an MIT score via 'score'."
         )
 
-    foley_items: list[dict[str, Any]] = []
-    foley_meta: list[dict[str, Any]] = []
-    for cl in foley_specs:
-        mp4 = Path(cl["mp4"])
-        if not mp4.is_absolute():
-            mp4 = base / mp4
-        dur = float(cl["duration"])
-        foley_meta.append({
-            "key": str(cl["key"]),
-            "dur": dur,
+    segs: list[dict[str, Any]] = []
+    for cl in spec.get("sfx_segments") or []:
+        wp = Path(cl["wav"])
+        if not wp.is_absolute():
+            wp = base / wp
+        segs.append({
+            "wav": wp,
+            "dur": float(cl["dur"]),
             "lead_s": float(cl.get("lead_s", spec.get("default_j_cut_s", 0.0))),
             "tail_s": float(cl.get("tail_s", spec.get("default_l_cut_s", 0.0))),
             "gain": float(cl.get("gain", 1.0)),
         })
-        foley_items.append({
-            "key": str(cl["key"]),
-            "mp4_bytes": mp4.read_bytes(),
-            "duration": dur,
-            "prompt": str(cl.get("prompt", "")),
-            "negative_prompt": str(cl.get("negative_prompt", "music, singing, speech, loud distortion")),
-            "seed": int(cl.get("seed", 42)),
-        })
 
     score_cfg = spec.get("score")
-    foley_res: dict[str, Any] = {"wavs": {}, "elapsed_s": 0.0}
     score_res: dict[str, Any] | None = None
-
-    with modal.enable_output(), app.run():
-        f_call = render_foley_batch.spawn(foley_items) if foley_items else None
-        s_call = (
-            render_score.spawn(
+    if score_cfg:
+        with modal.enable_output(), app.run():
+            score_res = render_score.remote(
                 str(score_cfg["prompt"]),
                 duration=float(score_cfg.get("duration", 24.0)),
                 lyrics=str(score_cfg.get("lyrics", "[Instrumental]")),
                 seed=int(score_cfg.get("seed", 42)),
             )
-            if score_cfg else None
-        )
-        if f_call is not None:
-            foley_res = f_call.get()
-        if s_call is not None:
-            score_res = s_call.get()
-
-    segs: list[dict[str, Any]] = []
-    for meta in foley_meta:
-        wp = out_dir / f"foley_{meta['key']}.wav"
-        wp.write_bytes(foley_res["wavs"][meta["key"]])
-        segs.append({"wav": wp, "dur": meta["dur"], "lead_s": meta["lead_s"], "tail_s": meta["tail_s"], "gain": meta["gain"]})
 
     score_wav: Path | None = None
     if score_res is not None:
         score_wav = out_dir / "score_acestep15.wav"
         score_wav.write_bytes(score_res["wav_bytes"])
 
-    total_dur = float(spec.get("total_duration_s", sum(m["dur"] for m in foley_meta)))
+    total_dur = float(spec.get("total_duration_s", sum(m["dur"] for m in segs) or float((score_cfg or {}).get("duration", 10.0))))
     mix_stats = mix_cinema_soundtrack(
         segs,
         score_wav,
@@ -405,23 +262,17 @@ def run_soundstage(
     )
     return {
         "status": "OK",
-        "foley_elapsed_s": foley_res["elapsed_s"],
         "score_elapsed_s": score_res["elapsed_s"] if score_res else 0.0,
         "mix": mix_stats,
     }
 
 
 def main() -> int:
-    ap = argparse.ArgumentParser(description="Generate MIT ACE-Step-1.5 score + optional CC-BY-NC MMAudio Foley + -14 LUFS mix.")
+    ap = argparse.ArgumentParser(description="Generate commercial-clean MIT ACE-Step-1.5 score + -14 LUFS cinema mix.")
     ap.add_argument("spec", type=Path, help="Path to soundstage.json")
     ap.add_argument("--out-dir", type=Path, default=Path("outputs/audio"))
-    ap.add_argument(
-        "--allow-noncommercial-weights",
-        action="store_true",
-        help="Explicit opt-in required to invoke CC-BY-NC-4.0 MMAudio weights for non-commercial prototyping only.",
-    )
     args = ap.parse_args()
-    print(json.dumps(run_soundstage(args.spec, args.out_dir, allow_noncommercial_weights=args.allow_noncommercial_weights), indent=2))
+    print(json.dumps(run_soundstage(args.spec, args.out_dir), indent=2))
     return 0
 
 

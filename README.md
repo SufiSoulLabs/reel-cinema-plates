@@ -1,33 +1,33 @@
-# `reel-cinema-plates` (`v3.5` — Noir Bohemian Living Painting & 35mm Cinema Companion)
+# `reel-cinema-plates` (`v4.0` — True 3D Projected Living Paintings for Editorial Reels)
 
-Decoupled, commercial-clean (`Apache-2.0` / `MIT` / `BSD-3-Clause` / `CC0-1.0`) **1080×1920 @ 30fps CFR BT.709** living-painting and 35mm cinema plate studio designed to drop cleanly into **`SufiSoulLabs/exhibit-b`**, **`SufiSoulLabs/editorial-dossier-studio`**, or any editorial Reel MP4 with zero repo coupling.
+Decoupled, **100% commercial-clean** (`Apache-2.0` / `MIT` / `BSD-3-Clause` / `CC0-1.0`) **1080×1920 @ 30fps CFR BT.709** living-painting hero studio designed to drop cleanly into **`SufiSoulLabs/exhibit-b`**, **`SufiSoulLabs/editorial-dossier-studio`**, or any editorial Reel MP4 with zero repo coupling.
 
 - **Default Look (`look="noir_painted"`):** Matte opaque gouache with dry oil on rough woven linen; visible hog-bristle texture; muted Edward Hopper nocturnal chiaroscuro moved by a real 3D camera through real light and depth (never photographic, never glossy/plastic CG, never studio animation).
-- **Optional Photoreal Look (`look="cinema_35mm"`):** Pass `"look": "cinema_35mm"` on any shot to switch back to Kodak `5219`/`5207 -> 2383` live-action optics, `Wan2.2` Low-Noise refiner, `FlashVSR+`, and `f/1.8` bokeh.
+- **Optional Legacy Look (`look="cinema_35mm"`):** Available anytime via explicit `"look": "cinema_35mm"` flag.
 
-## Universal Hero & Editorial Video Engines (`0.00 GB` New Modal Weights)
+## Universal Hero & Living-Painting Engines (`0.00 GB` New Modal Weights)
 All weights cache on Modal Volume `blender-vace-model-cache` (`warm_model_cache_cpu` + `enable_memory_snapshot=True`), and every shot is SHA-256 cached locally (`$0.00` on re-runs):
 
-| Mode | Default `noir_painted` Pipeline | License | Batched Cost / Shot | Editorial Role |
+| Mode | Default `noir_painted` Pipeline | License | Cost / Shot | Editorial Role |
 | --- | --- | --- | ---: | --- |
-| `vace_depth` + `scene_spec` *(Path A)* | **Universal Composable Blender Engine** (`7 stages × 7 openers × 522+ Poly Haven CC0 GLTFs × 5 physics × 8 PACE cameras incl. arc_push`) + Kuwahara clay & painted depth edge wobble -> **Native `720×1280` `Wan2.1-VACE-14B`** (`cs=0.68`, `MIT NAG=3.5`, `bicubic`) + `$0.00` `apply_painted_canvas_finish()` | `Apache-2.0` / `MIT` / `CC0-1.0` | `~$0.07` | Noir bohemian living-painting impossible camera hero shots |
-| `vace_3d_photo` *(Path B)* | **Single-Photo-to-3D Impossible Camera** (`5` curves incl. Vertigo warp, anti-smear discontinuity filter, Z-buffer splatting) -> **Native `720×1280` `Wan2.1-VACE-14B`** (`bicubic`) | `Apache-2.0` / `MIT` | `~$0.07` | Literally ANY painted or photoreal still lifted into 3D parallax |
-| `i2v_a14b` *(Default: `framed_plate`)* | `Wan2.2-I2V-A14B` (27B MoE) + `LightX2V` + `PainterI2V` motion boost + `MIT NAG` (`bicubic` on painted / `ESRGAN` on `cinema_35mm`) | `Apache-2.0` / `MIT` | `~$0.03` (`framed_plate`) / `~$0.09` (`hero_full`) | Living painted plates inside editorial apertures (`framed_plate` default) |
-| `vace_matchcut` | First+Last frame locked `Wan2.1-VACE-14B` + `LightX2V` 6-step + `MIT NAG` (33f -> 41f eased swoop) | `Apache-2.0` / `MIT` | `~$0.06` | Seamless single-take swoop bridging the opening hook into Beat 1 |
+| `vace_3d_project` *(Flagship `v4.0`)* | **Blender 4.0.2 Multi-Camera 3D Painting Projection** (`scripts/blender_projector.py`, float32 EXR occlusion mask) -> **80–92% literal museum painting pixels locked in 3D (`mask=0`)** -> `Wan2.1-VACE-14B` inpaint-only (`cs=0.95`, `NAG=3.5`, `bicubic`) + `$0.00` `apply_painted_canvas_finish()` | `Apache-2.0` / `MIT` / `CC0-1.0` | `~$0.05–$0.07` *(or `$0.00` pure-Blender)* | Zero-drift living-painting impossible camera hero shots across 12 architectural worlds |
+| `vace_depth` + `keyframes` | **12 Noir/Bohemian Blender Worlds × 7 Openers × 522+ CC0 Props × 4 Chiaroscuro Moods × 8 PACE Cameras** -> Multi-keyframe pixel-locked `Wan2.1-VACE-14B` (`mask=0` at start & end, painterly depth between) | `Apache-2.0` / `MIT` / `CC0-1.0` | `~$0.07` | Massive 180° sweeps, Bullet rigid-body shatters, and kinetic door breaches |
+| `vace_3d_photo` | **Single-Painting-to-3D Impossible Camera** (`5` curves incl. Vertigo warp, anti-smear discontinuity filter) -> `Wan2.1-VACE-14B` inpaint (`bicubic`) | `Apache-2.0` / `MIT` | `~$0.07` | Literally ANY non-Blender painted scene on Earth (ocean storm, rainy boulevard, alpine ridge) |
+| `i2v_a14b` *(Default: `framed_plate`)* | `Wan2.2-I2V-A14B` (27B MoE) + `LightX2V` + `PainterI2V` motion boost + `MIT NAG` (`bicubic`) | `Apache-2.0` / `MIT` | `~$0.03` | Living painted plates inside editorial apertures |
 
-## `$0.00` Local Painted Canvas Finish, Exact-Normal Lighting & Host-Agnostic Bridge
-- **[`scripts/scene_composer.py`](scripts/scene_composer.py) + [`scripts/polyhaven_cache.py`](scripts/polyhaven_cache.py):** Universal Composable Blender 4.0.2 Scene Engine (`7 stages × 7 openers × 522+ CC0 Poly Haven GLTFs × 5 physics × 8 PACE cameras incl. arc_push`) with native Blender 4.0 `CompositorNodeKuwahara` clay stills, painterly depth edge wobble (`wobble_depth_sequence`), clip-global Mist Z, and exact analytical camera-space `Normal` passes.
-- **[`scripts/cinema_optics.py`](scripts/cinema_optics.py):** `apply_painted_canvas_finish()` delivers `$0.00` CPU breathing matte Lambertian (`specular=0.0`) 3D chiaroscuro on exact Blender normals, 3D-surface-locked impasto micro-relief (`∇L` + `normal_z`), muted deep noir matte gouache tone curve, Prussian-midnight aerial depth veil, and whispering Belgian-linen canvas tooth. Also retains `apply_dynamic_light_sweep()` and `apply_cinema_depth_optics()` for `look="cinema_35mm"`.
-- **[`scripts/photo_3d_cam.py`](scripts/photo_3d_cam.py):** Lifts ANY single still into metric 3D across 5 impossible camera curves (`dolly_push_3d`, `parallax_orbit_35`, `vertigo_warp_3d`, `crane_plunge_3d`, `whip_surge_3d`).
-- **[`scripts/composite_helpers.py`](scripts/composite_helpers.py) & [`scripts/editorial_bridge.py`](scripts/editorial_bridge.py):** Host-agnostic 1-command bridge (`--episode-dir` auto-detecting `exhibit-b` `build/reel.mp4` and `editorial-dossier-studio` `4_video.mp4`), Frame-0 muted hook typography, 3D subject break-out, ambient light spill, speed ramps, and `-14.0 LUFS` audio ducking.
-- **[`scripts/soundstage.py`](scripts/soundstage.py):** Commercial-clean `MIT` `ACE-Step-1.5` 48kHz stereo film score (`~$0.01/run` on L40S) + `-14.0 LUFS` local mixer. `hkchengrex/MMAudio` Foley weights are `CC-BY-NC-4.0` (non-commercial) and are blocked by default unless explicitly opted in via `--allow-noncommercial-weights`.
+## `$0.00` Local Blender Studio, Painted Canvas Finish & Host-Agnostic Bridge
+- **[`scripts/blender_projector.py`](scripts/blender_projector.py):** True 3D Multi-Camera Painting Projection in headless Blender 4.0.2 with float32 OpenEXR visibility/occlusion masking, optional `living_mask_boxes` (e.g. lantern flame), and a `$0.00`-GPU `pure_blender_out` fast path for low-disocclusion atmospheric plates.
+- **[`scripts/scene_composer.py`](scripts/scene_composer.py) + [`scripts/polyhaven_cache.py`](scripts/polyhaven_cache.py):** 12 architectural stages (incl. `rain_alley`, `spiral_stairwell`, `attic_skylight`, `night_train_car`, `observatory_dome`), 7 openers, 522+ live `CC0` Poly Haven photogrammetry GLTFs, 4 chiaroscuro lighting moods (`hopper_moonlight_slash`, `noir_venetian_slats`, `candle_chiaroscuro_pool`, `studio_clay`), 4 kinetic accents, organic `DISPLACE` geometry breakup, and Blender 4.0 Kuwahara clay stills.
+- **[`scripts/cinema_optics.py`](scripts/cinema_optics.py):** `apply_painted_canvas_finish()` (`$0.00` CPU pure NumPy/PIL) — bright-outlier despeckling, `O(N)` Kuwahara flat-bristle gouache pass, breathing matte Lambertian (`specular=0.0`) 3D chiaroscuro on exact Blender normals, 3D-surface-locked impasto micro-relief, Prussian-slate blue restraint, deep noir matte curve, aerial depth veil, and whispering Belgian-linen tooth.
+- **[`scripts/composite_helpers.py`](scripts/composite_helpers.py), [`scripts/depth_title.py`](scripts/depth_title.py) & [`scripts/editorial_bridge.py`](scripts/editorial_bridge.py):** Matte `apply_charcoal_wash_transition()`, crisp non-bokeh 3D depth-occluded typography, Frame-0 muted hook overlays, 3D subject break-out, and 1-command host-agnostic `--episode-dir` / `--host-video` compositing.
+- **[`scripts/soundstage.py`](scripts/soundstage.py):** 100% commercial-clean `MIT ACE-Step-1.5` 48kHz stereo film score (`~$0.01/run` on L40S) + `-14.0 LUFS` local mixer (non-commercial `MMAudio` removed completely).
 
 ## Quickstart
 ```bash
 python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
 .venv/bin/pytest tests/ -q
 
-# 1. Generate 1080p@30fps living-painting hero shots & editorial plates (SHA-256 cached)
+# 1. Generate 1080p@30fps 3D-projected living-painting hero shots & editorial plates (SHA-256 cached)
 .venv/bin/python scripts/cinema_worker.py shots.json --out-dir outputs/
 
 # 2. Composite hook + 3D breakout framed plates onto exhibit-b OR editorial-dossier-studio ($0.00 CPU)
@@ -35,6 +35,7 @@ python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
   --bridge-spec cinema_bridge.json --out-mp4 outputs/hybrid_master.mp4 --out-strip outputs/hybrid_strip.png
 ```
 
-## Commercial-Clean License Audit
-All default models, 3D asset APIs, LUTs & inference algorithms in [`references/license_manifest.json`](references/license_manifest.json) are verified commercial-clean (`Apache-2.0`, `MIT`, `BSD-3-Clause`, `CC0-1.0`). Non-commercial research weights (`hkchengrex/MMAudio::large_44k_v2`, `CC-BY-NC-4.0`) are explicitly flagged `"commercial_ok": false, "non_commercial_opt_in": true` and code-guarded.
+## 100% Commercial-Clean License Audit
+Every single model, 3D asset API, LUT & inference algorithm in [`references/license_manifest.json`](references/license_manifest.json) is verified `commercial_ok: true` (`Apache-2.0`, `MIT`, `BSD-3-Clause`, `CC0-1.0`).
+
 

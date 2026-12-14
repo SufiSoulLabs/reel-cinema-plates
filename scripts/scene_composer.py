@@ -32,6 +32,11 @@ ALLOWED_STAGES = frozenset({
     "tabletop_macro",
     "open_terrace",
     "void_pedestal",
+    "rain_alley",
+    "spiral_stairwell",
+    "attic_skylight",
+    "night_train_car",
+    "observatory_dome",
 })
 ALLOWED_OPENERS = frozenset({
     "none",
@@ -59,6 +64,18 @@ ALLOWED_CAMERAS = frozenset({
     "crane_rise",
     "whip_reveal",
 })
+ALLOWED_LIGHTING_MOODS = frozenset({
+    "hopper_moonlight_slash",
+    "noir_venetian_slats",
+    "candle_chiaroscuro_pool",
+    "studio_clay",
+})
+ALLOWED_KINETIC_ACCENTS = frozenset({
+    "none",
+    "swaying_lamp",
+    "drifting_slats",
+    "opening_shutter",
+})
 
 
 def validate_scene_spec(spec: dict[str, Any]) -> list[str]:
@@ -69,12 +86,18 @@ def validate_scene_spec(spec: dict[str, Any]) -> list[str]:
     stage = str(spec.get("stage", "corridor")).strip()
     opener = str(spec.get("opener", "dilating_iris")).strip()
     camera = str(spec.get("camera", "push_through")).strip()
+    mood = str(spec.get("lighting_mood", "hopper_moonlight_slash")).strip()
+    accent = str(spec.get("kinetic_accent", "none")).strip()
     if stage not in ALLOWED_STAGES:
         errs.append(f"invalid stage {stage!r}; allowed={sorted(ALLOWED_STAGES)}")
     if opener not in ALLOWED_OPENERS:
         errs.append(f"invalid opener {opener!r}; allowed={sorted(ALLOWED_OPENERS)}")
     if camera not in ALLOWED_CAMERAS:
         errs.append(f"invalid camera {camera!r}; allowed={sorted(ALLOWED_CAMERAS)}")
+    if mood not in ALLOWED_LIGHTING_MOODS:
+        errs.append(f"invalid lighting_mood {mood!r}; allowed={sorted(ALLOWED_LIGHTING_MOODS)}")
+    if accent not in ALLOWED_KINETIC_ACCENTS:
+        errs.append(f"invalid kinetic_accent {accent!r}; allowed={sorted(ALLOWED_KINETIC_ACCENTS)}")
     for idx, pr in enumerate(spec.get("props") or []):
         if not isinstance(pr, dict):
             errs.append(f"props[{idx}] must be a dict")
@@ -300,6 +323,8 @@ def build_composed_blender_script(
     clay_frames: tuple[int, ...] = (1, 24, 48),
     export_normals: bool = True,
     painterly_clay: bool = False,
+    painterly_geometry: bool = False,
+    stop_before_render: bool = False,
 ) -> str:
     """Compile a declarative SceneSpec into a self-contained headless Blender 4.0.2 Python script."""
     errs = validate_scene_spec(spec)
@@ -308,11 +333,14 @@ def build_composed_blender_script(
 
     stage = str(spec.get("stage", "corridor")).strip()
     opener = str(spec.get("opener", "dilating_iris")).strip()
+    mood = str(spec.get("lighting_mood", "hopper_moonlight_slash")).strip()
+    accent = str(spec.get("kinetic_accent", "none")).strip()
     hx, hy, hz = [float(v) for v in spec.get("hero_pos", (0.0, 3.10, 1.06))]
     cfg = _camera_curve_for_spec(spec)
     n_frames = ((max(5, int(num_frames)) - 1) // 4) * 4 + 1
     w, h = (int(width) // 16) * 16, (int(height) // 16) * 16
     p_clay = bool(painterly_clay or spec.get("painterly_clay", False))
+    p_geom = bool(painterly_geometry or spec.get("painterly_geometry", False))
     use_clay_frames = tuple(int(f) for f in (spec.get("clay_frames") or clay_frames))
     props_list: list[dict[str, Any]] = []
     gltfs = resolved_gltfs or {}
@@ -333,6 +361,7 @@ OUT_DIR = Path(os.environ["OUT_DIR"])
 OUT_DIR.mkdir(parents=True, exist_ok=True)
 N_FRAMES, W, H = {n_frames}, {w}, {h}
 STAGE, OPENER = {stage!r}, {opener!r}
+LIGHTING_MOOD, KINETIC_ACCENT = {mood!r}, {accent!r}
 HERO_POS = Vector(({hx!r}, {hy!r}, {hz!r}))
 PTS = [Vector(p) for p in {cfg["pts"]!r}]
 TGT_START, TGT_END = Vector({cfg["tgt_start"]!r}), Vector({cfg["tgt_end"]!r})
@@ -341,6 +370,8 @@ MIST_START, MIST_DEPTH, BANK_DEG = {float(cfg["mist_start"])!r}, {float(cfg["mis
 CLAY_FRAMES = {use_clay_frames!r}
 EXPORT_NORMALS = {bool(export_normals)!r}
 PAINTERLY_CLAY = {p_clay!r}
+PAINTERLY_GEOM = {p_geom!r}
+STOP_BEFORE_RENDER = {bool(stop_before_render)!r}
 PROPS = {props_list!r}
 
 bpy.ops.wm.read_factory_settings(use_empty=True)
@@ -446,6 +477,70 @@ elif STAGE == "open_terrace":
 elif STAGE == "void_pedestal":
     box("Floor", (0, 3.0, -0.05), (12.0, 12.0, 0.12), m_iron)
     cyl("Pedestal", (HERO_POS.x, hy_val, (HERO_POS.z - 0.18)/2.0), 0.48, max(0.30, HERO_POS.z - 0.18), m_stone, v=32)
+elif STAGE == "rain_alley":
+    # Narrow nocturnal European stone lane with receding pilasters, iron overhead arch, and lamp plinth
+    box("Floor", (0, 5.0, -0.05), (4.6, 16.0, 0.12), m_stone)
+    box("WallL", (-2.10, 5.0, 2.40), (0.34, 16.0, 5.0), m_brick)
+    box("WallR", (2.10, 5.0, 2.40), (0.34, 16.0, 5.0), m_brick)
+    box("WallB", (0, 11.8, 2.40), (4.6, 0.36, 5.0), m_stone)
+    for ay in (0.4, 2.4, 4.6, 6.8, 9.0):
+        for sx in (-1.82, 1.82):
+            box(f"FacadeP_{{sx}}_{{ay}}", (sx, ay, 2.2), (0.28, 0.42, 4.4), m_stone)
+        box(f"AlleyArch_{{ay}}", (0, ay, 3.65), (3.9, 0.28, 0.34), m_stone)
+    box("AlleyCurbL", (-1.52, 5.0, 0.08), (0.72, 15.0, 0.16), m_stone)
+    box("AlleyCurbR", (1.52, 5.0, 0.08), (0.72, 15.0, 0.16), m_stone)
+    box("Pedestal", (HERO_POS.x, hy_val, (HERO_POS.z - 0.18)/2.0), (0.86, 0.68, max(0.30, HERO_POS.z - 0.18)), m_stone)
+elif STAGE == "spiral_stairwell":
+    # Curved stone stairwell ascending around a central cast-iron column and arched wall alcoves
+    box("Floor", (0, hy_val, -0.05), (6.4, 6.4, 0.12), m_stone)
+    cyl("WellCore", (0.0, hy_val + 1.15, 2.4), 0.24, 5.2, m_iron, v=24)
+    for k in range(16):
+        ang = (k / 16.0) * math.tau
+        box(f"WellWall_{{k}}", (math.cos(ang)*2.75, hy_val + math.sin(ang)*2.75, 2.4), (1.18, 0.26, 5.2), m_stone, rot=(0, 0, ang + math.pi/2))
+    for st in range(14):
+        sa = -1.2 + st * 0.34
+        sz = 0.14 + st * 0.22
+        box(f"Step_{{st}}", (math.cos(sa)*1.35, hy_val + 1.15 + math.sin(sa)*1.35, sz), (1.28, 0.38, 0.12), m_stone, rot=(0, 0, sa))
+        cyl(f"Baluster_{{st}}", (math.cos(sa)*0.78, hy_val + 1.15 + math.sin(sa)*0.78, sz + 0.45), 0.025, 0.90, m_iron, v=12)
+    box("Pedestal", (HERO_POS.x, hy_val, (HERO_POS.z - 0.18)/2.0), (0.94, 0.72, max(0.30, HERO_POS.z - 0.18)), m_wood)
+elif STAGE == "attic_skylight":
+    # Steep bohemian garret with angled timber rafters and a recessed sloped skylight frame
+    box("Floor", (0, 3.6, -0.05), (6.0, 8.2, 0.12), m_wood)
+    box("WallL", (-2.65, 3.6, 1.30), (0.24, 8.2, 2.7), m_plaster)
+    box("WallR", (2.65, 3.6, 1.30), (0.24, 8.2, 2.7), m_plaster)
+    box("WallB", (0, 7.2, 1.90), (6.0, 0.26, 3.9), m_plaster)
+    box("SlopeL", (-1.45, 3.6, 2.85), (3.1, 8.2, 0.16), m_wood, rot=(0, 0.56, 0))
+    box("SlopeR", (1.45, 3.6, 2.85), (3.1, 8.2, 0.16), m_wood, rot=(0, -0.56, 0))
+    for ry in (0.6, 2.1, 3.6, 5.1, 6.4):
+        box(f"RafterL_{{ry}}", (-1.30, ry, 2.68), (2.9, 0.16, 0.20), m_wood, rot=(0, 0.56, 0))
+        box(f"RafterR_{{ry}}", (1.30, ry, 2.68), (2.9, 0.16, 0.20), m_wood, rot=(0, -0.56, 0))
+    for mx in (-0.32, 0.0, 0.32):
+        box(f"SkyM_{{mx}}", (mx, 6.85, 2.05), (0.05, 0.07, 1.95), m_iron)
+    box("DeskTop", (HERO_POS.x, hy_val, HERO_POS.z - 0.22), (1.68, 0.92, 0.08), m_wood)
+elif STAGE == "night_train_car":
+    # Intimate vintage nocturnal sleeping-car booth with dark timber paneling and framed side windows
+    box("Floor", (0, 3.4, -0.05), (3.0, 9.6, 0.12), m_wood)
+    box("Ceil", (0, 3.4, 2.75), (3.0, 9.6, 0.14), m_wood)
+    box("WallL", (-1.48, 3.4, 1.35), (0.18, 9.6, 2.8), m_wood)
+    box("WallR", (1.48, 3.4, 1.35), (0.18, 9.6, 2.8), m_wood)
+    box("WallB", (0, 7.6, 1.35), (3.0, 0.22, 2.8), m_wood)
+    for wy in (0.4, 1.9, 3.4, 4.9, 6.4):
+        box(f"TrainRibL_{{wy}}", (-1.34, wy, 1.35), (0.12, 0.16, 2.65), m_wood)
+        box(f"TrainRibR_{{wy}}", (1.34, wy, 1.35), (0.12, 0.16, 2.65), m_wood)
+        box(f"TrainBeam_{{wy}}", (0, wy, 2.60), (2.75, 0.16, 0.14), m_wood)
+    box("BoothBenchL", (-0.98, hy_val, 0.42), (0.76, 1.30, 0.84), m_brick)
+    box("BoothBenchR", (0.98, hy_val, 0.42), (0.76, 1.30, 0.84), m_brick)
+    box("DeskTop", (HERO_POS.x, hy_val, HERO_POS.z - 0.22), (1.16, 0.84, 0.07), m_wood)
+elif STAGE == "observatory_dome":
+    # Ribbed nocturnal plaster dome with tall zenith skylight slit and circular brass/stone plinth
+    box("Floor", (0, hy_val, -0.05), (7.4, 7.4, 0.12), m_stone)
+    for k in range(14):
+        ang = (k / 14.0) * math.tau
+        box(f"DomeWall_{{k}}", (math.cos(ang)*3.35, hy_val + math.sin(ang)*3.35, 2.1), (1.58, 0.26, 4.4), m_plaster, rot=(0, 0, ang + math.pi/2))
+        box(f"DomeRib_{{k}}", (math.cos(ang)*2.95, hy_val + math.sin(ang)*2.95, 2.3), (0.22, 0.28, 4.5), m_iron, rot=(0, 0, ang + math.pi/2))
+    box("ZenithL", (-0.95, hy_val + 1.8, 3.85), (1.35, 4.2, 0.20), m_iron, rot=(0, 0.32, 0))
+    box("ZenithR", (0.95, hy_val + 1.8, 3.85), (1.35, 4.2, 0.20), m_iron, rot=(0, -0.32, 0))
+    cyl("Pedestal", (HERO_POS.x, hy_val, (HERO_POS.z - 0.18)/2.0), 0.72, max(0.30, HERO_POS.z - 0.18), m_wood, v=32)
 else:  # chamber (default rich library/archive hall)
     box("Floor", (0, 3.6, -0.05), (6.2, 7.8, 0.12), m_wood)
     box("Ceil", (0, 3.6, 3.55), (6.2, 7.8, 0.14), m_plaster)
@@ -646,16 +741,92 @@ for idx, pr in enumerate(PROPS):
                 o.location = mw.translation + Vector((0.0, 0.0, -0.025 * t))
                 o.keyframe_insert("location", frame=f)
 
-# --- 4) LIGHTING & CAMERA ---
+# --- 3B) ORGANIC PAINTERLY GEOMETRY BREAKUP (eliminates ruler-straight CAD walls & edges) ---
+if PAINTERLY_GEOM:
+    disp_tex = bpy.data.textures.new("PainterlyClouds", type="CLOUDS")
+    disp_tex.noise_scale = 0.55
+    for obj_g in list(scene.objects):
+        if obj_g.type != "MESH":
+            continue
+        # Only roughen architectural/stage boxes softly (keep precision Poly Haven prop silhouettes crisp!)
+        if any(obj_g.name.startswith(pref) for pref in ("Wall", "Pil_", "Floor", "Ceil", "Desk", "Pedestal", "Slope", "Facade", "Alley", "Well", "Dome")):
+            sub = obj_g.modifiers.new("PaintSub", "SUBSURF")
+            sub.subdivision_type = "SIMPLE"
+            sub.levels = 2; sub.render_levels = 2
+            dm = obj_g.modifiers.new("PaintDisp", "DISPLACE")
+            dm.texture = disp_tex
+            dm.strength = 0.018
+            dm.mid_level = 0.5
+
+# --- 4) LIGHTING MOODS, KINETIC ACCENTS & CAMERA ---
 world = bpy.data.worlds.new("W"); scene.world = world; world.use_nodes = True
-world.node_tree.nodes.get("Background").inputs["Color"].default_value = (0.05, 0.09, 0.16, 1.0)
-for nm, lloc, en, col in [
-    ("Key", (HERO_POS.x + 0.6, HERO_POS.y - 0.5, HERO_POS.z + 1.3), 260, (1.0, 0.78, 0.46)),
-    ("Rim", (HERO_POS.x - 0.8, HERO_POS.y + 1.6, HERO_POS.z + 1.1), 180, (0.45, 0.68, 1.0)),
-    ("Portal", (0.0, -1.5, 2.2), 140, (0.55, 0.68, 0.92)),
-]:
-    ld = bpy.data.lights.new(nm, "POINT"); ld.energy = en; ld.color = col
-    lo = bpy.data.objects.new(nm, ld); scene.collection.objects.link(lo); lo.location = lloc
+bg_node = world.node_tree.nodes.get("Background")
+if LIGHTING_MOOD == "hopper_moonlight_slash":
+    bg_node.inputs["Color"].default_value = (0.018, 0.028, 0.048, 1.0)
+    bg_node.inputs["Strength"].default_value = 0.25
+    # Bold raking diagonal Prussian-slate moonlight spot from upper-left
+    moon_d = bpy.data.lights.new("MoonSlash", "SPOT")
+    moon_d.energy = 620; moon_d.color = (0.48, 0.62, 0.88); moon_d.spot_size = math.radians(38.0); moon_d.spot_blend = 0.28; moon_d.shadow_soft_size = 0.14
+    moon_o = bpy.data.objects.new("MoonSlash", moon_d); scene.collection.objects.link(moon_o)
+    moon_o.location = (HERO_POS.x - 2.2, HERO_POS.y - 1.2, HERO_POS.z + 2.1)
+    moon_o.rotation_euler = (Vector((HERO_POS.x + 0.35, HERO_POS.y + 2.6, HERO_POS.z + 0.15)) - moon_o.location).normalized().to_track_quat("-Z", "Y").to_euler()
+    # Tight intimate warm burnt-ochre lantern/practical pool
+    warm_d = bpy.data.lights.new("WarmPool", "POINT")
+    warm_d.energy = 115; warm_d.color = (1.0, 0.68, 0.34); warm_d.shadow_soft_size = 0.08
+    warm_o = bpy.data.objects.new("WarmPool", warm_d); scene.collection.objects.link(warm_o)
+    warm_o.location = (HERO_POS.x + 0.02, HERO_POS.y - 0.18, HERO_POS.z + 0.16)
+elif LIGHTING_MOOD == "noir_venetian_slats":
+    bg_node.inputs["Color"].default_value = (0.015, 0.022, 0.036, 1.0)
+    bg_node.inputs["Strength"].default_value = 0.18
+    slat_d = bpy.data.lights.new("NoirSpot", "SPOT")
+    slat_d.energy = 850; slat_d.color = (0.72, 0.78, 0.90); slat_d.spot_size = math.radians(46.0); slat_d.spot_blend = 0.15; slat_d.shadow_soft_size = 0.03
+    slat_o = bpy.data.objects.new("NoirSpot", slat_d); scene.collection.objects.link(slat_o)
+    slat_o.location = (HERO_POS.x - 2.6, HERO_POS.y - 0.8, HERO_POS.z + 1.8)
+    slat_o.rotation_euler = (HERO_POS - slat_o.location).normalized().to_track_quat("-Z", "Y").to_euler()
+    # Real physical gobo slats casting crisp diagonal noir bars
+    gobo_root = bpy.data.objects.new("GoboRoot", None); scene.collection.objects.link(gobo_root)
+    gobo_root.location = (HERO_POS.x - 1.55, HERO_POS.y - 0.45, HERO_POS.z + 1.10)
+    for si in range(7):
+        sb = box(f"GoboSlat_{{si}}", (0.0, 0.0, (si - 3) * 0.16), (0.04, 1.8, 0.065), m_iron, rot=(0.0, 0.35, 0.25))
+        sb.parent = gobo_root
+    warm_d = bpy.data.lights.new("WarmPool", "POINT")
+    warm_d.energy = 85; warm_d.color = (1.0, 0.70, 0.36); warm_d.shadow_soft_size = 0.10
+    warm_o = bpy.data.objects.new("WarmPool", warm_d); scene.collection.objects.link(warm_o)
+    warm_o.location = (HERO_POS.x + 0.12, HERO_POS.y - 0.25, HERO_POS.z + 0.18)
+elif LIGHTING_MOOD == "candle_chiaroscuro_pool":
+    bg_node.inputs["Color"].default_value = (0.010, 0.012, 0.018, 1.0)
+    bg_node.inputs["Strength"].default_value = 0.12
+    warm_d = bpy.data.lights.new("WarmPool", "POINT")
+    warm_d.energy = 140; warm_d.color = (1.0, 0.64, 0.28); warm_d.shadow_soft_size = 0.06
+    warm_o = bpy.data.objects.new("WarmPool", warm_d); scene.collection.objects.link(warm_o)
+    warm_o.location = (HERO_POS.x + 0.02, HERO_POS.y - 0.16, HERO_POS.z + 0.14)
+else:  # studio_clay (legacy balanced lookdev)
+    bg_node.inputs["Color"].default_value = (0.05, 0.09, 0.16, 1.0)
+    for nm, lloc, en, col in [
+        ("Key", (HERO_POS.x + 0.6, HERO_POS.y - 0.5, HERO_POS.z + 1.3), 260, (1.0, 0.78, 0.46)),
+        ("Rim", (HERO_POS.x - 0.8, HERO_POS.y + 1.6, HERO_POS.z + 1.1), 180, (0.45, 0.68, 1.0)),
+        ("Portal", (0.0, -1.5, 2.2), 140, (0.55, 0.68, 0.92)),
+    ]:
+        ld = bpy.data.lights.new(nm, "POINT"); ld.energy = en; ld.color = col
+        lo = bpy.data.objects.new(nm, ld); scene.collection.objects.link(lo); lo.location = lloc
+
+# Subtle kinetic lighting/shadow animations
+if KINETIC_ACCENT == "swaying_lamp":
+    wp = bpy.data.objects.get("WarmPool") or bpy.data.objects.get("Key")
+    if wp is not None:
+        base_loc = wp.location.copy()
+        for f in range(1, N_FRAMES + 1):
+            t = (f - 1) / max(1, N_FRAMES - 1)
+            wp.location = base_loc + Vector((0.18 * math.sin(t * math.tau * 1.1), 0.0, 0.03 * math.cos(t * math.tau * 2.2)))
+            wp.keyframe_insert("location", frame=f)
+elif KINETIC_ACCENT == "drifting_slats":
+    gr = bpy.data.objects.get("GoboRoot") or bpy.data.objects.get("MoonSlash")
+    if gr is not None:
+        base_loc = gr.location.copy()
+        for f in range(1, N_FRAMES + 1):
+            t = (f - 1) / max(1, N_FRAMES - 1)
+            gr.location = base_loc + Vector((0.0, 0.35 * t, -0.22 * t))
+            gr.keyframe_insert("location", frame=f)
 
 cd = bpy.data.cameras.new("Cam"); cd.lens = LENS_START; cd.clip_start = 0.05; cd.clip_end = 60.0
 cam = bpy.data.objects.new("Cam", cd); scene.collection.objects.link(cam); scene.camera = cam
@@ -685,60 +856,61 @@ scene.render.engine = "CYCLES"; scene.cycles.device = "CPU"; scene.cycles.use_de
 scene.render.resolution_x, scene.render.resolution_y, scene.render.resolution_percentage = W, H, 100
 scene.render.image_settings.file_format = "PNG"; scene.render.image_settings.color_mode = "RGB"
 
-# Clay lookdev stills (for Clay-to-Painting / Clay-to-Photoreal Frame-0 Pixel-Lock & visual QA)
-scene.cycles.samples = 8; scene.cycles.max_bounces = 2
-if PAINTERLY_CLAY:
-    try:
-        scene.use_nodes = True; nt_c = scene.node_tree; nt_c.nodes.clear()
-        rl_c = nt_c.nodes.new("CompositorNodeRLayers")
-        kuw = nt_c.nodes.new("CompositorNodeKuwahara")
-        kuw.variation = "ANISOTROPIC"
-        kuw.size = 5
-        if hasattr(kuw, "uniformity"):
-            kuw.uniformity = 3
-        comp_c = nt_c.nodes.new("CompositorNodeComposite")
-        nt_c.links.new(rl_c.outputs["Image"], kuw.inputs["Image"])
-        nt_c.links.new(kuw.outputs["Image"], comp_c.inputs["Image"])
-    except Exception:
+if not STOP_BEFORE_RENDER:
+    # Clay lookdev stills (for Clay-to-Painting / Clay-to-Photoreal Pixel-Lock & visual QA)
+    scene.cycles.samples = 8; scene.cycles.max_bounces = 2
+    if PAINTERLY_CLAY:
+        try:
+            scene.use_nodes = True; nt_c = scene.node_tree; nt_c.nodes.clear()
+            rl_c = nt_c.nodes.new("CompositorNodeRLayers")
+            kuw = nt_c.nodes.new("CompositorNodeKuwahara")
+            kuw.variation = "ANISOTROPIC"
+            kuw.size = 5
+            if hasattr(kuw, "uniformity"):
+                kuw.uniformity = 3
+            comp_c = nt_c.nodes.new("CompositorNodeComposite")
+            nt_c.links.new(rl_c.outputs["Image"], kuw.inputs["Image"])
+            nt_c.links.new(kuw.outputs["Image"], comp_c.inputs["Image"])
+        except Exception:
+            scene.use_nodes = False
+    else:
         scene.use_nodes = False
-else:
-    scene.use_nodes = False
-for cf in CLAY_FRAMES:
-    if 1 <= cf <= N_FRAMES:
-        scene.frame_set(cf); scene.render.filepath = str(OUT_DIR / f"clay_f{{cf:02d}}.png")
-        bpy.ops.render.render(write_still=True)
+    for cf in CLAY_FRAMES:
+        if 1 <= cf <= N_FRAMES:
+            scene.frame_set(cf); scene.render.filepath = str(OUT_DIR / f"clay_f{{cf:02d}}.png")
+            bpy.ops.render.render(write_still=True)
 
-# 1-sample geometric Mist Z + optional analytical Normal pass in ONE pass!
-scene.cycles.samples = 1; scene.cycles.max_bounces = 0; scene.cycles.diffuse_bounces = 0; scene.cycles.glossy_bounces = 0
-scene.view_layers[0].use_pass_mist = True
-scene.view_layers[0].use_pass_normal = EXPORT_NORMALS
-scene.world.mist_settings.use_mist = True
-scene.world.mist_settings.falloff = "LINEAR"; scene.world.mist_settings.start = MIST_START; scene.world.mist_settings.depth = MIST_DEPTH
-scene.use_nodes = True; nt = scene.node_tree; nt.nodes.clear()
-rl = nt.nodes.new("CompositorNodeRLayers")
-inv = nt.nodes.new("CompositorNodeInvert")
-comp = nt.nodes.new("CompositorNodeComposite")
-nt.links.new(rl.outputs["Mist"], inv.inputs["Color"])
-nt.links.new(inv.outputs["Color"], comp.inputs["Image"])
-if EXPORT_NORMALS:
-    # Map world/camera normals [-1, 1] -> [0, 1] via VectorMath / Mix so PNG preserves negative components!
-    fout = nt.nodes.new("CompositorNodeOutputFile")
-    fout.base_path = str(OUT_DIR)
-    fout.format.file_format = "PNG"
-    fout.format.color_mode = "RGB"
-    fout.file_slots[0].path = "normal_"
-    scale_n = nt.nodes.new("CompositorNodeMixRGB")
-    scale_n.blend_type = "MULTIPLY"
-    scale_n.inputs[2].default_value = (0.5, 0.5, 0.5, 1.0)
-    bias_n = nt.nodes.new("CompositorNodeMixRGB")
-    bias_n.blend_type = "ADD"
-    bias_n.inputs[2].default_value = (0.5, 0.5, 0.5, 1.0)
-    nt.links.new(rl.outputs["Normal"], scale_n.inputs[1])
-    nt.links.new(scale_n.outputs["Image"], bias_n.inputs[1])
-    nt.links.new(bias_n.outputs["Image"], fout.inputs[0])
-scene.view_settings.view_transform = "Standard"; scene.view_settings.look = "None"
-scene.render.filepath = str(OUT_DIR / "depth_")
-bpy.ops.render.render(animation=True)
+    # 1-sample geometric Mist Z + optional analytical Normal pass in ONE pass!
+    scene.cycles.samples = 1; scene.cycles.max_bounces = 0; scene.cycles.diffuse_bounces = 0; scene.cycles.glossy_bounces = 0
+    scene.view_layers[0].use_pass_mist = True
+    scene.view_layers[0].use_pass_normal = EXPORT_NORMALS
+    scene.world.mist_settings.use_mist = True
+    scene.world.mist_settings.falloff = "LINEAR"; scene.world.mist_settings.start = MIST_START; scene.world.mist_settings.depth = MIST_DEPTH
+    scene.use_nodes = True; nt = scene.node_tree; nt.nodes.clear()
+    rl = nt.nodes.new("CompositorNodeRLayers")
+    inv = nt.nodes.new("CompositorNodeInvert")
+    comp = nt.nodes.new("CompositorNodeComposite")
+    nt.links.new(rl.outputs["Mist"], inv.inputs["Color"])
+    nt.links.new(inv.outputs["Color"], comp.inputs["Image"])
+    if EXPORT_NORMALS:
+        # Map world/camera normals [-1, 1] -> [0, 1] via VectorMath / Mix so PNG preserves negative components!
+        fout = nt.nodes.new("CompositorNodeOutputFile")
+        fout.base_path = str(OUT_DIR)
+        fout.format.file_format = "PNG"
+        fout.format.color_mode = "RGB"
+        fout.file_slots[0].path = "normal_"
+        scale_n = nt.nodes.new("CompositorNodeMixRGB")
+        scale_n.blend_type = "MULTIPLY"
+        scale_n.inputs[2].default_value = (0.5, 0.5, 0.5, 1.0)
+        bias_n = nt.nodes.new("CompositorNodeMixRGB")
+        bias_n.blend_type = "ADD"
+        bias_n.inputs[2].default_value = (0.5, 0.5, 0.5, 1.0)
+        nt.links.new(rl.outputs["Normal"], scale_n.inputs[1])
+        nt.links.new(scale_n.outputs["Image"], bias_n.inputs[1])
+        nt.links.new(bias_n.outputs["Image"], fout.inputs[0])
+    scene.view_settings.view_transform = "Standard"; scene.view_settings.look = "None"
+    scene.render.filepath = str(OUT_DIR / "depth_")
+    bpy.ops.render.render(animation=True)
 '''
 
 
@@ -818,6 +990,7 @@ def render_composed_scene(
     export_normals: bool = True,
     painterly_depth: bool = False,
     painterly_clay: bool = False,
+    painterly_geometry: bool = False,
 ) -> dict[str, Any]:
     """Resolve any Poly Haven CC0 props, run headless Blender locally ($0.00), and return depth/normal/clay paths."""
     errs = validate_scene_spec(spec)
@@ -834,6 +1007,7 @@ def render_composed_scene(
 
     use_p_clay = bool(painterly_clay or spec.get("painterly_clay", False))
     use_p_depth = bool(painterly_depth or spec.get("painterly_depth", False))
+    use_p_geom = bool(painterly_geometry or spec.get("painterly_geometry", False))
     script_p = out_dir / "composed_scene.py"
     script_p.write_text(
         build_composed_blender_script(
@@ -844,6 +1018,7 @@ def render_composed_scene(
             height=height,
             export_normals=export_normals,
             painterly_clay=use_p_clay,
+            painterly_geometry=use_p_geom,
         ),
         encoding="utf-8",
     )

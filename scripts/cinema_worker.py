@@ -69,7 +69,7 @@ FLASHVSR_PLUS_FILES = (
 RIFE_ZIP_URL = "https://huggingface.co/hzwer/RIFE/resolve/main/RIFEv4.26_0921.zip"
 ESRGAN_URL = "https://github.com/xinntao/Real-ESRGAN/releases/download/v0.2.1/RealESRGAN_x2plus.pth"
 
-ALLOWED_MODES = frozenset({"i2v_a14b", "i2v", "vace_depth", "vace_matchcut", "vace_3d_photo"})
+ALLOWED_MODES = frozenset({"i2v_a14b", "i2v", "vace_depth", "vace_matchcut", "vace_3d_photo", "vace_3d_project"})
 ALLOWED_ROLES = frozenset({"framed_plate", "hero_full"})
 ALLOWED_LOOKS = frozenset({"noir_painted", "cinema_35mm"})
 DEFAULT_LOOK = "noir_painted"
@@ -154,7 +154,7 @@ def warm_model_cache_cpu(
             hf_hub_download(repo_id=REWARD_LORA_REPO, filename=REWARD_LORA_LOW)
             if "i2v_a14b" in modes and use_reward_lora:
                 hf_hub_download(repo_id=REWARD_LORA_REPO, filename=REWARD_LORA_HIGH)
-    if any(m in modes for m in ("vace_depth", "vace_matchcut", "vace_3d_photo")):
+    if any(m in modes for m in ("vace_depth", "vace_matchcut", "vace_3d_photo", "vace_3d_project")):
         snapshot_download(repo_id=VACE_MODEL_ID)
         hf_hub_download(repo_id=LIGHTX2V_VACE_REPO, filename=LIGHTX2V_VACE_FILE)
     if "i2v" in modes:
@@ -171,6 +171,8 @@ def warm_model_cache_cpu(
 def default_frames_for_mode(mode: str) -> int:
     if mode == "vace_matchcut":
         return 33
+    if mode == "vace_3d_project":
+        return 49
     if mode in ("vace_depth", "vace_3d_photo"):
         return 65
     if mode == "i2v_a14b":
@@ -201,8 +203,8 @@ def resolve_native_720p(shot: dict[str, Any]) -> bool:
     """Smart Modal H100 cost routing: framed plates stay at 480x832 (~$0.03/shot).
 
     For role='hero_full':
-      - look='noir_painted': renders native 720x1280 for vace_depth, vace_3d_photo, and i2v_a14b so VACE paints
-        real 720p brushstrokes directly without photo-trained ESRGAN hallucination (~$0.07/shot).
+      - look='noir_painted': renders native 720x1280 for vace_3d_project, vace_depth, vace_3d_photo, and i2v_a14b so
+        brushstrokes stay crisp without photo-trained ESRGAN hallucination (~$0.05-$0.07/shot).
       - look='cinema_35mm': renders native 720x1280 for i2v_a14b.
     """
     if "native_720p" in shot and shot["native_720p"] is not None:
@@ -212,7 +214,7 @@ def resolve_native_720p(shot: dict[str, Any]) -> bool:
         return False
     mode = str(shot.get("mode") or "i2v_a14b").strip()
     if resolve_look(shot) == "noir_painted":
-        return mode in ("vace_depth", "vace_3d_photo", "i2v_a14b")
+        return mode in ("vace_3d_project", "vace_depth", "vace_3d_photo", "i2v_a14b")
     return mode == "i2v_a14b"
 
 
@@ -223,16 +225,18 @@ def resolve_steps(shot: dict[str, Any]) -> int:
         return max(4, min(20, int(shot["steps"])))
     if mode == "i2v_a14b":
         return 4
-    if mode in ("vace_depth", "vace_matchcut", "vace_3d_photo"):
+    if mode in ("vace_3d_project", "vace_depth", "vace_matchcut", "vace_3d_photo"):
         return 6
     return 20
 
 
 def resolve_conditioning_scale(shot: dict[str, Any]) -> float:
-    """Resolve VACE depth/control conditioning scale (0.68 on painted vace_depth kills CAD-clean edges; 0.85 on cinema_35mm)."""
+    """Resolve VACE control conditioning scale (0.95 on vace_3d_project preserves projected painting pixels!)."""
     mode = str(shot.get("mode") or "i2v_a14b").strip()
     if shot.get("conditioning_scale") is not None:
         return float(shot["conditioning_scale"])
+    if mode == "vace_3d_project":
+        return 0.95
     if mode == "vace_depth":
         return 0.68 if resolve_look(shot) == "noir_painted" else 0.85
     if mode == "vace_3d_photo":
@@ -245,7 +249,7 @@ def resolve_nag_scale(shot: dict[str, Any]) -> float:
     mode = str(shot.get("mode") or "i2v_a14b").strip()
     if shot.get("nag_scale") is not None:
         return float(shot["nag_scale"])
-    if mode not in ("vace_depth", "vace_matchcut", "vace_3d_photo", "i2v_a14b"):
+    if mode not in ("vace_3d_project", "vace_depth", "vace_matchcut", "vace_3d_photo", "i2v_a14b"):
         return 0.0
     return 3.5 if resolve_look(shot) == "noir_painted" else 4.0
 
@@ -258,7 +262,7 @@ def resolve_upscaler(shot: dict[str, Any]) -> str:
         return "bicubic"
     mode = str(shot.get("mode") or "i2v_a14b").strip()
     role = str(shot.get("role") or "framed_plate").strip()
-    if mode in ("vace_depth", "vace_matchcut", "vace_3d_photo") or role == "hero_full":
+    if mode in ("vace_3d_project", "vace_depth", "vace_matchcut", "vace_3d_photo") or role == "hero_full":
         return "flashvsr_plus"
     return "esrgan"
 
@@ -290,6 +294,20 @@ def resolve_refine_wan22(shot: dict[str, Any]) -> bool:
     mode = str(shot.get("mode") or "i2v_a14b").strip()
     role = str(shot.get("role") or "framed_plate").strip()
     return mode in ("vace_depth", "vace_3d_photo") and role == "hero_full"
+
+
+def resolve_keyframe_indices(kf_keys: list[int | str], num_frames: int) -> list[int]:
+    """Normalize keyframe frame indices (0-based or negative like -1 for last frame) into valid [0, num_frames-1]."""
+    out: list[int] = []
+    n = max(1, int(num_frames))
+    for k in kf_keys:
+        idx = int(k)
+        if idx < 0:
+            idx = n + idx
+        idx = max(0, min(n - 1, idx))
+        if idx not in out:
+            out.append(idx)
+    return sorted(out)
 
 
 def resolve_refine_strength(shot: dict[str, Any]) -> float:
@@ -360,6 +378,25 @@ def validate_shots(shots: list[dict[str, Any]]) -> list[str]:
                 errors.append(f"shots[{i}] ({key}): scene_spec: {se}")
         if mode == "vace_depth" and not (rig or s.get("scene_spec") or s.get("depth_mp4")):
             errors.append(f"shots[{i}] ({key}): mode='vace_depth' requires 'rig', 'scene_spec', or 'depth_mp4'")
+        if mode == "vace_3d_project":
+            has_pre = bool(s.get("projected_rgb_mp4") and s.get("disocclusion_mask_mp4"))
+            has_auto = bool(s.get("scene_spec") and isinstance(s.get("keyframes"), dict) and len(s["keyframes"]) >= 1)
+            if not (has_pre or has_auto):
+                errors.append(
+                    f"shots[{i}] ({key}): mode='vace_3d_project' requires ('projected_rgb_mp4' + 'disocclusion_mask_mp4') "
+                    "or ('scene_spec' + non-empty 'keyframes' dict)"
+                )
+        if s.get("keyframes") is not None:
+            if not isinstance(s["keyframes"], dict):
+                errors.append(f"shots[{i}] ({key}): keyframes must be a dict mapping frame index -> image path")
+            else:
+                for kf_k, kf_v in s["keyframes"].items():
+                    try:
+                        int(kf_k)
+                    except (TypeError, ValueError):
+                        errors.append(f"shots[{i}] ({key}): invalid keyframe index {kf_k!r}")
+                    if not str(kf_v or "").strip():
+                        errors.append(f"shots[{i}] ({key}): empty path for keyframe {kf_k!r}")
         if mode == "vace_3d_photo" and not s.get("hero_image"):
             errors.append(f"shots[{i}] ({key}): mode='vace_3d_photo' requires 'hero_image'")
         if mode == "vace_matchcut" and not (s.get("frame_start") and s.get("frame_end")):
@@ -382,6 +419,7 @@ def shot_sha256(shot: dict[str, Any], asset_hashes: list[str]) -> str:
         "rig": shot.get("rig"),
         "photo_rig": shot.get("photo_rig"),
         "scene_spec": shot.get("scene_spec"),
+        "keyframes": sorted(str(k) for k in (shot.get("keyframes") or {}).keys()),
         "native_720p": resolve_native_720p(shot),
         "steps": resolve_steps(shot),
         "conditioning_scale": resolve_conditioning_scale(shot),
@@ -396,7 +434,7 @@ def shot_sha256(shot: dict[str, Any], asset_hashes: list[str]) -> str:
         "out_frames": shot.get("out_frames"),
         "seed": int(shot.get("seed", 42)),
         "asset_hashes": asset_hashes,
-        "pipeline_ver": "rcp-v3.5-noir-painted-bicubic-720p",
+        "pipeline_ver": "rcp-v4.0-3d-projected-living-painting",
     }
     return hashlib.sha256(json.dumps(payload, sort_keys=True).encode("utf-8")).hexdigest()
 
@@ -536,7 +574,7 @@ def render_batch_h100(jobs: list[dict[str, Any]]) -> dict[str, Any]:
 
     raw_clips: dict[str, tuple[list[np.ndarray], float, int | None, bool, str]] = {}
     timings: dict[str, float] = {}
-    vace_jobs = [j for j in jobs if j["mode"] in ("vace_depth", "vace_matchcut", "vace_3d_photo")]
+    vace_jobs = [j for j in jobs if j["mode"] in ("vace_3d_project", "vace_depth", "vace_matchcut", "vace_3d_photo")]
     a14b_jobs = [j for j in jobs if j["mode"] == "i2v_a14b"]
     i2v5b_jobs = [j for j in jobs if j["mode"] == "i2v"]
 
@@ -705,6 +743,30 @@ def render_batch_h100(jobs: list[dict[str, Any]]) -> dict[str, Any]:
                         generator=torch.Generator(device="cuda").manual_seed(int(j["seed"])),
                     ).frames[0]
                     raw_clips[j["key"]] = (_to_u8(out), 16.0, int(j.get("out_frames") or 41), True, upscaler)
+                elif j["mode"] == "vace_3d_project":
+                    pp = tmp / f"{j['key']}_proj.mp4"
+                    mp = tmp / f"{j['key']}_proj_mask.mp4"
+                    pp.write_bytes(j["projected_bytes"])
+                    mp.write_bytes(j["mask_bytes"])
+                    src_p = [Image.fromarray(f).convert("RGB") for f in iio.imiter(str(pp), plugin="FFMPEG")]
+                    src_m = [Image.fromarray(f).convert("L") for f in iio.imiter(str(mp), plugin="FFMPEG")]
+                    n_f = ((min(len(src_p), len(src_m), int(j["frames"])) - 1) // 4) * 4 + 1
+                    idxs = [int(round(i * (len(src_p) - 1) / max(1, n_f - 1))) for i in range(n_f)]
+                    p_frames = [src_p[i].resize((w, h), Image.Resampling.LANCZOS) for i in idxs]
+                    m_frames = [src_m[i].resize((w, h), Image.Resampling.NEAREST) for i in idxs]
+                    refs = [
+                        ImageOps.fit(Image.open(io.BytesIO(b)).convert("RGB"), (w, h), method=Image.Resampling.LANCZOS)
+                        for b in (j.get("ref_bytes") or [])
+                    ]
+                    kw = dict(
+                        video=p_frames, mask=m_frames, prompt=j["prompt"], negative_prompt=neg_text,
+                        height=h, width=w, num_frames=len(p_frames), num_inference_steps=n_steps,
+                        guidance_scale=1.0, conditioning_scale=c_scale,
+                        generator=torch.Generator(device="cuda").manual_seed(int(j["seed"])),
+                    )
+                    if refs:
+                        kw["reference_images"] = refs
+                    raw_clips[j["key"]] = (_to_u8(pipe(**kw).frames[0]), 16.0, j.get("out_frames"), False, upscaler)
                 elif j["mode"] == "vace_3d_photo":
                     wp = tmp / f"{j['key']}_warped.mp4"
                     mp = tmp / f"{j['key']}_mask.mp4"
@@ -732,15 +794,34 @@ def render_batch_h100(jobs: list[dict[str, Any]]) -> dict[str, Any]:
                     n_f = ((min(len(src_f), int(j["frames"])) - 1) // 4) * 4 + 1
                     idxs = [int(round(i * (len(src_f) - 1) / max(1, n_f - 1))) for i in range(n_f)]
                     frames = [src_f[i].resize((w, h), Image.Resampling.LANCZOS) for i in idxs]
+
+                    # Multi-keyframe pixel-lock (v4.0 fix): pin frame0/frame_last/keyframes with mask=0 black!
+                    kf_raw: dict[int, bytes] = {}
+                    for k_str, kb in (j.get("keyframe_bytes") or {}).items():
+                        kf_raw[int(k_str)] = kb
+                    if j.get("frame0_bytes") and 0 not in kf_raw:
+                        kf_raw[0] = j["frame0_bytes"]
+                    if j.get("frame_last_bytes") and -1 not in kf_raw and (n_f - 1) not in kf_raw:
+                        kf_raw[-1] = j["frame_last_bytes"]
+
+                    mask_frames: list[Image.Image] | None = None
                     refs: list[Image.Image] = []
-                    if j.get("frame0_bytes"):
-                        refs.append(ImageOps.fit(Image.open(io.BytesIO(j["frame0_bytes"])).convert("RGB"), (w, h), method=Image.Resampling.LANCZOS))
+                    if kf_raw:
+                        bm, wm = Image.new("L", (w, h), 0), Image.new("L", (w, h), 255)
+                        mask_frames = [wm] * n_f
+                        for raw_idx, kb in kf_raw.items():
+                            fi = (n_f + raw_idx) if raw_idx < 0 else raw_idx
+                            fi = max(0, min(n_f - 1, fi))
+                            k_img = ImageOps.fit(Image.open(io.BytesIO(kb)).convert("RGB"), (w, h), method=Image.Resampling.LANCZOS)
+                            frames[fi] = k_img
+                            mask_frames[fi] = bm
+                            refs.append(k_img)
                     refs.extend(
                         ImageOps.fit(Image.open(io.BytesIO(b)).convert("RGB"), (w, h), method=Image.Resampling.LANCZOS)
                         for b in (j.get("ref_bytes") or [])
                     )
                     kw = dict(
-                        video=frames, mask=None, prompt=j["prompt"], negative_prompt=neg_text,
+                        video=frames, mask=mask_frames, prompt=j["prompt"], negative_prompt=neg_text,
                         height=h, width=w, num_frames=len(frames), num_inference_steps=n_steps,
                         guidance_scale=1.0, conditioning_scale=c_scale,
                         generator=torch.Generator(device="cuda").manual_seed(int(j["seed"])),
@@ -1095,12 +1176,14 @@ def generate_plates(manifest_path: Path, out_dir: Path) -> dict[str, Any]:
             p for p in [
                 _resolve(s.get("hero_image")), _resolve(s.get("last_image")),
                 _resolve(s.get("frame_start")), _resolve(s.get("frame_end")),
-                _resolve(s.get("depth_mp4")), _resolve(s.get("frame0_image")),
+                _resolve(s.get("depth_mp4")), _resolve(s.get("frame0_image")), _resolve(s.get("frame_last_image")),
+                _resolve(s.get("projected_rgb_mp4")), _resolve(s.get("disocclusion_mask_mp4")),
             ]
             if p
         ]
+        kf_paths = [p for p in (_resolve(v) for v in (s.get("keyframes") or {}).values()) if p]
         ref_paths = [p for p in (_resolve(r) for r in (s.get("ref_images") or [])) if p]
-        asset_hashes = [hashlib.sha256(p.read_bytes()).hexdigest()[:16] for p in paths + ref_paths if p.is_file()]
+        asset_hashes = [hashlib.sha256(p.read_bytes()).hexdigest()[:16] for p in paths + kf_paths + ref_paths if p.is_file()]
         h = shot_sha256(s, asset_hashes)
         hashes[key] = h
         if cache.get(key) == h and (out_dir / f"{key}.mp4").is_file():
@@ -1139,6 +1222,37 @@ def generate_plates(manifest_path: Path, out_dir: Path) -> dict[str, Any]:
             assert fa and fa.is_file() and fb and fb.is_file(), f"Missing matchcut frames: {fa}, {fb}"
             job["frame_start_bytes"] = fa.read_bytes()
             job["frame_end_bytes"] = fb.read_bytes()
+        elif mode == "vace_3d_project":
+            root = Path(__file__).resolve().parent.parent
+            if str(root) not in sys.path:
+                sys.path.insert(0, str(root))
+            pr_p = _resolve(s.get("projected_rgb_mp4"))
+            pm_p = _resolve(s.get("disocclusion_mask_mp4"))
+            if pr_p is None or pm_p is None:
+                from scripts.blender_projector import render_projected_painting
+                kf_map: dict[int, Path] = {}
+                for kf_k, kf_v in (s.get("keyframes") or {}).items():
+                    kp = _resolve(kf_v)
+                    assert kp is not None and kp.is_file(), f"Missing keyframe image {kf_k}: {kp}"
+                    raw_i = int(kf_k)
+                    b_frame = (job["frames"] + 1 + raw_i) if raw_i < 0 else (1 if raw_i == 0 else raw_i)
+                    kf_map[max(1, min(job["frames"], b_frame))] = kp
+                proj_res = render_projected_painting(
+                    s["scene_spec"],
+                    kf_map,
+                    out_dir / f"_proj_{key}",
+                    num_frames=job["frames"],
+                    width=720 if job["native_720p"] else 480,
+                    height=1280 if job["native_720p"] else 832,
+                    living_mask_boxes=s.get("living_mask_boxes"),
+                    painterly_geometry=(look == "noir_painted"),
+                )
+                pr_p = Path(proj_res["projected_rgb_mp4"])
+                pm_p = Path(proj_res["disocclusion_mask_mp4"])
+            assert pr_p.is_file() and pm_p.is_file(), f"Missing projected_rgb_mp4/disocclusion_mask_mp4: {pr_p}, {pm_p}"
+            job["projected_bytes"] = pr_p.read_bytes()
+            job["mask_bytes"] = pm_p.read_bytes()
+            job["ref_bytes"] = [p.read_bytes() for p in (ref_paths + kf_paths) if p.is_file()][:3]
         elif mode == "vace_3d_photo":
             root = Path(__file__).resolve().parent.parent
             if str(root) not in sys.path:
@@ -1172,6 +1286,7 @@ def generate_plates(manifest_path: Path, out_dir: Path) -> dict[str, Any]:
                         num_frames=job["frames"],
                         painterly_depth=is_painted,
                         painterly_clay=is_painted,
+                        painterly_geometry=is_painted,
                     )
                     dp = Path(c_res["depth_mp4"])
                 else:
@@ -1181,6 +1296,17 @@ def generate_plates(manifest_path: Path, out_dir: Path) -> dict[str, Any]:
             f0p = _resolve(s.get("frame0_image"))
             if f0p and f0p.is_file():
                 job["frame0_bytes"] = f0p.read_bytes()
+            flp = _resolve(s.get("frame_last_image"))
+            if flp and flp.is_file():
+                job["frame_last_bytes"] = flp.read_bytes()
+            if isinstance(s.get("keyframes"), dict):
+                kf_b: dict[str, bytes] = {}
+                for kf_k, kf_v in s["keyframes"].items():
+                    kp = _resolve(kf_v)
+                    if kp and kp.is_file():
+                        kf_b[str(int(kf_k))] = kp.read_bytes()
+                if kf_b:
+                    job["keyframe_bytes"] = kf_b
             ref_bytes: list[bytes] = []
             for idx, p in enumerate(p for p in ref_paths if p.is_file()):
                 if idx == 0 and bool(s.get("isolate_ref_bg", False)):

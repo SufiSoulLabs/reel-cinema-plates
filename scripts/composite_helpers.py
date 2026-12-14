@@ -733,3 +733,52 @@ def apply_optical_whip_cut(
     out_frames.extend(fb[n_ov:])
     return _write_rgb_frames(out_frames, out_mp4, w, h)
 
+
+def apply_charcoal_wash_transition(
+    clip_a_mp4: Path,
+    clip_b_mp4: Path,
+    out_mp4: Path,
+    *,
+    wash_frames: int = 10,
+    seed: int = 40,
+) -> Path:
+    """Join two 1080x1920 @ 30fps living-painting plates with a matte charcoal-ink brush wash ($0.00 CPU).
+
+    Replaces photographic 35mm light-leak gate flashes with an organic hand-painted dry-brush ink dissolve
+    that sweeps softly from left-to-right across woven canvas grain without blowing highlights.
+    """
+    from PIL import ImageFilter
+
+    fa, w, h = _read_rgb_frames(clip_a_mp4)
+    fb, wb, hb = _read_rgb_frames(clip_b_mp4)
+    if (wb, hb) != (w, h):
+        fb = [np.asarray(Image.fromarray(f).resize((w, h), Image.Resampling.LANCZOS), dtype=np.uint8) for f in fb]
+    n_ov = max(2, min(int(wash_frames), len(fa) - 1, len(fb) - 1))
+
+    # Deterministic painterly diagonal wash threshold field (smooth dry-brush sweep + organic ragged edge)
+    rng = np.random.default_rng(int(seed))
+    noise_u8 = rng.integers(0, 256, size=(max(32, h // 8), max(32, w // 8)), dtype=np.uint8)
+    rough = np.asarray(
+        Image.fromarray(noise_u8, mode="L").filter(ImageFilter.GaussianBlur(radius=2.2)).resize((w, h), Image.Resampling.BILINEAR),
+        dtype=np.float32,
+    ) / 255.0
+    yy, xx = np.mgrid[0:h, 0:w].astype(np.float32)
+    sweep = (xx / max(1.0, float(w - 1))) * 0.68 + (yy / max(1.0, float(h - 1))) * 0.14 + (rough - 0.5) * 0.36
+    sweep = (sweep - float(sweep.min())) / max(1e-5, float(sweep.max() - sweep.min()))
+    charcoal = np.array([22.0, 24.0, 28.0], dtype=np.float32)
+
+    out_frames: list[np.ndarray] = list(fa[:-n_ov])
+    for i in range(n_ov):
+        u = (i + 0.5) / n_ov
+        # Smooth matte wash front revealing clip B with a subtle damp charcoal pigment leading edge
+        alpha = np.clip((u * 1.32 - sweep) / 0.32, 0.0, 1.0)
+        alpha = alpha * alpha * (3.0 - 2.0 * alpha)
+        edge = (4.0 * alpha * (1.0 - alpha) * 0.42)[..., None]
+        a3 = alpha[..., None]
+        blended = fa[-n_ov + i].astype(np.float32) * (1.0 - a3) + fb[i].astype(np.float32) * a3
+        washed = blended * (1.0 - edge) + charcoal * edge
+        out_frames.append(np.clip(washed, 0.0, 255.0).round().astype(np.uint8))
+    out_frames.extend(fb[n_ov:])
+    return _write_rgb_frames(out_frames, out_mp4, w, h)
+
+
