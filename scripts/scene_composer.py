@@ -13,6 +13,7 @@ Exports clay_f01.png + clay_f48.png (for Clay-to-Photoreal Frame-0 Pixel-Lock), 
 """
 from __future__ import annotations
 
+import glob
 import math
 import os
 import subprocess
@@ -20,9 +21,66 @@ from pathlib import Path
 from typing import Any
 
 import numpy as np
+from PIL import Image
 
-from scripts.blender_rigs import clear_stale_pngs, normalize_depth_sequence
 from scripts.polyhaven_cache import ensure_cc0_gltf
+
+
+def _read_depth_png_linear(path: str | Path) -> np.ndarray:
+    """Read 16-bit linear Mist PNG (`uint16 / 65535`) or legacy 8-bit sRGB PNG (`(u8 / 255)^2.2`)."""
+    with Image.open(path) as im:
+        raw = np.asarray(im)
+    if raw.dtype == np.uint16 or raw.dtype == np.int32:
+        arr = raw[..., 0] if raw.ndim == 3 else raw
+        return np.clip(arr.astype(np.float32) / 65535.0, 0.0, 1.0)
+    gray = raw[..., 0] if raw.ndim == 3 else raw
+    return np.power(np.clip(gray.astype(np.float32) / 255.0, 0.0, 1.0), 2.2)
+
+
+def clear_stale_pngs(directory: Path, patterns: tuple[str, ...]) -> None:
+    """Remove leftover frame PNGs before a re-render so shorter runs never pick up old tail frames."""
+    if not directory.is_dir():
+        return
+    for pat in patterns:
+        for fp in directory.glob(pat):
+            fp.unlink(missing_ok=True)
+
+
+def normalize_depth_sequence(
+    raw_dir: Path,
+    out_mp4: Path,
+    *,
+    fps: int = 16,
+    gamma: float = 1.15,
+) -> Path:
+    """Convert raw Blender Mist depth (16-bit linear or legacy 8-bit sRGB) to clip-global MiDaS-range contrast."""
+    files = sorted(glob.glob(str(raw_dir / "depth_*.png")))
+    if not files:
+        raise FileNotFoundError(f"No depth_*.png frames found in {raw_dir}")
+    lin = [_read_depth_png_linear(f) for f in files]
+    stack = np.stack(lin, axis=0)
+    lo = float(np.percentile(stack, 1.0))
+    hi = float(np.percentile(stack, 99.5))
+    span = max(0.05, hi - lo)
+
+    norm_dir = raw_dir / "depth_norm"
+    norm_dir.mkdir(parents=True, exist_ok=True)
+    clear_stale_pngs(norm_dir, ("d_*.png",))
+    for idx, a in enumerate(lin, 1):
+        n = np.clip((a - lo) / span, 0.0, 1.0)
+        u8 = np.clip((0.02 + 0.96 * np.power(n, float(gamma))) * 255.0, 0, 255).astype(np.uint8)
+        Image.fromarray(u8, mode="L").convert("RGB").save(norm_dir / f"d_{idx:04d}.png")
+
+    subprocess.run(
+        [
+            "ffmpeg", "-y", "-v", "error", "-framerate", str(fps),
+            "-i", str(norm_dir / "d_%04d.png"),
+            "-c:v", "libx264", "-preset", "fast", "-crf", "14", "-pix_fmt", "yuv420p",
+            str(out_mp4),
+        ],
+        check=True,
+    )
+    return out_mp4
 
 ALLOWED_STAGES = frozenset({
     "chamber",
@@ -1092,73 +1150,6 @@ if not STOP_BEFORE_RENDER:
 '''
 
 
-def wobble_depth_sequence(
-    norm_dir: Path,
-    out_mp4: Path,
-    *,
-    amplitude_px: float = 1.6,
-    seed: int = 35,
-) -> Path:
-    """Apply a smooth, temporally consistent hand-drawn brushstroke wobble to normalized depth frames ($0.00 CPU).
-
-    Breaks up razor-sharp 1-pixel CAD edges (window mullions, metal rims) before Wan2.1-VACE so the model
-    paints organic hog-bristle silhouettes instead of tracing CG wireframes, while preserving 3D parallax.
-    """
-    from PIL import Image, ImageFilter
-
-    frames_p = sorted(norm_dir.glob("d_*.png"))
-    if not frames_p:
-        raise FileNotFoundError(f"No normalized d_*.png frames found in {norm_dir}")
-    first = np.asarray(Image.open(frames_p[0]).convert("L"), dtype=np.float32)
-    h, w = first.shape
-    rng = np.random.default_rng(seed)
-
-    def _smooth_field() -> np.ndarray:
-        raw = rng.uniform(0.0, 255.0, (h, w)).astype(np.uint8)
-        sm = np.asarray(Image.fromarray(raw, mode="L").filter(ImageFilter.GaussianBlur(radius=9.5)), dtype=np.float32)
-        sm -= float(sm.mean())
-        return sm / max(1e-5, float(sm.std()))
-
-    dx = _smooth_field() * float(amplitude_px)
-    dy = _smooth_field() * float(amplitude_px)
-    yy, xx = np.mgrid[0:h, 0:w].astype(np.float32)
-    sx = np.clip(xx + dx, 0.0, float(w - 1))
-    sy = np.clip(yy + dy, 0.0, float(h - 1))
-    x0 = np.floor(sx).astype(np.int32)
-    y0 = np.floor(sy).astype(np.int32)
-    x1 = np.minimum(x0 + 1, w - 1)
-    y1 = np.minimum(y0 + 1, h - 1)
-    fx = sx - x0
-    fy = sy - y0
-
-    wob_dir = norm_dir.parent / "depth_painterly"
-    wob_dir.mkdir(parents=True, exist_ok=True)
-    clear_stale_pngs(wob_dir, ("d_*.png",))
-    for idx, fp in enumerate(frames_p, start=1):
-        arr = np.asarray(Image.open(fp).convert("L"), dtype=np.float32)
-        warped = (
-            arr[y0, x0] * (1.0 - fx) * (1.0 - fy)
-            + arr[y0, x1] * fx * (1.0 - fy)
-            + arr[y1, x0] * (1.0 - fx) * fy
-            + arr[y1, x1] * fx * fy
-        )
-        # Gentle 0.65px brush softening kills 1px CAD aliasing without losing depth steps
-        im = Image.fromarray(np.clip(warped, 0.0, 255.0).round().astype(np.uint8), mode="L")
-        im = im.filter(ImageFilter.GaussianBlur(radius=0.65))
-        im.save(wob_dir / f"d_{idx:04d}.png")
-
-    out_mp4.parent.mkdir(parents=True, exist_ok=True)
-    subprocess.run(
-        [
-            "ffmpeg", "-y", "-v", "error", "-framerate", "16",
-            "-i", str(wob_dir / "d_%04d.png"),
-            "-c:v", "libx264", "-crf", "16", "-pix_fmt", "yuv420p", str(out_mp4),
-        ],
-        check=True,
-    )
-    return out_mp4
-
-
 def render_composed_scene(
     spec: dict[str, Any],
     out_dir: Path,
@@ -1167,7 +1158,6 @@ def render_composed_scene(
     width: int = 480,
     height: int = 832,
     export_normals: bool = True,
-    painterly_depth: bool = False,
     painterly_clay: bool = False,
     painterly_geometry: bool = False,
 ) -> dict[str, Any]:
@@ -1186,7 +1176,6 @@ def render_composed_scene(
             resolved_gltfs[idx] = str(Path(pr["glb_path"]).resolve())
 
     use_p_clay = bool(painterly_clay or spec.get("painterly_clay", False))
-    use_p_depth = bool(painterly_depth or spec.get("painterly_depth", False))
     use_p_geom = bool(painterly_geometry or spec.get("painterly_geometry", False))
     script_p = out_dir / "composed_scene.py"
     script_p.write_text(
@@ -1205,8 +1194,6 @@ def render_composed_scene(
     env = {**os.environ, "OUT_DIR": str(out_dir)}
     subprocess.run(["blender", "--background", "--python-exit-code", "1", "--python", str(script_p)], env=env, check=True)
     depth_mp4 = normalize_depth_sequence(out_dir, out_dir / "composed_depth_norm.mp4")
-    if use_p_depth:
-        depth_mp4 = wobble_depth_sequence(out_dir / "depth_norm", out_dir / "composed_depth_painterly.mp4")
     return {
         "depth_mp4": depth_mp4,
         "rig_dir": out_dir,

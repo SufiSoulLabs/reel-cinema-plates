@@ -1,10 +1,8 @@
 #!/usr/bin/env python3
-"""Render TRUE 3D Depth-Occluded + Optical-Bokeh Title Fly-Through ($0.00 local CPU).
+"""Render Universal 3D Depth-Occluded Title Fly-Through ($0.00 local CPU).
 
-Projects high-resolution typography physically inside any Blender camera rig using the exact
-analytical camera matrix from scripts/blender_rigs.py, occludes it pixel-for-pixel behind
-foreground geometry via Blender's linear Mist Z-depth pass, and applies shallow-DOF bokeh
-softening as the lens flies past the title plane.
+Composites crisp typography physically occluded behind foreground geometry using lossless
+16-bit linear Blender Mist depth (`depth_*.png`) OR Apache-2.0 Depth-Anything-V2-Small ONNX.
 """
 from __future__ import annotations
 
@@ -20,20 +18,9 @@ ROOT = Path(__file__).resolve().parent.parent
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from scripts.blender_rigs import RIG_CONFIGS, _read_depth_png_linear, eval_rig_camera, eval_rig_lens
+from scripts.scene_composer import _read_depth_png_linear
 
 W, H, FPS = 1080, 1920, 30
-
-
-def find_perspective_coeffs(src_pts: list[tuple[float, float]], dst_pts: list[tuple[float, float]]) -> list[float]:
-    """Solve 8-DOF homography mapping dst (output screen) -> src (title texture) for PIL Image.transform."""
-    matrix = []
-    for (sx, sy), (dx, dy) in zip(src_pts, dst_pts):
-        matrix.append([dx, dy, 1.0, 0.0, 0.0, 0.0, -sx * dx, -sx * dy])
-        matrix.append([0.0, 0.0, 0.0, dx, dy, 1.0, -sy * dx, -sy * dy])
-    a = np.array(matrix, dtype=np.float64)
-    b = np.array([v for pt in src_pts for v in pt], dtype=np.float64)
-    return np.linalg.solve(a, b).tolist()
 
 
 def read_mp4_rgb_frames(mp4_path: Path, w: int = W, h: int = H) -> list[np.ndarray]:
@@ -92,119 +79,6 @@ def make_title_texture(
     if line2:
         draw.text((tw // 2, 536), line2, font=f_italic, fill=(*accent_rgb, 255), anchor="mm")
     return tex
-
-
-def render_3d_occluded_title(
-    plate_mp4: Path,
-    depth_dir: Path,
-    out_mp4: Path,
-    *,
-    rig_name: str = "window_dive",
-    eyebrow: str = "",
-    line1: str = "TITLE",
-    line2: str = "",
-    plane_pos: tuple[float, float, float] = (0.0, 0.58, 1.56),
-    plane_half_size: tuple[float, float] = (1.06, 0.50),
-    mono_font: Path | None = None,
-    serif_font: Path | None = None,
-    italic_font: Path | None = None,
-    out_strip: Path | None = None,
-) -> Path:
-    """Composite a 3D depth-occluded + optical-bokeh title onto a 1080x1920@30fps cinema plate."""
-    cfg = RIG_CONFIGS[rig_name]
-    f_px = (float(cfg["lens"]) / 36.0) * H
-    cx, cy = W * 0.5, H * 0.5
-    mist_start, mist_depth = float(cfg["mist_start"]), float(cfg["mist_depth"])
-
-    title_tex = make_title_texture(
-        eyebrow=eyebrow, line1=line1, line2=line2,
-        mono_font=mono_font, serif_font=serif_font, italic_font=italic_font,
-    )
-    tw, th = title_tex.size
-
-    depth_files = sorted(depth_dir.glob("depth_*.png"))
-    if not depth_files:
-        raise FileNotFoundError(f"No depth_*.png frames in {depth_dir}")
-    depth_m_frames = [
-        mist_start + mist_depth * (1.0 - np.asarray(Image.fromarray(_read_depth_png_linear(p), mode="F").resize((W, H), Image.Resampling.BILINEAR), dtype=np.float32))
-        for p in depth_files
-    ]
-    n_depth = len(depth_m_frames)
-
-    px, py, pz = plane_pos
-    hw, hh = plane_half_size
-    corners_3d = [
-        np.array([px - hw, py, pz + hh]),
-        np.array([px + hw, py, pz + hh]),
-        np.array([px + hw, py, pz - hh]),
-        np.array([px - hw, py, pz - hh]),
-    ]
-    src_pts = [(0.0, 0.0), (float(tw), 0.0), (float(tw), float(th)), (0.0, float(th))]
-    vid_frames = read_mp4_rgb_frames(plate_mp4, W, H)
-    n_out = len(vid_frames)
-
-    out_mp4.parent.mkdir(parents=True, exist_ok=True)
-    proc = subprocess.Popen(
-        [
-            "ffmpeg", "-y", "-v", "error",
-            "-f", "rawvideo", "-vcodec", "rawvideo", "-pix_fmt", "rgb24",
-            "-s", f"{W}x{H}", "-r", str(FPS), "-i", "-",
-            "-c:v", "libx264", "-preset", "fast", "-crf", "15", "-pix_fmt", "yuv420p",
-            "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709",
-            "-movflags", "+faststart", str(out_mp4),
-        ],
-        stdin=subprocess.PIPE,
-    )
-    assert proc.stdin is not None
-    strip_targets = {int(round(i * min(n_out - 1, 56) / 5.0)) for i in range(6)}
-    strip_imgs: list[Image.Image] = []
-
-    for fi, rgb in enumerate(vid_frames):
-        t = fi / max(1, n_out - 1)
-        f_px = (eval_rig_lens(rig_name, t) / 36.0) * H
-        pos, right, up, fwd = eval_rig_camera(rig_name, t)
-        cam_dists = [float(np.dot(c - pos, fwd)) for c in corners_3d]
-        min_z = min(cam_dists)
-        out_rgb = rgb
-
-        if min_z > 0.25:
-            dst_pts = [
-                (cx + (float(np.dot(c - pos, right)) / cz) * f_px, cy - (float(np.dot(c - pos, up)) / cz) * f_px)
-                for c, cz in zip(corners_3d, cam_dists)
-            ]
-            coeffs = find_perspective_coeffs(src_pts, dst_pts)
-            proj = title_tex.transform((W, H), Image.Transform.PERSPECTIVE, coeffs, resample=Image.Resampling.BICUBIC)
-            if min_z < 1.25:
-                dof_r = ((1.25 - min_z) / 1.00) ** 1.6 * 12.0
-                if dof_r > 0.4:
-                    proj = proj.filter(ImageFilter.GaussianBlur(radius=dof_r))
-            proj_arr = np.asarray(proj, dtype=np.float32)
-
-            df = t * (n_depth - 1)
-            d0, d1 = min(n_depth - 1, int(df)), min(n_depth - 1, int(df) + 1)
-            dw = df - d0
-            scene_d = depth_m_frames[d0] * (1.0 - dw) + depth_m_frames[d1] * dw
-
-            title_d = float(np.linalg.norm(np.array([px, py, pz]) - pos))
-            vis = np.clip((scene_d - (title_d - 0.14)) / 0.18, 0.0, 1.0)
-            pf = min(1.0, max(0.0, (min_z - 0.25) / 0.70))
-            pf = pf * pf * (3.0 - 2.0 * pf)
-            a3 = ((proj_arr[:, :, 3] / 255.0) * vis * pf)[:, :, None]
-            out_rgb = np.clip(rgb.astype(np.float32) * (1.0 - a3) + proj_arr[:, :, :3] * a3, 0, 255).astype(np.uint8)
-
-        proc.stdin.write(out_rgb.tobytes())
-        if out_strip and fi in strip_targets:
-            strip_imgs.append(Image.fromarray(out_rgb).resize((360, 640), Image.Resampling.LANCZOS))
-
-    proc.stdin.close()
-    if proc.wait() != 0:
-        raise RuntimeError("FFmpeg encode failed for 3D occluded title")
-    if out_strip and strip_imgs:
-        strip = Image.new("RGB", (360 * len(strip_imgs), 640), (10, 12, 16))
-        for k, im in enumerate(strip_imgs):
-            strip.paste(im, (k * 360, 0))
-        strip.save(str(out_strip))
-    return out_mp4
 
 
 def render_video_depth_title(
@@ -341,13 +215,11 @@ def render_video_depth_title(
 
 
 def main() -> int:
-    ap = argparse.ArgumentParser(description="Render $0.00 3D depth-occluded optical-bokeh title onto a cinema plate.")
-    ap.add_argument("--mode", choices=("blender_rig", "video_depth"), default="blender_rig")
+    ap = argparse.ArgumentParser(description="Render $0.00 universal 3D depth-occluded title onto any cinema plate.")
     ap.add_argument("--plate", type=Path, required=True)
     ap.add_argument("--depth-dir", type=Path, default=None)
     ap.add_argument("--out-mp4", type=Path, required=True)
     ap.add_argument("--out-strip", type=Path, default=None)
-    ap.add_argument("--rig", default="window_dive")
     ap.add_argument("--depth-cutoff", type=float, default=0.52)
     ap.add_argument("--softness", type=float, default=0.08)
     ap.add_argument("--y-frac", type=float, default=0.36)
@@ -359,25 +231,15 @@ def main() -> int:
     ap.add_argument("--serif-font", type=Path, default=None)
     ap.add_argument("--italic-font", type=Path, default=None)
     args = ap.parse_args()
-    if args.mode == "video_depth":
-        render_video_depth_title(
-            args.plate, args.out_mp4, depth_dir=args.depth_dir,
-            eyebrow=args.eyebrow, line1=args.line1, line2=args.line2,
-            depth_cutoff=args.depth_cutoff, softness=args.softness,
-            y_frac=args.y_frac, scale_frac=args.scale_frac,
-            mono_font=args.mono_font, serif_font=args.serif_font, italic_font=args.italic_font,
-            out_strip=args.out_strip,
-        )
-    else:
-        if args.depth_dir is None:
-            ap.error("--depth-dir is required when --mode=blender_rig")
-        render_3d_occluded_title(
-            args.plate, args.depth_dir, args.out_mp4,
-            rig_name=args.rig, eyebrow=args.eyebrow, line1=args.line1, line2=args.line2,
-            mono_font=args.mono_font, serif_font=args.serif_font, italic_font=args.italic_font,
-            out_strip=args.out_strip,
-        )
-    print(f"DEPTH_TITLE_OK ({args.mode}): {args.out_mp4}")
+    render_video_depth_title(
+        args.plate, args.out_mp4, depth_dir=args.depth_dir,
+        eyebrow=args.eyebrow, line1=args.line1, line2=args.line2,
+        depth_cutoff=args.depth_cutoff, softness=args.softness,
+        y_frac=args.y_frac, scale_frac=args.scale_frac,
+        mono_font=args.mono_font, serif_font=args.serif_font, italic_font=args.italic_font,
+        out_strip=args.out_strip,
+    )
+    print(f"DEPTH_TITLE_OK: {args.out_mp4}")
     return 0
 
 

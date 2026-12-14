@@ -31,13 +31,13 @@ from typing import Any
 import numpy as np
 from PIL import Image, ImageFilter
 
-from scripts.blender_rigs import clear_stale_pngs
 from scripts.cinema_optics import apply_painted_canvas_finish, load_rig_depth_meters, load_rig_normals
 from scripts.polyhaven_cache import ensure_cc0_gltf
 from scripts.scene_composer import (
     _camera_curve_for_spec,
     _ease_camera_t,
     build_composed_blender_script,
+    clear_stale_pngs,
     eval_spec_mist_bounds,
     validate_scene_spec,
 )
@@ -265,7 +265,6 @@ def build_projector_blender_script(
     bleed_jump_m: float = 0.22,
     keyframe_overscans: dict[int, float] | None = None,
     render_frames: list[int] | None = None,
-    apply_shadow_gobo: bool = False,
     render_guide_clay: bool = False,
     painterly_geometry: bool = False,
     backdrop_image: Path | str | None = None,
@@ -285,11 +284,10 @@ def build_projector_blender_script(
     ov_map = {int(k): max(1.0, float(v)) for k, v in (keyframe_overscans or {}).items()}
     kf_sorted = [(int(k), str(Path(v).resolve()), ov_map.get(int(k), 1.0)) for k, v in sorted(keyframes.items())]
     r_frames = sorted({max(1, min(int(num_frames), int(f))) for f in render_frames}) if render_frames else None
-    do_gobo = bool(apply_shadow_gobo and str(spec.get("kinetic_accent", "none")).strip() != "none")
     bd_path = str(Path(backdrop_image).resolve()) if backdrop_image else ""
     proj_suffix = f'''
 
-# --- 5) MULTI-CAMERA 3D PAINTING PROJECTION + EXR SILHOUETTE BLEED GUARD + LIVINGMASK + GOBO ---
+# --- 5) MULTI-CAMERA 3D PAINTING PROJECTION + EXR SILHOUETTE BLEED GUARD + LIVINGMASK ---
 import numpy as _np
 
 KEYFRAMES = {kf_sorted!r}
@@ -298,7 +296,6 @@ MIN_GRAZING = {float(min_grazing)!r}
 BLEED_PX = {max(0, int(bleed_guard_px))!r}
 BLEED_JUMP = {float(bleed_jump_m)!r}
 RENDER_FRAMES = {r_frames!r}
-DO_GOBO_PASS = {do_gobo!r}
 RENDER_GUIDE_CLAY = {bool(render_guide_clay)!r}
 BACKDROP_IMG = {bd_path!r}
 
@@ -388,32 +385,6 @@ if RENDER_GUIDE_CLAY and RENDER_FRAMES:
     for rf in RENDER_FRAMES:
         scene.frame_set(rf); scene.render.filepath = str(OUT_DIR / f"guide_clay_{{rf:04d}}.png")
         bpy.ops.render.render(write_still=True)
-
-# Optional Step 5-0B: Shadow-Only Painterly Gobo Pass (renders real 3D Cycles shadows BEFORE materials are overwritten!)
-if DO_GOBO_PASS:
-    white_mat = bpy.data.materials.new("GoboWhiteMat")
-    white_mat.use_nodes = True
-    bsdf_w = white_mat.node_tree.nodes.get("Principled BSDF")
-    bsdf_w.inputs["Base Color"].default_value = (0.85, 0.85, 0.85, 1.0)
-    bsdf_w.inputs["Roughness"].default_value = 1.0
-    if "Specular IOR Level" in bsdf_w.inputs:
-        bsdf_w.inputs["Specular IOR Level"].default_value = 0.0
-    for o in mesh_objs:
-        o.data.materials.clear()
-        o.data.materials.append(white_mat)
-    scene.cycles.samples = 2; scene.cycles.max_bounces = 1; scene.cycles.diffuse_bounces = 1; scene.cycles.glossy_bounces = 0
-    scene.render.resolution_percentage = 50
-    scene.render.image_settings.file_format = "PNG"; scene.render.image_settings.color_mode = "BW"; scene.render.image_settings.color_depth = "8"
-    scene.view_settings.view_transform = "Standard"; scene.view_settings.look = "None"
-    scene.use_nodes = False
-    if RENDER_FRAMES is not None:
-        for rf in RENDER_FRAMES:
-            scene.frame_set(rf); scene.render.filepath = str(OUT_DIR / f"gobo_{{rf:04d}}.png")
-            bpy.ops.render.render(write_still=True)
-    else:
-        scene.render.filepath = str(OUT_DIR / "gobo_")
-        bpy.ops.render.render(animation=True)
-    scene.render.resolution_percentage = 100
 
 scene.cycles.samples = 1
 scene.cycles.max_bounces = 0
@@ -899,7 +870,6 @@ def render_projected_guide(
             bleed_guard_px=bleed_guard_px,
             keyframe_overscans=keyframe_overscans,
             render_frames=t_frames,
-            apply_shadow_gobo=False,
             render_guide_clay=True,
             painterly_geometry=painterly_geometry,
             backdrop_image=backdrop_image,
@@ -930,24 +900,6 @@ def render_projected_guide(
     return guides
 
 
-def _apply_shadow_only_gobo(rgb: np.ndarray, gobo_path: Path, *, shadow_floor: float = 0.54) -> np.ndarray:
-    """Multiply real 3D Cycles shadow gobo strictly in `[shadow_floor, 1.0]` (never brightens/amplifies dark paint!)."""
-    g = np.asarray(Image.open(gobo_path).convert("L"), dtype=np.float32) / 255.0
-    if g.shape != rgb.shape[:2]:
-        g = np.asarray(
-            Image.fromarray((g * 255.0).astype(np.uint8), mode="L").resize((rgb.shape[1], rgb.shape[0]), Image.Resampling.BILINEAR),
-            dtype=np.float32,
-        ) / 255.0
-    p95 = float(np.percentile(g, 95.0))
-    if p95 < 0.04:
-        return rgb
-    ratio = np.clip(g / p95, 0.0, 1.0)
-    # Soft painterly chiaroscuro step (keeps shadow edges organic, never harsh digital bands)
-    s_curve = ratio * ratio * (3.0 - 2.0 * ratio)
-    mult = float(shadow_floor) + (1.0 - float(shadow_floor)) * s_curve
-    return np.clip(rgb.astype(np.float32) * mult[..., None], 0.0, 255.0).round().astype(np.uint8)
-
-
 def render_projected_painting(
     spec: dict[str, Any],
     keyframes: dict[int, Path | str],
@@ -963,21 +915,19 @@ def render_projected_painting(
     bleed_jump_m: float = 0.22,
     feather_mask_px: float = 2.5,
     keyframe_overscans: dict[int, float] | None = None,
-    apply_shadow_gobo: bool = False,
-    shadow_floor: float = 0.54,
     living_mask_boxes: list[tuple[float, float, float, float]] | None = None,
     painterly_geometry: bool = False,
     backdrop_image: Path | str | None = None,
     pure_blender_out: Path | None = None,
     light_pos_xy: tuple[float, float] = (0.50, 0.56),
 ) -> dict[str, Any]:
-    """Project 1-3 painted keyframes onto Blender 3D geometry ($0.00 CPU) and emit VACE-ready RGB + Mask videos.
+    """Project 1-5 painted keyframes onto Blender 3D geometry ($0.00 CPU) and emit VACE-ready RGB + Mask videos.
 
-    v4.1 capabilities:
+    Capabilities:
       - `keyframe_overscans`: e.g. `{1: 1.15}` projects a 1.15x overscan Frame 1 painting beyond frame borders.
       - `bleed_guard_px`: EXR depth-discontinuity guard eliminating ghost prop/wire outlines behind foreground objects.
       - `spec["living_zones"]`: 3D-tracked occlusion-aware `LivingMask` pass for flames, rain panes, smoke & dust.
-      - `apply_shadow_gobo`: Shadow-only `[shadow_floor, 1.0]` Cycles gobo sweep for kinetic accents.
+      - `backdrop_image`: 18m curved Painted Horizon Vista Dome (0% sky mask, real 3D parallax behind piers/windows).
       - `feather_mask_px`: Soft Gaussian feathering on `disocclusion_mask.mp4` for invisible VACE brushstroke blends.
       - `pure_blender_out`: Optional `$0.00`-GPU broadcast `1080x1920 @ 30fps CFR BT.709` export.
     """
@@ -988,7 +938,7 @@ def render_projected_painting(
         raise ValueError("keyframes must contain at least one {frame_1idx: image_path} entry")
 
     out_dir.mkdir(parents=True, exist_ok=True)
-    clear_stale_pngs(out_dir, ("proj_rgb_*.png", "proj_mask_*.png", "depth_*.png", "normal_*.png", "living_mask_*.png", "gobo_*.png"))
+    clear_stale_pngs(out_dir, ("proj_rgb_*.png", "proj_mask_*.png", "depth_*.png", "normal_*.png", "living_mask_*.png"))
     resolved_gltfs = _resolve_spec_gltfs(spec)
     kf_str = {int(k): str(Path(v).resolve()) for k, v in keyframes.items()}
     ov_map = {int(k): max(1.0, float(v)) for k, v in (keyframe_overscans or {}).items()}
@@ -1006,7 +956,6 @@ def render_projected_painting(
             bleed_guard_px=bleed_guard_px,
             bleed_jump_m=bleed_jump_m,
             keyframe_overscans=ov_map,
-            apply_shadow_gobo=apply_shadow_gobo,
             painterly_geometry=painterly_geometry,
             backdrop_image=backdrop_image,
         ),
@@ -1043,7 +992,6 @@ def render_projected_painting(
 
     mask_fracs: list[float] = []
     living_fracs: list[float] = []
-    gobo_applied = False
     pure_frames: list[np.ndarray] = []
     max_filt_sz = max(3, int(dilate_mask_px) | 1) if dilate_mask_px >= 3 else 0
     feather_r = max(0.0, float(feather_mask_px))
@@ -1056,18 +1004,10 @@ def render_projected_painting(
             m_im = m_im.filter(ImageFilter.MaxFilter(size=max_filt_sz))
         m_arr = (np.asarray(m_im, dtype=np.uint8) > 127).astype(np.uint8) * 255
 
-        # Apply optional Shadow-Only Painterly Gobo Sweep (strictly <= 1.0 darkening!)
-        gobo_p = out_dir / f"gobo_{i:04d}.png"
-        if apply_shadow_gobo and gobo_p.is_file():
-            rgb = _apply_shadow_only_gobo(rgb, gobo_p, shadow_floor=shadow_floor)
-            gobo_applied = True
-
         # Exact keyframe anchors stay pixel-locked (mask == 0)
         living_p = out_dir / f"living_mask_{i:04d}.png"
         if i in kf_set:
             rgb = kf_imgs[i].copy()
-            if apply_shadow_gobo and gobo_p.is_file():
-                rgb = _apply_shadow_only_gobo(rgb, gobo_p, shadow_floor=shadow_floor)
             m_arr[:, :] = 0
             living_fracs.append(0.0)
         else:
@@ -1121,7 +1061,6 @@ def render_projected_painting(
         "mean_mask_frac": round(float(np.mean(mask_fracs)), 4),
         "max_mask_frac": round(float(np.max(mask_fracs)), 4),
         "mean_living_frac": round(float(np.mean(living_fracs)), 4),
-        "gobo_applied": gobo_applied,
     }
 
     # Optional $0.00-GPU Pure-Blender Living Painting Master (1080x1920 @ 30fps CFR BT.709)

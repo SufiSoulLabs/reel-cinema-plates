@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Offline contract, math, license, film emulsion, audio mix, and real-FFmpeg tests ($0.00)."""
+"""Offline contract, math, license, painted finish, audio mix, and real-FFmpeg/Blender tests ($0.00)."""
 from __future__ import annotations
 
 import ast
@@ -11,21 +11,9 @@ from pathlib import Path
 import numpy as np
 from PIL import Image
 
-from scripts.blender_rigs import (
-    ALLOWED_RIGS,
-    RIG_CONFIGS,
-    build_blender_rig_script,
-    eval_rig_camera,
-    eval_rig_focus_distance,
-    eval_rig_lens,
-    eval_rig_mist_bounds,
-    normalize_depth_sequence,
-)
 from scripts.blender_projector import build_projector_blender_script, render_projected_painting
 from scripts.cinema_optics import (
     _png_bit_depth,
-    apply_cinema_depth_optics,
-    apply_dynamic_light_sweep,
     apply_painted_canvas_finish,
     load_rig_depth_meters,
     load_rig_normals,
@@ -34,7 +22,6 @@ from scripts.cinema_worker import (
     ALLOWED_LOOKS,
     ALLOWED_MODES,
     ALLOWED_PHOTO_RIGS as WORKER_ALLOWED_PHOTO_RIGS,
-    ALLOWED_RIGS as WORKER_ALLOWED_RIGS,
     CinemaH100Worker,
     DEFAULT_LOOK,
     PAINTED_NEG,
@@ -49,19 +36,13 @@ from scripts.cinema_worker import (
     resolve_native_720p,
     resolve_negative_prompt,
     resolve_painted_finish,
-    resolve_refine_strength,
-    resolve_refine_wan22,
-    resolve_reward_lora_weight,
     resolve_steps,
     resolve_style_suffix,
-    resolve_upscaler,
     shot_sha256,
     validate_shots,
 )
 from scripts.composite_helpers import (
     apply_charcoal_wash_transition,
-    apply_film_gate_flash,
-    apply_optical_whip_cut,
     apply_paper_light_spill,
     apply_speed_ramp,
     extract_contact_strip,
@@ -71,9 +52,8 @@ from scripts.composite_helpers import (
     render_frame0_hook_overlay,
     render_fullbleed_to_frame_morph,
 )
-from scripts.depth_title import find_perspective_coeffs, render_3d_occluded_title, render_video_depth_title
+from scripts.depth_title import render_video_depth_title
 from scripts.editorial_bridge import build_hybrid_editorial_reel, resolve_host_episode
-from scripts.film_emulsion import STOCK_LUTS, apply_film_emulsion
 from scripts.photo_3d_cam import ALLOWED_PHOTO_RIGS, eval_photo_rig_pose, render_photo_3d_trajectory
 from scripts.polyhaven_cache import EDITORIAL_CC0_PROPS
 from scripts.scene_composer import (
@@ -84,12 +64,13 @@ from scripts.scene_composer import (
     ALLOWED_PHYSICS,
     ALLOWED_STAGES,
     build_composed_blender_script,
+    clear_stale_pngs,
     eval_spec_focus_distance,
     eval_spec_lens,
     eval_spec_mist_bounds,
+    normalize_depth_sequence,
     render_composed_scene,
     validate_scene_spec,
-    wobble_depth_sequence,
 )
 from scripts.soundstage import mix_cinema_soundtrack, run_soundstage
 from scripts.video_depth import temporal_smooth_depths
@@ -126,10 +107,18 @@ def _make_dummy_wav(path: Path, *, freq: int = 220, dur: float = 2.0) -> Path:
 def test_license_manifest_strictly_commercial_clean(tmp_path: Path) -> None:
     mf = json.loads((ROOT / "references" / "license_manifest.json").read_text(encoding="utf-8"))
     allowed = set(mf["allowed_spdx"])
-    assert len(mf["models"]) >= 16
+    assert len(mf["models"]) == 11
     ids = {m["id"] for m in mf["models"]}
-    # Non-commercial MMAudio (CC-BY-NC-4.0) was removed in v4.0 — 100% of models must be commercial-clean!
-    assert "hkchengrex/MMAudio::large_44k_v2" not in ids
+    # Non-commercial MMAudio and purged photo/5B/upscaler models must not be listed
+    for banned in (
+        "hkchengrex/MMAudio::large_44k_v2",
+        "Wan-AI/Wan2.2-TI2V-5B-Diffusers",
+        "xinntao/Real-ESRGAN::RealESRGAN_x2plus.pth",
+        "JanLohse/spectral_film_lut",
+        "OpenImagingLab/FlashVSR_Plus::ruchangyao/FlashVSR_plus",
+        "alibaba-pai/Wan2.2-Fun-Reward-LoRAs",
+    ):
+        assert banned not in ids
     for m in mf["models"]:
         assert m["commercial_ok"] is True
         assert m["spdx"] in allowed, f"Disallowed SPDX license: {m}"
@@ -144,72 +133,7 @@ def test_license_manifest_strictly_commercial_clean(tmp_path: Path) -> None:
         assert "CC-BY-NC-4.0" in str(exc)
 
 
-def test_blender_rigs_script_and_camera_poses() -> None:
-    assert {"desk_macro_push", "archival_flyover", "vault_breach", "probe_slalom", "vertigo_dolly_zoom", "cinebot_plunge"}.issubset(ALLOWED_RIGS)
-    assert WORKER_ALLOWED_RIGS == ALLOWED_RIGS
-    assert len(ALLOWED_RIGS) >= 10
-    for rig in sorted(ALLOWED_RIGS):
-        src = build_blender_rig_script(rig, num_frames=17, width=480, height=832)
-        ast.parse(src)
-        assert "bpy.ops.render.render(animation=True)" in src
-        ms, md = eval_rig_mist_bounds(rig)
-        assert ms > 0.0 and md > 3.0
-        for t in (0.0, 0.5, 1.0):
-            pos, right, up, fwd = eval_rig_camera(rig, t)
-            lens = eval_rig_lens(rig, t)
-            fdist = eval_rig_focus_distance(rig, t)
-            assert lens >= 18.0 and fdist >= 0.15
-            assert pos.shape == (3,)
-            assert abs(np.linalg.norm(fwd) - 1.0) < 1e-6
-            assert abs(np.linalg.norm(right) - 1.0) < 1e-6
-            assert abs(np.linalg.norm(up) - 1.0) < 1e-6
-            assert abs(float(np.dot(right, fwd))) < 1e-6
-    assert "WinMullion_" in build_blender_rig_script("vault_breach")
-    assert "ScaleRodL" in build_blender_rig_script("probe_slalom")
-    assert "HallBackShelf_" in build_blender_rig_script("vertigo_dolly_zoom")
-
-    # Mathematical Vertigo invariant: d(t) / f(t) stays constant across the entire counter-dolly!
-    tgt = np.array(RIG_CONFIGS["vertigo_dolly_zoom"]["tgt_start"], dtype=np.float64)
-    ratios = []
-    for t in (0.0, 0.25, 0.5, 0.75, 1.0):
-        pos, _, _, _ = eval_rig_camera("vertigo_dolly_zoom", t)
-        ratios.append(float(np.linalg.norm(tgt - pos)) / eval_rig_lens("vertigo_dolly_zoom", t))
-    assert max(ratios) - min(ratios) < 1e-4
-    assert eval_rig_lens("vertigo_dolly_zoom", 1.0) > eval_rig_lens("vertigo_dolly_zoom", 0.0) * 2.5
-
-
-def test_cinema_optics_shallow_dof_godrays_and_anamorphic(tmp_path: Path) -> None:
-    # Build synthetic high-frequency checkerboard split into near (0.8m), in-focus (3.0m), and far (7.5m) bands
-    h, w = 160, 96
-    yy, xx = np.mgrid[0:h, 0:w]
-    checker = (((xx // 4) + (yy // 4)) % 2 * 180 + 25).astype(np.uint8)
-    frame = np.stack([checker, checker, checker], axis=-1)
-    # Hot practical lamp highlight in upper right for anamorphic streak test
-    frame[20:28, 70:78] = (255, 245, 220)
-    z_map = np.full((h, w), 3.0, dtype=np.float32)
-    z_map[:, :24] = 0.85   # near foreground door
-    z_map[:, 68:] = 7.50   # deep background library
-
-    out = apply_cinema_depth_optics(
-        [frame, frame], [z_map, z_map], [3.0, 3.0],
-        aperture_blur_px=6.0, godray_strength=0.18, dust_count=12, anamorphic_strength=0.20, seed=7,
-    )
-    assert len(out) == 2 and out[0].shape == (h, w, 3) and out[0].dtype == np.uint8
-    # Midground focal band stays sharper (higher spatial contrast std) than blurred far background band!
-    mid_std = float(out[0][60:120, 32:60].std())
-    far_std = float(out[0][60:120, 74:92].std())
-    assert mid_std > far_std * 1.15
-
-    # Verify load_rig_depth_meters round-trips linear Mist bounds cleanly
-    raw = tmp_path / "rig"
-    raw.mkdir()
-    for i in range(1, 4):
-        Image.fromarray(np.full((32, 24), 128, dtype=np.uint8), mode="L").save(raw / f"depth_{i:04d}.png")
-    zs = load_rig_depth_meters(raw, 0.2, 10.0, target_n=5, target_size=(48, 64))
-    assert len(zs) == 5 and zs[0].shape == (64, 48) and 0.2 <= float(zs[0].mean()) <= 10.2
-
-
-def test_normalize_depth_sequence_preserves_midas_contrast_and_global_stability(tmp_path: Path) -> None:
+def test_normalize_depth_sequence_and_depth_loaders(tmp_path: Path) -> None:
     raw = tmp_path / "raw"
     raw.mkdir()
     # Frame 1-3: static room gradient; Frame 4-5: bright foreground object enters right side.
@@ -226,38 +150,27 @@ def test_normalize_depth_sequence_preserves_midas_contrast_and_global_stability(
     assert d5.max() > 235 and d1.min() < 30
     assert np.array_equal(d1[:, :20], d5[:, :20]), "Static background pixels breathed across frames!"
 
+    # Verify load_rig_depth_meters and load_rig_normals round-trip cleanly
+    zs = load_rig_depth_meters(raw, 0.2, 10.0, target_n=5, target_size=(48, 64))
+    assert len(zs) == 5 and zs[0].shape == (64, 48) and 0.2 <= float(zs[0].mean()) <= 10.2
+    ndir = tmp_path / "ndir"
+    ndir.mkdir()
+    enc = np.full((32, 24, 3), (128, 128, 255), dtype=np.uint8)  # (0, 0, +1)
+    Image.fromarray(enc).save(ndir / "normal_0001.png")
+    norms = load_rig_normals(ndir, target_n=3, target_size=(48, 64))
+    assert len(norms) == 3 and norms[0].shape == (64, 48, 3) and float(norms[0][..., 2].mean()) > 0.9
+
 
 def test_validate_shots_role_routing_and_sha256_cache_hit(tmp_path: Path) -> None:
-    assert DEFAULT_LOOK == "noir_painted" and ALLOWED_LOOKS == {"noir_painted", "cinema_35mm"}
+    assert DEFAULT_LOOK == "noir_painted" and ALLOWED_LOOKS == {"noir_painted"}
+    assert ALLOWED_MODES == {"vace_3d_project", "vace_matchcut", "vace_3d_photo", "i2v_a14b"}
     img = tmp_path / "hero.png"
     Image.new("RGB", (64, 64), (20, 30, 40)).save(img)
     shots = [
-        {"key": "hook", "mode": "vace_depth", "look": "cinema_35mm", "role": "hero_full", "rig": "vault_breach", "isolate_ref_bg": True, "prompt": "Surge through vault doors"},
-        {"key": "bridge", "mode": "vace_matchcut", "look": "cinema_35mm", "frame_start": str(img), "frame_end": str(img), "prompt": "Match cut"},
-        {"key": "hero_a14b", "mode": "i2v_a14b", "look": "cinema_35mm", "role": "hero_full", "steps": 6, "hero_image": str(img), "prompt": "27B MoE pour-over steam"},
-        {"key": "framed_a14b", "mode": "i2v_a14b", "look": "cinema_35mm", "role": "framed_plate", "hero_image": str(img), "prompt": "Inset editorial plate"},
-        {"key": "broll", "mode": "i2v", "look": "cinema_35mm", "hero_image": str(img), "prompt": "5B fallback steam"},
-        {"key": "photo3d", "mode": "vace_3d_photo", "look": "cinema_35mm", "role": "hero_full", "photo_rig": "vertigo_warp_3d", "hero_image": str(img), "prompt": "3D photo vertigo pull"},
-        {
-            "key": "composed",
-            "mode": "vace_depth",
-            "look": "cinema_35mm",
-            "role": "hero_full",
-            "frame0_image": str(img),
-            "scene_spec": {"stage": "corridor", "opener": "dilating_iris", "camera": "push_through", "props": [{"primitive": "shard_ring", "physics": "rigidbody_freeze"}]},
-            "prompt": "Push through brass iris into brutalist corridor",
-        },
-        # Default look (omitted -> 'noir_painted')
-        {
-            "key": "painted_hero",
-            "mode": "vace_depth",
-            "role": "hero_full",
-            "frame0_image": str(img),
-            "frame_last_image": str(img),
-            "scene_spec": {"stage": "chamber", "opener": "arched_window", "camera": "arc_push"},
-            "prompt": "Arc smoothly through garret window toward brass lantern",
-        },
-        # v4.0 True 3D Projected Living Painting (default noir_painted)
+        {"key": "bridge", "mode": "vace_matchcut", "frame_start": str(img), "frame_end": str(img), "prompt": "Portal match cut"},
+        {"key": "hero_a14b", "mode": "i2v_a14b", "role": "hero_full", "steps": 6, "hero_image": str(img), "prompt": "Painted steam"},
+        {"key": "framed_a14b", "mode": "i2v_a14b", "role": "framed_plate", "hero_image": str(img), "prompt": "Inset editorial plate"},
+        {"key": "photo3d", "mode": "vace_3d_photo", "role": "hero_full", "photo_rig": "vertigo_warp_3d", "hero_image": str(img), "prompt": "3D painting vertigo pull"},
         {
             "key": "projected_hero",
             "mode": "vace_3d_project",
@@ -267,62 +180,35 @@ def test_validate_shots_role_routing_and_sha256_cache_hit(tmp_path: Path) -> Non
             "prompt": "Arc smoothly down wet nocturnal alley painted in matte gouache",
         },
     ]
-    assert "vace_3d_project" in ALLOWED_MODES
     assert validate_shots(shots) == []
     assert resolve_keyframe_indices(["0", "-1", "24"], 49) == [0, 24, 48]
-    # 1. Explicit cinema_35mm routing
-    assert resolve_conditioning_scale(shots[0]) == 0.85
-    assert resolve_conditioning_scale(shots[1]) == 1.0
-    assert resolve_conditioning_scale(shots[5]) == 0.92
-    assert resolve_nag_scale(shots[0]) == 4.0 and resolve_nag_scale(shots[4]) == 0.0 and resolve_nag_scale(shots[5]) == 4.0
-    assert resolve_upscaler(shots[0]) == "flashvsr_plus"
-    assert resolve_upscaler(shots[2]) == "flashvsr_plus"
-    assert resolve_upscaler(shots[3]) == "esrgan"
-    assert resolve_upscaler(shots[5]) == "flashvsr_plus"
-    assert resolve_refine_wan22(shots[0]) is True
-    assert resolve_refine_wan22(shots[5]) is True
-    assert resolve_refine_wan22(shots[6]) is True
-    assert resolve_refine_wan22(shots[3]) is False
-    assert resolve_refine_wan22({**shots[0], "role": "framed_plate"}) is False
-    assert resolve_refine_strength(shots[0]) == 0.28
-    assert resolve_motion_amplitude(shots[2]) == 1.15 and resolve_motion_amplitude(shots[0]) == 1.0
-    assert resolve_reward_lora_weight(shots[2]) == 0.35 and resolve_reward_lora_weight(shots[0]) == 0.0
-    assert resolve_native_720p(shots[2]) is True and resolve_steps(shots[2]) == 6
-    assert resolve_native_720p(shots[3]) is False and resolve_steps(shots[3]) == 4
+
+    # Routing checks across all 4 active painted modes
+    assert resolve_conditioning_scale(shots[0]) == 1.0
+    assert resolve_conditioning_scale(shots[3]) == 0.92
+    assert resolve_conditioning_scale(shots[4]) == 0.95
+    assert resolve_nag_scale(shots[0]) == 3.5 and resolve_nag_scale(shots[1]) == 3.5 and resolve_nag_scale(shots[4]) == 3.5
+    assert resolve_motion_amplitude(shots[1]) == 1.15 and resolve_motion_amplitude(shots[4]) == 1.0
+    assert resolve_native_720p(shots[1]) is True and resolve_steps(shots[1]) == 6
+    assert resolve_native_720p(shots[2]) is False and resolve_steps(shots[2]) == 4
+    assert resolve_native_720p(shots[3]) is True and resolve_native_720p(shots[4]) is True
     assert resolve_native_720p({"key": "implicit_framed", "mode": "i2v_a14b", "hero_image": str(img), "prompt": "Inset"}) is False
-    assert resolve_native_720p({**shots[3], "native_720p": True}) is True
+    assert resolve_native_720p({**shots[2], "native_720p": True}) is True
+    assert resolve_look(shots[4]) == "noir_painted"
+    assert resolve_style_suffix(shots[4]) == PAINTED_STYLE_SUFFIX
+    assert resolve_negative_prompt(shots[4]) == PAINTED_NEG
 
-    # 2. Default noir_painted routing (when 'look' is omitted)
-    ph = shots[7]
-    assert resolve_look(ph) == "noir_painted"
-    assert resolve_style_suffix(ph) == PAINTED_STYLE_SUFFIX
-    assert resolve_negative_prompt(ph) == PAINTED_NEG
-    assert resolve_native_720p(ph) is True
-    assert resolve_conditioning_scale(ph) == 0.68
-    assert resolve_nag_scale(ph) == 3.5
-    assert resolve_upscaler(ph) == "bicubic"
-    assert resolve_refine_wan22(ph) is False
-    assert resolve_reward_lora_weight({"key": "pi2v", "mode": "i2v_a14b", "hero_image": str(img), "prompt": "Painted"}) == 0.0
-
-    # 3. v4.0 True 3D Projected Living Painting routing
-    pj = shots[8]
-    assert resolve_look(pj) == "noir_painted"
-    assert resolve_conditioning_scale(pj) == 0.95
-    assert resolve_native_720p(pj) is True
-    assert resolve_upscaler(pj) == "bicubic"
-    assert resolve_nag_scale(pj) == 3.5
-    assert resolve_refine_wan22(pj) is False
-
-    assert len(validate_shots([{"key": "bad key!", "mode": "unknown", "look": "neon_plastic", "role": "weird", "upscaler": "bad", "steps": 99, "conditioning_scale": 9.0, "nag_scale": -1.0, "motion_amplitude": 9.0, "reward_lora_weight": 5.0, "refine_strength": 0.99, "photo_rig": "nope", "scene_spec": {"stage": "mars"}, "prompt": ""}])) >= 14
+    # Legacy modes/looks must fail offline validation
+    assert len(validate_shots([{"key": "bad key!", "mode": "vace_depth", "look": "cinema_35mm", "role": "weird", "steps": 99, "conditioning_scale": 9.0, "nag_scale": -1.0, "motion_amplitude": 9.0, "photo_rig": "nope", "scene_spec": {"stage": "mars"}, "prompt": ""}])) >= 10
     assert len(validate_shots([{"key": "bad_proj", "mode": "vace_3d_project", "prompt": "Missing projection inputs"}])) >= 1
 
     manifest = tmp_path / "shots.json"
-    manifest.write_text(json.dumps({"shots": [shots[2]]}), encoding="utf-8")
+    manifest.write_text(json.dumps({"shots": [shots[1]]}), encoding="utf-8")
     out_dir = tmp_path / "out"
     out_dir.mkdir()
     (out_dir / "hero_a14b.mp4").write_bytes(b"fake-mp4")
     ah = [hashlib.sha256(img.read_bytes()).hexdigest()[:16]]
-    (out_dir / "cinema_manifest.json").write_text(json.dumps({"hero_a14b": shot_sha256(shots[2], ah)}), encoding="utf-8")
+    (out_dir / "cinema_manifest.json").write_text(json.dumps({"hero_a14b": shot_sha256(shots[1], ah)}), encoding="utf-8")
     res = generate_plates(manifest, out_dir)
     assert res == {"status": "CACHE_HIT", "generated": [], "cached": ["hero_a14b"]}
 
@@ -357,7 +243,6 @@ def test_breakout_light_spill_speed_ramp_and_host_agnostic_bridge(tmp_path: Path
     paper = np.full((1920, 1080, 3), (247, 243, 234), dtype=np.uint8)
     warm_plate = np.full((560, 780, 3), (240, 140, 30), dtype=np.uint8)
     spilled = apply_paper_light_spill(paper, warm_plate, (150, 420, 780, 560), strength=0.22)
-    # Near border (10px above box) gets warm shift vs far bottom-left corner untouched
     assert spilled[410, 500, 2] < paper[410, 500, 2] - 4
     assert np.array_equal(spilled[1880, 20], paper[1880, 20])
 
@@ -366,7 +251,6 @@ def test_breakout_light_spill_speed_ramp_and_host_agnostic_bridge(tmp_path: Path
     vdepth = tmp_path / "vdepth"
     vdepth.mkdir()
     for i in range(1, 6):
-        # Center column is near foreground (245) so top subject breaks out above target_box!
         arr = np.full((64, 36), 30, dtype=np.uint8)
         arr[:, 12:24] = 245
         Image.fromarray(arr, mode="L").save(vdepth / f"vdepth_{i:04d}.png")
@@ -398,7 +282,7 @@ def test_breakout_light_spill_speed_ramp_and_host_agnostic_bridge(tmp_path: Path
     hv2, ha2, kind2 = resolve_host_episode(episode_dir=ed_dir)
     assert kind2 == "editorial-dossier-studio" and hv2.name == "4_video.mp4" and ha2 is not None
 
-    # 4. End-to-end host-agnostic editorial bridge (hook morph + breakout inset + sidechain-ducked MMAudio Foley)
+    # 4. End-to-end host-agnostic editorial bridge (hook morph + breakout inset + sidechain-ducked audio cues)
     foley = _make_dummy_wav(tmp_path / "hook_foley.wav", freq=180, dur=1.2)
     spec = {
         "hook": {"mp4": str(plate), "morph_to_box": [120, 440, 740, 520], "hold_full_frames": 4, "morph_frames": 4, "total_frames": 10},
@@ -410,29 +294,8 @@ def test_breakout_light_spill_speed_ramp_and_host_agnostic_bridge(tmp_path: Path
     assert res["audio"]["ducked"] is True and -15.5 <= res["audio"]["lufs"] <= -12.5
 
 
-def test_depth_title_emulsion_soundstage_and_composite_real_ffmpeg(tmp_path: Path) -> None:
-    pts = [(0.0, 0.0), (100.0, 0.0), (100.0, 100.0), (0.0, 100.0)]
-    c = find_perspective_coeffs(pts, pts)
-    assert abs(c[0] - 1.0) < 1e-6 and abs(c[4] - 1.0) < 1e-6
-    for lut_p in STOCK_LUTS.values():
-        assert lut_p.is_file() and lut_p.stat().st_size > 500_000
-
+def test_soundstage_mix_and_editorial_morph_real_ffmpeg(tmp_path: Path) -> None:
     plate = _make_dummy_reel_mp4(tmp_path / "plate.mp4", frames=12)
-    depth_dir = tmp_path / "depth"
-    depth_dir.mkdir()
-    for i in range(1, 6):
-        arr = np.full((64, 36), 40, dtype=np.uint8)
-        arr[:, :12] = 245
-        Image.fromarray(arr, mode="L").save(depth_dir / f"depth_{i:04d}.png")
-    titled = render_3d_occluded_title(
-        plate, depth_dir, tmp_path / "titled.mp4",
-        rig_name="window_dive", eyebrow="TEST", line1="Hello", line2="World",
-        out_strip=tmp_path / "title_strip.png",
-    )
-    info = probe_reel_mp4(titled)
-    assert (info["width"], info["height"]) == (1080, 1920)
-    assert info["r_frame_rate"] == "30/1" and info["color_space"] == "bt709"
-
     f1 = _make_dummy_wav(tmp_path / "f1.wav", freq=220, dur=2.0)
     f2 = _make_dummy_wav(tmp_path / "f2.wav", freq=440, dur=2.0)
     sc = _make_dummy_wav(tmp_path / "score.wav", freq=330, dur=3.0)
@@ -445,14 +308,6 @@ def test_depth_title_emulsion_soundstage_and_composite_real_ffmpeg(tmp_path: Pat
     )
     assert -15.5 <= mix["lufs"] <= -12.5 and mix["true_peak_db"] <= -0.8
     assert mix["j_l_cuts"] == 2
-
-    graded = apply_film_emulsion(
-        titled, tmp_path / "graded.mp4", audio_wav=tmp_path / "master.wav",
-        midtone_grain=True, gate_weave=True, edge_ca=True, preset="ultrafast",
-    )
-    ginfo = probe_reel_mp4(graded)
-    assert (ginfo["width"], ginfo["height"]) == (1080, 1920)
-    assert ginfo["r_frame_rate"] == "30/1" and ginfo["color_space"] == "bt709"
 
     bg = Image.new("RGBA", (1080, 1920), (247, 243, 234, 255))
     ov = make_paper_aperture_overlay(bg, (78, 306, 796, 558))
@@ -502,7 +357,7 @@ def test_scene_composer_all_axes_and_real_blender_smoke(tmp_path: Path) -> None:
         assert validate_scene_spec(spec) == []
         ast.parse(build_composed_blender_script(spec, num_frames=9, width=160, height=288))
 
-    # Real headless Blender 4.0.2 fast smoke test (5 frames @ 160x288): verifies painterly_geometry + Kuwahara clay + Normals!
+    # Real headless Blender 4.0.2 fast smoke test (5 frames @ 160x288): verifies painterly_geometry + Kuwahara clay + 16-bit depth/normals
     smoke_spec = {
         "stage": "corridor",
         "opener": "dilating_iris",
@@ -515,40 +370,24 @@ def test_scene_composer_all_axes_and_real_blender_smoke(tmp_path: Path) -> None:
     }
     res = render_composed_scene(
         smoke_spec, tmp_path / "blender_smoke", num_frames=5, width=160, height=288,
-        export_normals=True, painterly_clay=True, painterly_depth=True,
+        export_normals=True, painterly_clay=True,
     )
     assert Path(res["depth_mp4"]).is_file() and Path(res["clay_f01"]).is_file()
     assert (tmp_path / "blender_smoke" / "depth_0001.png").is_file()
     assert (tmp_path / "blender_smoke" / "normal_0001.png").is_file()
     assert _png_bit_depth(tmp_path / "blender_smoke" / "depth_0001.png") == 16
     assert _png_bit_depth(tmp_path / "blender_smoke" / "normal_0001.png") == 16
-    assert (tmp_path / "blender_smoke" / "depth_painterly" / "d_0001.png").is_file()
 
 
-def test_painted_canvas_finish_and_depth_wobble(tmp_path: Path) -> None:
-    # 1. Painterly depth edge wobble perturbs razor-straight silhouette edges organically
-    ndir = tmp_path / "depth_norm"
-    ndir.mkdir()
-    sharp = np.full((96, 64), 40, dtype=np.uint8)
-    sharp[:, 32:] = 220
-    for i in range(1, 5):
-        Image.fromarray(sharp, mode="L").save(ndir / f"d_{i:04d}.png")
-    w_mp4 = wobble_depth_sequence(ndir, tmp_path / "depth_wobble.mp4", amplitude_px=1.6, seed=35)
-    assert w_mp4.is_file() and w_mp4.stat().st_size > 200
-    w1 = np.asarray(Image.open(tmp_path / "depth_painterly" / "d_0001.png").convert("L"))
-    assert not np.array_equal(sharp, w1)
-    assert float(np.abs(w1.astype(np.float32) - sharp.astype(np.float32)).mean()) < 15.0
-
-    # 2. apply_painted_canvas_finish() enforces matte ceiling (<= 235), rich noir floor, & 3D normal response
+def test_painted_canvas_finish_matte_ceiling_and_normal_response() -> None:
     h, w = 96, 64
     base_fr = np.full((h, w, 3), 120, dtype=np.uint8)
-    # Include a bright white highlight patch (255) that matte gouache curve must pull down below pure clipped white
     base_fr[10:25, 10:25] = (255, 255, 255)
     z_map = np.full((h, w), 2.8, dtype=np.float32)
     z_map[:20, :] = 8.0
     n_map = np.zeros((h, w, 3), dtype=np.float32)
-    n_map[:, : w // 2] = (0.75, 0.15, 0.64)   # faces lantern at center-right
-    n_map[:, w // 2 :] = (-0.75, 0.15, 0.64)  # faces away
+    n_map[:, : w // 2] = (0.75, 0.15, 0.64)
+    n_map[:, w // 2 :] = (-0.75, 0.15, 0.64)
     painted = apply_painted_canvas_finish(
         [base_fr, base_fr, base_fr], [z_map] * 3, normal_maps=[n_map] * 3,
         light_pos_xy=(0.50, 0.56), breathe_strength=0.14, impasto_strength=0.18,
@@ -561,20 +400,18 @@ def test_painted_canvas_finish_and_depth_wobble(tmp_path: Path) -> None:
 
 def test_photo_3d_cam_all_rigs_and_vertigo_invariant(tmp_path: Path) -> None:
     assert WORKER_ALLOWED_PHOTO_RIGS == ALLOWED_PHOTO_RIGS and len(ALLOWED_PHOTO_RIGS) == 5
-    # Verify Vertigo mathematical invariant: (pivot_z - tz) / f_scale == pivot_z!
     pivot = 3.2
     for t in (0.0, 0.25, 0.5, 0.75, 1.0):
         pos, _, f_scale = eval_photo_rig_pose("vertigo_warp_3d", t, pivot_z=pivot)
         assert abs((pivot - float(pos[2])) / f_scale - pivot) < 1e-4
 
-    # Synthetic textured 2-layer scene (foreground column at 1.6m, deep backdrop at 7.5m)
     w, h = 96, 160
     yy, xx = np.mgrid[0:h, 0:w]
     rgb = np.stack([((xx * 3) % 255), ((yy * 2) % 255), (((xx + yy) * 4) % 255)], axis=-1).astype(np.uint8)
     hero_p = tmp_path / "hero_photo.png"
     Image.fromarray(rgb).save(hero_p)
-    depth_ov = np.full((h, w), 0.15, dtype=np.float32)  # far
-    depth_ov[30:130, 32:64] = 0.92                      # near foreground column
+    depth_ov = np.full((h, w), 0.15, dtype=np.float32)
+    depth_ov[30:130, 32:64] = 0.92
 
     res = render_photo_3d_trajectory(
         hero_p, tmp_path / "p3d", preset="parallax_orbit_35",
@@ -585,27 +422,7 @@ def test_photo_3d_cam_all_rigs_and_vertigo_invariant(tmp_path: Path) -> None:
     assert 0.01 < float(res["mean_mask_frac"]) < 0.75
 
 
-def test_dynamic_light_sweep_frame0_hook_and_cinema_transitions(tmp_path: Path) -> None:
-    # 1. Exact-normal 3D dynamic light sweep visibly relights surfaces facing the sweeping key light
-    h, w = 96, 64
-    base_fr = np.full((h, w, 3), 90, dtype=np.uint8)
-    z_map = np.full((h, w), 3.0, dtype=np.float32)
-    # Left half faces left (-X), right half faces right (+X)
-    n_map = np.zeros((h, w, 3), dtype=np.float32)
-    n_map[:, : w // 2] = (-0.85, 0.15, 0.50)
-    n_map[:, w // 2 :] = (0.85, 0.15, 0.50)
-    for mode in ("golden_sweep", "aperture_reveal", "storm_flash", "venetian_sweep"):
-        lit = apply_dynamic_light_sweep([base_fr, base_fr, base_fr], [z_map] * 3, normal_maps=[n_map] * 3, mode=mode, strength=0.45)
-        assert len(lit) == 3 and lit[0].shape == (h, w, 3) and lit[0].dtype == np.uint8
-    # Verify load_rig_normals reads encoded normal_0001.png back to unit vectors
-    ndir = tmp_path / "ndir"
-    ndir.mkdir()
-    enc = np.full((32, 24, 3), (128, 128, 255), dtype=np.uint8)  # (0, 0, +1)
-    Image.fromarray(enc).save(ndir / "normal_0001.png")
-    norms = load_rig_normals(ndir, target_n=3, target_size=(48, 64))
-    assert len(norms) == 3 and norms[0].shape == (64, 48, 3) and float(norms[0][..., 2].mean()) > 0.9
-
-    # 2. Unclipped Frame-0 muted hook overlay + 35mm film gate-flash + optical whip-cut transitions
+def test_frame0_hook_and_charcoal_wash_transition(tmp_path: Path) -> None:
     clip_a = _make_dummy_reel_mp4(tmp_path / "clip_a.mp4", frames=12)
     clip_b = _make_dummy_reel_mp4(tmp_path / "clip_b.mp4", frames=12)
     hooked = render_frame0_hook_overlay(
@@ -615,14 +432,6 @@ def test_dynamic_light_sweep_frame0_hook_and_cinema_transitions(tmp_path: Path) 
     )
     hinfo = probe_reel_mp4(hooked)
     assert (hinfo["width"], hinfo["height"]) == (1080, 1920) and hinfo["r_frame_rate"] == "30/1" and hinfo["color_space"] == "bt709"
-
-    flashed = apply_film_gate_flash(clip_a, clip_b, tmp_path / "flashed.mp4", flash_frames=4)
-    finfo = probe_reel_mp4(flashed)
-    assert (finfo["width"], finfo["height"]) == (1080, 1920) and finfo["r_frame_rate"] == "30/1" and finfo["color_space"] == "bt709"
-
-    whipped = apply_optical_whip_cut(clip_a, clip_b, tmp_path / "whipped.mp4", whip_frames=4, direction="right")
-    winfo = probe_reel_mp4(whipped)
-    assert (winfo["width"], winfo["height"]) == (1080, 1920) and winfo["r_frame_rate"] == "30/1" and winfo["color_space"] == "bt709"
 
     washed = apply_charcoal_wash_transition(clip_a, clip_b, tmp_path / "washed.mp4", wash_frames=4)
     cinfo = probe_reel_mp4(washed)
@@ -743,12 +552,11 @@ def test_v401_depth_import_auto_painted_finish_snapshot_and_16bit(tmp_path: Path
     dec_n = load_rig_normals(n16_dir, target_n=1, target_size=(64, 64))[0]
     assert len(np.unique(dec_n[..., 0])) > 1000, "16-bit RGB normals must NOT truncate to 8-bit!"
 
-    # 4. Fix #2: generate_plates() automatically runs apply_painted_canvas_finish() on Modal-rendered noir_painted shots!
+    # 4. Fix #2: generate_plates() automatically runs apply_painted_canvas_finish() on Modal-rendered shots
     assert resolve_painted_finish({"key": "a", "mode": "vace_3d_project", "prompt": "x"}) is True
-    assert resolve_painted_finish({"key": "b", "mode": "i2v_a14b", "look": "cinema_35mm", "prompt": "x"}) is False
     assert resolve_painted_finish({"key": "c", "mode": "i2v_a14b", "painted_finish": False, "prompt": "x"}) is False
     assert resolve_brush_strength({"key": "a", "mode": "vace_3d_project", "prompt": "x"}) == 0.0
-    assert resolve_brush_strength({"key": "d", "mode": "vace_depth", "prompt": "x"}) == 0.42
+    assert resolve_brush_strength({"key": "d", "mode": "i2v_a14b", "prompt": "x"}) == 0.42
 
     # Build a synthetic bright-white (255) raw MP4 + 16-bit rig_dir; verify auto-finish pulls white down below matte ceiling!
     rig_dir = tmp_path / "auto_rig"
@@ -807,9 +615,8 @@ def test_v401_depth_import_auto_painted_finish_snapshot_and_16bit(tmp_path: Path
 
 def test_v402_audit_hardening_regression(tmp_path: Path, monkeypatch) -> None:
     import scripts.blender_projector as bp_mod
-    import scripts.blender_rigs as br_mod
     import scripts.cinema_worker as cw_mod
-    from scripts.blender_rigs import clear_stale_pngs
+    import scripts.scene_composer as sc_mod
     from scripts.depth_title import read_mp4_rgb_frames
 
     # 1. living_mask_boxes invalidates shot_sha256
@@ -848,7 +655,7 @@ def test_v402_audit_hardening_regression(tmp_path: Path, monkeypatch) -> None:
     generate_plates(mf, tmp_path / "kf_out")
     assert captured_kf == {1: kf_a, 2: kf_b, 25: kf_c, 49: kf_a}
 
-    # 3. clear_stale_pngs & render_blender_rig_depth passes --python-exit-code 1
+    # 3. clear_stale_pngs & render_composed_scene passes --python-exit-code 1
     stale_dir = tmp_path / "stale"
     stale_dir.mkdir()
     (stale_dir / "depth_0050.png").write_bytes(b"old")
@@ -858,9 +665,9 @@ def test_v402_audit_hardening_regression(tmp_path: Path, monkeypatch) -> None:
 
     seen_cmd: list[str] = []
     with monkeypatch.context() as mp:
-        mp.setattr(br_mod.subprocess, "run", lambda cmd, **kw: seen_cmd.extend(cmd))
-        mp.setattr(br_mod, "normalize_depth_sequence", lambda d, o: o)
-        br_mod.render_blender_rig_depth("window_dive", stale_dir, num_frames=5)
+        mp.setattr(sc_mod.subprocess, "run", lambda cmd, **kw: seen_cmd.extend(cmd))
+        mp.setattr(sc_mod, "normalize_depth_sequence", lambda d, o: o)
+        sc_mod.render_composed_scene({"stage": "chamber", "opener": "none", "camera": "push_through"}, stale_dir, num_frames=5)
     assert "--python-exit-code" in seen_cmd and "1" in seen_cmd
 
     # 4. Non-1080p MP4 scales cleanly instead of scrambling byte stride
@@ -878,7 +685,7 @@ def test_v402_audit_hardening_regression(tmp_path: Path, monkeypatch) -> None:
     ramped_small = apply_speed_ramp(small_mp4, tmp_path / "ramped_small.mp4", keyframes=[(0.0, 1.0)], out_duration_s=0.2)
     assert (probe_reel_mp4(ramped_small)["width"], probe_reel_mp4(ramped_small)["height"]) == (1080, 1920)
 
-    # 5. render_3d_occluded_title handles 16-bit Blender depth_*.png without Pillow clamping
+    # 5. render_video_depth_title handles 16-bit Blender depth_*.png without Pillow clamping
     d16_dir = tmp_path / "d16_title"
     d16_dir.mkdir()
     d16 = np.full((64, 36), 32768, dtype="<u2")
@@ -891,16 +698,12 @@ def test_v402_audit_hardening_regression(tmp_path: Path, monkeypatch) -> None:
         input=d16.tobytes(),
         check=True,
     )
-    titled16 = render_3d_occluded_title(dummy_mp4, d16_dir, tmp_path / "titled16.mp4", rig_name="window_dive", line1="Test")
+    titled16 = render_video_depth_title(dummy_mp4, tmp_path / "titled16.mp4", depth_dir=d16_dir, line1="Test")
     assert (probe_reel_mp4(titled16)["width"], probe_reel_mp4(titled16)["height"]) == (1080, 1920)
 
 
-def test_v41_overscan_guide_silhouette_guard_living_mask_and_gobo(tmp_path: Path) -> None:
-    from scripts.blender_projector import (
-        _apply_shadow_only_gobo,
-        render_overscan_clay,
-        render_projected_guide,
-    )
+def test_v41_overscan_guide_silhouette_guard_and_living_mask(tmp_path: Path) -> None:
+    from scripts.blender_projector import render_overscan_clay, render_projected_guide
     from scripts.scene_composer import ALLOWED_LIVING_ZONE_KINDS
 
     assert {"flame_core", "rain_pane", "smoke_plume", "dust_beam"} == ALLOWED_LIVING_ZONE_KINDS
@@ -925,42 +728,29 @@ def test_v41_overscan_guide_silhouette_guard_living_mask_and_gobo(tmp_path: Path
     ov_clay = render_overscan_clay(spec, tmp_path / "ov_clay", frame=1, overscan=1.15, num_frames=5, width=w, height=h)
     assert ov_clay.is_file() and Image.open(ov_clay).size == (w, h)
 
-    # 2. Cascaded Project-Then-Paint guide render (projects f01 onto f05 in ~3s CPU!)
+    # 2. Cascaded Project-Then-Paint guide render (projects f01 onto f05 in ~3s CPU)
     guides = render_projected_guide(
         spec, {1: ov_clay}, [5], tmp_path / "guide_out",
         num_frames=5, width=w, height=h, keyframe_overscans={1: 1.15}, bleed_guard_px=4,
     )
     assert 5 in guides and guides[5].is_file() and Image.open(guides[5]).size == (w, h)
-    # EXR Silhouette Bleed Guard PNG must exist for keyframe 1
     assert (tmp_path / "guide_out" / "kf_bleed_0001.png").is_file()
 
-    # 3. Full projection with 1.15x overscan + EXR silhouette guard + 3D LivingMask + Shadow-Only Gobo + Feathered Masks!
+    # 3. Full projection with 1.15x overscan + EXR silhouette guard + 3D LivingMask + Feathered Masks
     res = render_projected_painting(
         spec, {1: ov_clay, 5: guides[5]}, tmp_path / "proj_v41",
         num_frames=5, width=w, height=h,
         keyframe_overscans={1: 1.15}, bleed_guard_px=4, feather_mask_px=2.0,
-        apply_shadow_gobo=True, painterly_geometry=True,
+        painterly_geometry=True,
     )
     assert Path(res["projected_rgb_mp4"]).is_file()
     assert Path(res["disocclusion_mask_mp4"]).is_file()
-    assert res["gobo_applied"] is True
     assert float(res["mean_living_frac"]) > 0.005, "3D LivingMask pass must detect flame_core / rain_pane!"
     assert (tmp_path / "proj_v41" / "living_mask_0003.png").is_file()
-    assert (tmp_path / "proj_v41" / "gobo_0003.png").is_file()
-    # Overscan keyframe 1 must project cleanly onto frame 1 with <20% raw mask at 160x288 (broken lens snapback hits ~74%!)
     pm1 = np.asarray(Image.open(tmp_path / "proj_v41" / "proj_mask_0001.png").convert("L"), dtype=np.float32) / 255.0
     assert float(pm1.mean()) < 0.20, f"Overscan kf1 failed to cover frame 1 (raw mask={pm1.mean():.3f})!"
-    # Non-keyframe feathered mask should contain intermediate gray values (0 < m < 255) for seamless VACE blending!
     m3 = np.asarray(Image.open(tmp_path / "proj_v41" / "vace_mask" / "m_0003.png").convert("L"))
     assert int(((m3 > 10) & (m3 < 245)).sum()) > 10, "Feathered VACE mask must soften mask boundaries!"
-
-    # 4. Shadow-Only Gobo invariant: strictly darkens in [shadow_floor, 1.0] (never brightens/amplifies dark paint!)
-    base = np.full((64, 64, 3), 180, dtype=np.uint8)
-    g_p = tmp_path / "gobo_unit.png"
-    g_arr = np.tile(np.linspace(0, 255, 64, dtype=np.uint8)[None, :], (64, 1))
-    Image.fromarray(g_arr, mode="L").save(g_p)
-    shadowed = _apply_shadow_only_gobo(base, g_p, shadow_floor=0.54)
-    assert int(shadowed.max()) <= 180 and int(shadowed.min()) >= 95
 
 
 def test_v42_sticky_uv_opener_faceted_normals_signed_light_and_atmosphere(tmp_path: Path) -> None:
@@ -974,8 +764,7 @@ def test_v42_sticky_uv_opener_faceted_normals_signed_light_and_atmosphere(tmp_pa
     assert {"hearth_breath", "passing_lantern", "lighthouse_sweep", "storm_flash", "venetian_drift"} == ALLOWED_PAINTED_LIGHT_EVENTS
     assert {"none", "dust_motes", "rain_streaks"} == ALLOWED_PAINTED_ATMOSPHERES
 
-    # 1. Real Blender Sticky Multi-Camera Projection on animated swinging_doors opener!
-    #    Doors swing 70 deg between f01 and f05; Sticky Object-Space projection MUST keep door faces painted (not masked!)
+    # 1. Real Blender Sticky Multi-Camera Projection on animated swinging_doors opener
     spec = {
         "stage": "colonnade",
         "opener": "swinging_doors",
@@ -993,13 +782,11 @@ def test_v42_sticky_uv_opener_faceted_normals_signed_light_and_atmosphere(tmp_pa
         spec, {1: ov1, 5: ov5, 9: ov9}, tmp_path / "sticky_proj",
         num_frames=9, width=w, height=h,
         keyframe_overscans={1: 1.15, 5: 1.15}, bleed_guard_px=3, feather_mask_px=2.0,
-        apply_shadow_gobo=False, painterly_geometry=True,
+        painterly_geometry=True,
     )
     assert Path(res["projected_rgb_mp4"]).is_file()
-    # Frame 2: swinging doors have already rotated open; Sticky Object-Space projection keeps raw mask < 25%!
     pm2 = np.asarray(Image.open(tmp_path / "sticky_proj" / "proj_mask_0002.png").convert("L"), dtype=np.float32) / 255.0
     assert float(pm2.mean()) < 0.25, f"Sticky projection failed on moving swinging_doors (raw mask={pm2.mean():.3f})!"
-    # Verify generated Blender script actually created StickyProj_ materials for SwingDoor_*!
     src_py = (tmp_path / "sticky_proj" / "project_scene.py").read_text()
     assert "StickyProj_" in src_py and "_is_animated_obj" in src_py
 
@@ -1014,7 +801,7 @@ def test_v42_sticky_uv_opener_faceted_normals_signed_light_and_atmosphere(tmp_pa
     # 3. Signed Light-Event Sweep + 16-bit Silhouette Edge Breakup + Split-Cadence 3-Band Depth-Occluded Atmosphere
     fr = np.full((96, 64, 3), 110, dtype=np.uint8)
     z = np.full((96, 64), 6.0, dtype=np.float32)
-    z[24:72, 16:48] = 2.0  # crisp foreground silhouette jump (6m -> 2m)
+    z[24:72, 16:48] = 2.0
     n_hemi = np.zeros((96, 64, 3), dtype=np.float32)
     n_hemi[:, :32] = (-0.7, 0.1, 0.707)
     n_hemi[:, 32:] = (0.7, 0.1, 0.707)
@@ -1026,7 +813,6 @@ def test_v42_sticky_uv_opener_faceted_normals_signed_light_and_atmosphere(tmp_pa
         )
         assert len(out_f) == 4 and out_f[0].shape == (96, 64, 3) and out_f[0].dtype == np.uint8
         assert int(out_f[0].max()) <= 240
-    # Signed sweep must shift illumination between start (t=0, left) and end (t=1, right)!
     sweep = apply_painted_canvas_finish(
         [fr, fr, fr, fr], [z] * 4, normal_maps=[n_hemi] * 4,
         brush_strength=0.0, light_event="passing_lantern", event_strength=0.32,
@@ -1111,7 +897,6 @@ def test_v421_ponytail_audit_fixes(tmp_path: Path, monkeypatch) -> None:
         out_loop,
     )
     frs_out, _, _ = _read_rgb_frames(out_loop)
-    # Inset wraps every 2 frames: f0 & f2 break out bright cream above target_box (y=360); f1 & f3 stay dark host!
     assert float(frs_out[0][350:390, 400:680].mean()) > 150.0
     assert float(frs_out[1][350:390, 400:680].mean()) < 40.0
     assert float(frs_out[2][350:390, 400:680].mean()) > 150.0
@@ -1143,8 +928,8 @@ def test_v421_ponytail_audit_fixes(tmp_path: Path, monkeypatch) -> None:
     assert res_r["status"] == "CACHE_HIT" and "resume_s1" in res_r["cached"]
     assert (raw_dir / "resume_s1.mp4").is_file() and not (raw_dir / "_raw_resume_s1.mp4").exists()
 
-    # 7. render_projected_painting defaults apply_shadow_gobo to False consistently
-    assert inspect.signature(render_projected_painting).parameters["apply_shadow_gobo"].default is False
+    # 7. Dead apply_shadow_gobo parameter removed in v4.4 purge
+    assert "apply_shadow_gobo" not in inspect.signature(render_projected_painting).parameters
 
 
 def test_v43_cinema_upgrades(tmp_path: Path) -> None:

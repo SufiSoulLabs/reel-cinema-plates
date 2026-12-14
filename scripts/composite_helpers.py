@@ -208,7 +208,7 @@ def render_editorial_breakout_plate(
             from scripts.video_depth import extract_video_depth_maps
             mask_files = extract_video_depth_maps(plate_mp4, depth_dir)
 
-    from scripts.blender_rigs import _read_depth_png_linear
+    from scripts.scene_composer import _read_depth_png_linear
 
     mask_frames = [
         _read_depth_png_linear(p) if p.name.startswith("depth_")
@@ -648,93 +648,6 @@ def _write_rgb_frames(frames: list[np.ndarray], out_mp4: Path, w: int, h: int) -
     if proc.wait() != 0:
         raise RuntimeError(f"FFmpeg encode failed for {out_mp4}")
     return out_mp4
-
-
-def apply_film_gate_flash(
-    clip_a_mp4: Path,
-    clip_b_mp4: Path,
-    out_mp4: Path,
-    *,
-    flash_frames: int = 6,
-    peak_intensity: float = 0.88,
-) -> Path:
-    """Join two 1080x1920 @ 30fps plates with a tactile 35mm celluloid light-leak gate flash ($0.00 CPU)."""
-    fa, w, h = _read_rgb_frames(clip_a_mp4)
-    fb, wb, hb = _read_rgb_frames(clip_b_mp4)
-    if (wb, hb) != (w, h):
-        fb = [np.asarray(Image.fromarray(f).resize((w, h), Image.Resampling.LANCZOS), dtype=np.uint8) for f in fb]
-    n_ov = max(2, min(int(flash_frames), len(fa) - 1, len(fb) - 1))
-
-    # Organic warm amber/crimson edge-burn spatial field
-    yy = np.linspace(-1.0, 1.0, h, dtype=np.float32)[:, None]
-    xx = np.linspace(-1.0, 1.0, w, dtype=np.float32)[None, :]
-    edge_glow = np.exp(-((xx - 0.55) ** 2 / 0.55 + (yy + 0.15) ** 2 / 1.15)) + 0.65 * np.exp(-((xx + 0.72) ** 2 / 0.38))
-    edge_glow = np.clip(edge_glow / max(1e-5, float(edge_glow.max())), 0.0, 1.0)[..., None]
-    amber = np.array([255.0, 178.0, 74.0], dtype=np.float32)
-    crimson = np.array([245.0, 78.0, 38.0], dtype=np.float32)
-
-    out_frames: list[np.ndarray] = list(fa[:-n_ov])
-    for i in range(n_ov):
-        u = (i + 0.5) / n_ov
-        bell = float(np.sin(np.pi * u) ** 1.35) * float(peak_intensity)
-        base = fa[-n_ov + i].astype(np.float32) * (1.0 - u) + fb[i].astype(np.float32) * u
-        tint = amber * (1.0 - 0.45 * u) + crimson * (0.45 * u)
-        # Screen-blend halation flare + slight warm exposure bump
-        flare = np.clip(bell * (0.42 + 0.78 * edge_glow), 0.0, 0.96)
-        lit = 255.0 - (255.0 - base) * (1.0 - flare * (tint / 255.0))
-        lit = np.clip(lit + bell * 26.0 * (tint / 255.0), 0.0, 255.0).astype(np.uint8)
-        out_frames.append(lit)
-    out_frames.extend(fb[n_ov:])
-    return _write_rgb_frames(out_frames, out_mp4, w, h)
-
-
-def apply_optical_whip_cut(
-    clip_a_mp4: Path,
-    clip_b_mp4: Path,
-    out_mp4: Path,
-    *,
-    whip_frames: int = 6,
-    direction: str = "right",
-) -> Path:
-    """Join two 1080x1920 @ 30fps plates with a directional optical motion-blur whip cut ($0.00 CPU)."""
-    fa, w, h = _read_rgb_frames(clip_a_mp4)
-    fb, wb, hb = _read_rgb_frames(clip_b_mp4)
-    if (wb, hb) != (w, h):
-        fb = [np.asarray(Image.fromarray(f).resize((w, h), Image.Resampling.LANCZOS), dtype=np.uint8) for f in fb]
-    n_ov = max(2, min(int(whip_frames), len(fa) - 1, len(fb) - 1))
-    d = str(direction).strip().lower()
-    dx, dy = {"right": (1, 0), "left": (-1, 0), "down": (0, 1), "up": (0, -1)}.get(d, (1, 0))
-
-    def _dir_blur(arr: np.ndarray, strength_px: int) -> np.ndarray:
-        if strength_px <= 1:
-            return arr
-        acc = arr.astype(np.float32)
-        taps = 7
-        for k in range(1, taps + 1):
-            sh = int(round((k / taps) * strength_px))
-            if dx != 0:
-                acc += np.roll(arr, sh * dx, axis=1).astype(np.float32)
-            else:
-                acc += np.roll(arr, sh * dy, axis=0).astype(np.float32)
-        return np.clip(acc / (taps + 1), 0.0, 255.0).astype(np.uint8)
-
-    out_frames: list[np.ndarray] = list(fa[:-n_ov])
-    for i in range(n_ov):
-        u = (i + 0.5) / n_ov
-        bell = float(np.sin(np.pi * u))
-        blur_px = int(round(bell * (w * 0.11 if dx != 0 else h * 0.08)))
-        a_sh = int(round(u * (w if dx != 0 else h) * 0.48))
-        b_sh = int(round((1.0 - u) * (w if dx != 0 else h) * 0.48))
-        if dx != 0:
-            a_s = np.roll(fa[-n_ov + i], a_sh * dx, axis=1)
-            b_s = np.roll(fb[i], -b_sh * dx, axis=1)
-        else:
-            a_s = np.roll(fa[-n_ov + i], a_sh * dy, axis=0)
-            b_s = np.roll(fb[i], -b_sh * dy, axis=0)
-        mix = np.clip(a_s.astype(np.float32) * (1.0 - u) + b_s.astype(np.float32) * u, 0.0, 255.0).astype(np.uint8)
-        out_frames.append(_dir_blur(mix, blur_px))
-    out_frames.extend(fb[n_ov:])
-    return _write_rgb_frames(out_frames, out_mp4, w, h)
 
 
 def apply_charcoal_wash_transition(

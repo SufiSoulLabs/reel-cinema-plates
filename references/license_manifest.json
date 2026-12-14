@@ -1,10 +1,10 @@
 {
-  "schema_version": 3,
+  "schema_version": 4,
   "allowed_spdx": ["Apache-2.0", "MIT", "BSD-3-Clause", "CC0-1.0", "OFL-1.1"],
   "models": [
     {
       "id": "Wan-AI/Wan2.2-I2V-A14B-Diffusers",
-      "role": "Flagship 27B MoE (14B active) image-to-video cinema engine",
+      "role": "27B MoE (14B active) image-to-video engine for cheap framed painted B-roll plates",
       "spdx": "Apache-2.0",
       "commercial_ok": true,
       "url": "https://huggingface.co/Wan-AI/Wan2.2-I2V-A14B-Diffusers"
@@ -18,7 +18,7 @@
     },
     {
       "id": "Wan-AI/Wan2.1-VACE-14B-diffusers",
-      "role": "Depth-guided impossible camera rigs and first+last frame match-cut bridges",
+      "role": "3D projected living-painting inpainting, paint-locked portal match-cuts, and single-painting 3D camera moves",
       "spdx": "Apache-2.0",
       "commercial_ok": true,
       "url": "https://huggingface.co/Wan-AI/Wan2.1-VACE-14B-diffusers"
@@ -31,25 +31,11 @@
       "url": "https://huggingface.co/Kijai/WanVideo_comfy"
     },
     {
-      "id": "Wan-AI/Wan2.2-TI2V-5B-Diffusers",
-      "role": "Lightweight 20-step native 704x1280 @ 24fps image-to-video fallback",
-      "spdx": "Apache-2.0",
-      "commercial_ok": true,
-      "url": "https://huggingface.co/Wan-AI/Wan2.2-TI2V-5B-Diffusers"
-    },
-    {
       "id": "hzwer/RIFE::RIFEv4.26_0921.zip",
       "role": "Arbitrary-timestep optical-flow 30fps temporal interpolation",
       "spdx": "MIT",
       "commercial_ok": true,
       "url": "https://huggingface.co/hzwer/RIFE"
-    },
-    {
-      "id": "xinntao/Real-ESRGAN::RealESRGAN_x2plus.pth",
-      "role": "Optional legacy cinema_35mm 2x neural upscaling loaded via MIT spandrel",
-      "spdx": "BSD-3-Clause",
-      "commercial_ok": true,
-      "url": "https://github.com/xinntao/Real-ESRGAN"
     },
     {
       "id": "ACE-Music/ACE-Step-1.5",
@@ -59,53 +45,32 @@
       "url": "https://github.com/ACE-Music/ACE-Step-1.5"
     },
     {
-      "id": "JanLohse/spectral_film_lut",
-      "role": "Digitized Kodak Vision3 500T 5219 / 250D 5207 -> Kodak Vision 2383 spectral print LUTs",
-      "spdx": "MIT",
-      "commercial_ok": true,
-      "url": "https://github.com/JanLohse/spectral_film_lut"
-    },
-    {
       "id": "onnx-community/depth-anything-v2-small::onnx/model_int8.onnx",
-      "role": "Local CPU ($0.00) temporally stabilized monocular depth for universal 3D occluded titles and subject break-out",
+      "role": "Local CPU ($0.00) temporally stabilized monocular depth for universal 3D occluded titles, subject break-out, and vace_3d_photo",
       "spdx": "Apache-2.0",
       "commercial_ok": true,
       "url": "https://huggingface.co/onnx-community/depth-anything-v2-small"
     },
     {
       "id": "shozebDev/birefnet-lite-512-onnx::onnx/model.onnx",
-      "role": "Optional local CPU ($0.00) fixed-512x512 salient object matting for razor-sharp 3D editorial break-out silhouettes and VACE white-bg refs",
+      "role": "Optional local CPU ($0.00) fixed-512x512 salient object matting for razor-sharp 3D editorial break-out silhouettes",
       "spdx": "MIT",
       "commercial_ok": true,
       "url": "https://huggingface.co/shozebDev/birefnet-lite-512-onnx"
     },
     {
       "id": "ChenDarYen/Normalized-Attention-Guidance",
-      "role": "Cross-attention negative guidance (NAG) restoring negative prompts on 4-6 step CFG-free LightX2V Wan runs",
+      "role": "Cross-attention negative guidance (NAG) suppressing photo/CG drift on 4-6 step CFG-free LightX2V Wan runs",
       "spdx": "MIT",
       "commercial_ok": true,
       "url": "https://github.com/ChenDarYen/Normalized-Attention-Guidance"
     },
     {
       "id": "maosika-ai/reshot",
-      "role": "Clip-global MiDaS depth normalization rule eliminating per-frame depth breathing in Wan VACE depth passes",
+      "role": "Clip-global MiDaS depth normalization rule eliminating per-frame depth breathing",
       "spdx": "Apache-2.0",
       "commercial_ok": true,
       "url": "https://github.com/maosika-ai/reshot"
-    },
-    {
-      "id": "OpenImagingLab/FlashVSR_Plus::ruchangyao/FlashVSR_plus",
-      "role": "1-step Reward-Yield Distilled (RY-DMD) diffusion video super-resolution with Hybrid Attention & wavelet color correction for hero 1080p plates",
-      "spdx": "Apache-2.0",
-      "commercial_ok": true,
-      "url": "https://github.com/OpenImagingLab/FlashVSR_Plus"
-    },
-    {
-      "id": "alibaba-pai/Wan2.2-Fun-Reward-LoRAs",
-      "role": "Official human-preference aesthetic reward LoRAs (HPS v2.1 high-noise + MPS low-noise) stacked on Wan2.2-I2V-A14B",
-      "spdx": "Apache-2.0",
-      "commercial_ok": true,
-      "url": "https://huggingface.co/alibaba-pai/Wan2.2-Fun-Reward-LoRAs"
     },
     {
       "id": "polyhaven/3d-models-api",

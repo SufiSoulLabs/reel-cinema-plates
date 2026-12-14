@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Host-Agnostic 1-Command Editorial Bridge ($0.00 local CPU).
 
-Composites reel-cinema-plates outputs (opening cinema hook + speed ramp + morph, framed 3D breakout
-living plates + ambient paper/noir light spill, and narration-ducked J-cut MMAudio hook Foley) onto
+Composites reel-cinema-plates outputs (opening living-painting hook + speed ramp + morph, framed 3D breakout
+living plates + ambient paper/noir light spill, and narration-ducked CC0 SFX / MIT ACE-Step-1.5 score) onto
 ANY 1080x1920 @ 30fps editorial host MP4 — compatible read-only with BOTH:
   - SufiSoulLabs/exhibit-b           (episodes/epNNN/build/reel.mp4)
   - SufiSoulLabs/editorial-dossier-studio (episodes/epNNN/4_video.mp4 + 2_audio.wav)
@@ -35,7 +35,6 @@ from scripts.composite_helpers import (
     probe_reel_mp4,
     render_fullbleed_to_frame_morph,
 )
-from scripts.film_emulsion import apply_film_emulsion
 
 
 def resolve_host_episode(
@@ -212,13 +211,6 @@ def build_hybrid_editorial_reel(
                     keyframes=[(float(a), float(b)) for a, b in hook_cfg["speed_ramp"]],
                     out_duration_s=hook_cfg.get("duration_s"),
                 )
-            if hook_cfg.get("emulsion_stock"):
-                work_hook = apply_film_emulsion(
-                    work_hook,
-                    tmp / "hook_35mm.mp4",
-                    stock=str(hook_cfg["emulsion_stock"]),
-                    preset="fast",
-                )
             if hook_cfg.get("morph_to_box"):
                 tx, ty, tw, th = [int(v) for v in hook_cfg["morph_to_box"]]
                 bg_rgb = tuple(int(v) for v in hook_cfg.get("bg_rgb", (247, 243, 234)))
@@ -244,8 +236,6 @@ def build_hybrid_editorial_reel(
             ip = _res(ins["mp4"])
             assert ip is not None and ip.is_file(), f"Missing inset mp4: {ip}"
             work_ins = ip
-            if ins.get("emulsion_stock"):
-                work_ins = apply_film_emulsion(work_ins, tmp / f"ins_{idx}_35mm.mp4", stock=str(ins["emulsion_stock"]), preset="fast")
             ins_frames = _read_rgb_frames(work_ins)
             if not ins_frames:
                 continue
@@ -278,7 +268,7 @@ def build_hybrid_editorial_reel(
                     if not mfiles:
                         from scripts.video_depth import extract_video_depth_maps
                         mfiles = extract_video_depth_maps(work_ins, mdir)
-                from scripts.blender_rigs import _read_depth_png_linear
+                from scripts.scene_composer import _read_depth_png_linear
                 mask_frames = [
                     _read_depth_png_linear(p) if p.name.startswith("depth_")
                     else np.asarray(Image.open(p).convert("L"), dtype=np.float32) / 255.0
