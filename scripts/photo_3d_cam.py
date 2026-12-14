@@ -72,7 +72,7 @@ def eval_photo_rig_pose(
         return pos, rot, 1.0 + 0.14 * s
 
     if preset == "parallax_orbit_35":
-        ang = math.radians(26.0) * (s - 0.5)
+        ang = math.radians(22.0) * s
         tx = pivot_z * math.sin(ang)
         tz = pivot_z * (1.0 - math.cos(ang)) + 0.12 * pivot_z * s
         pos = np.array([tx, -0.06 * math.sin(math.pi * s), tz], dtype=np.float64)
@@ -86,15 +86,15 @@ def eval_photo_rig_pose(
         return np.array([0.0, 0.0, tz], dtype=np.float64), np.zeros(3, dtype=np.float64), float(dist_ratio)
 
     if preset == "crane_plunge_3d":
-        pos = np.array([0.14 * (1.0 - s), -0.34 * pivot_z * (1.0 - s), 0.28 * pivot_z * s], dtype=np.float64)
+        pos = np.array([0.14 * s, -0.30 * pivot_z * s, 0.26 * pivot_z * s], dtype=np.float64)
         pitch = math.atan2(-pos[1], max(0.5, pivot_z - pos[2]))
-        rot = np.array([-pitch * 0.65, math.radians(-3.5 * (1.0 - s)), math.radians(3.5 * math.sin(math.pi * s))], dtype=np.float64)
+        rot = np.array([-pitch * 0.65, math.radians(-3.5 * s), math.radians(3.5 * math.sin(math.pi * s))], dtype=np.float64)
         return pos, rot, 1.0 + 0.12 * s
 
     # whip_surge_3d
     surge = tc ** 1.4
-    pos = np.array([-0.28 * pivot_z * (1.0 - s), 0.0, 0.38 * pivot_z * surge], dtype=np.float64)
-    rot = np.array([0.0, math.radians(8.5 * (1.0 - s)), math.radians(4.5 * math.sin(math.pi * s))], dtype=np.float64)
+    pos = np.array([0.24 * pivot_z * s, 0.0, 0.38 * pivot_z * surge], dtype=np.float64)
+    rot = np.array([0.0, math.radians(-7.5 * s), math.radians(4.5 * math.sin(math.pi * s))], dtype=np.float64)
     return pos, rot, 1.0 + 0.18 * surge
 
 

@@ -833,11 +833,12 @@ def test_v421_ponytail_audit_fixes(tmp_path: Path, monkeypatch) -> None:
     from scripts.scene_composer import _camera_curve_for_spec
     from scripts.soundstage import mix_cinema_soundtrack
 
-    # 1. Pure silence no longer crashes two-pass loudnorm (exit 222)
+    # 1. Pure silence returns JSON-valid None (no -Infinity, no loudnorm exit 222)
     sil_wav = tmp_path / "silent_mix.wav"
     sil_res = mix_cinema_soundtrack([], None, sil_wav, total_duration_s=1.0)
     assert sil_wav.is_file() and sil_wav.stat().st_size > 1000
-    assert not math.isfinite(sil_res["lufs"])
+    assert sil_res["lufs"] is None and sil_res["true_peak_db"] is None
+    json.dumps(sil_res, allow_nan=False)
 
     # 2. Enclosed stages clamp camera waypoints strictly inside interior walls
     for st, r_lim in (("observatory_dome", 2.56), ("spiral_stairwell", 2.26)):
@@ -988,6 +989,62 @@ def test_v43_cinema_upgrades(tmp_path: Path) -> None:
     # 5. vace_matchcut passes reference_images=[img_a, img_b] in cinema_worker.py
     cw_src = (Path(__file__).resolve().parent.parent / "scripts" / "cinema_worker.py").read_text(encoding="utf-8")
     assert "reference_images=([img_a, img_b] + extra_refs)[:3]" in cw_src
+
+
+def test_v441_audit_fixes(tmp_path: Path, monkeypatch) -> None:
+    import inspect
+    import scripts.soundstage as ss_mod
+    import scripts.video_depth as vd_mod
+
+    # 1. All 5 photo_3d_cam presets start at zero translation/rotation & f_scale=1.0 at t=0 (no Frame 0->1 jump)
+    for rig in sorted(ALLOWED_PHOTO_RIGS):
+        pos0, rot0, f0 = eval_photo_rig_pose(rig, 0.0, pivot_z=3.0)
+        assert float(np.linalg.norm(pos0)) < 1e-9, f"{rig} non-zero pos at t=0: {pos0}"
+        assert float(np.linalg.norm(rot0)) < 1e-9, f"{rig} non-zero rot at t=0: {rot0}"
+        assert abs(f0 - 1.0) < 1e-9, f"{rig} non-unit focal scale at t=0: {f0}"
+
+    # 2. extract_video_depth_maps clears stale tail PNGs when writing a shorter clip into a reused directory
+    vd_dir = tmp_path / "vd_reuse"
+    vd_dir.mkdir()
+    Image.new("L", (16, 16), 128).save(vd_dir / "vdepth_0099.png")
+    monkeypatch.setattr(vd_mod, "load_depth_session", lambda *_a, **_kw: object())
+    monkeypatch.setattr(vd_mod, "predict_depth_frame", lambda _s, rgb, **_kw: np.full(rgb.shape[:2], 0.5, dtype=np.float32))
+    clip3 = _make_dummy_reel_mp4(tmp_path / "clip3.mp4", frames=3)
+    saved = vd_mod.extract_video_depth_maps(clip3, vd_dir, sample_stride=1)
+    assert len(saved) == 3 and not (vd_dir / "vdepth_0099.png").exists()
+
+    # 3. All 5 painted-finish knobs invalidate shot_sha256
+    base_s = {"key": "s1", "mode": "i2v_a14b", "prompt": "Painted room"}
+    h0 = shot_sha256(base_s, ["abc"])
+    for k, v in (
+        ("light_pos_xy", [0.25, 0.35]),
+        ("breathe_strength", 0.25),
+        ("impasto_strength", 0.30),
+        ("linen_strength", 0.03),
+        ("mist_strength", 0.28),
+    ):
+        assert shot_sha256({**base_s, k: v}, ["abc"]) != h0, f"{k} failed to invalidate shot_sha256"
+
+    # 4. run_soundstage caches Modal score WAV by SHA-256 so local mix re-runs make 0 extra GPU calls
+    dummy_wav = _make_dummy_wav(tmp_path / "score_src.wav", freq=220, dur=1.2)
+    calls = {"n": 0}
+
+    def _fake_score(prompt, *, duration, lyrics, seed):
+        calls["n"] += 1
+        return {"wav_bytes": dummy_wav.read_bytes(), "elapsed_s": 0.4}
+
+    monkeypatch.setattr(ss_mod, "_dispatch_score_modal", _fake_score)
+    spec_p = tmp_path / "sound.json"
+    spec_p.write_text(json.dumps({"score": {"prompt": "solo cello noir", "duration": 1.2, "seed": 7}, "total_duration_s": 1.2}), encoding="utf-8")
+    out_s = tmp_path / "sound_out"
+    r1 = run_soundstage(spec_p, out_s)
+    r2 = run_soundstage(spec_p, out_s)
+    assert calls["n"] == 1 and r1["score_cached"] is False and r2["score_cached"] is True
+
+    # 5. render_projected_painting exposes light_event & atmosphere matching cinema_worker defaults
+    sig = inspect.signature(render_projected_painting).parameters
+    assert sig["light_event"].default == "passing_lantern" and sig["atmosphere"].default == "dust_motes"
+
 
 
 

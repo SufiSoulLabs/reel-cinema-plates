@@ -84,7 +84,7 @@ def render_score(
     return {"wav_bytes": wav_bytes, "elapsed_s": round(time.perf_counter() - t0, 2)}
 
 
-def loudnorm_two_pass(pre_wav: Path, out_wav: Path) -> dict[str, float]:
+def loudnorm_two_pass(pre_wav: Path, out_wav: Path) -> dict[str, float | None]:
     """Two-pass EBU R128 loudnorm (-14.0 LUFS / -1.2 dBTP); skips pass 2 cleanly on pure silence."""
     import math
     import shutil
@@ -97,7 +97,7 @@ def loudnorm_two_pass(pre_wav: Path, out_wav: Path) -> dict[str, float]:
     in_i = float(st["input_i"])
     if not math.isfinite(in_i) or in_i <= -90.0:
         shutil.copyfile(pre_wav, out_wav)
-        return {"lufs": float("-inf"), "true_peak_db": float("-inf"), "lra": 0.0}
+        return {"lufs": None, "true_peak_db": None, "lra": 0.0}
 
     subprocess.run(
         [
@@ -226,8 +226,20 @@ def mix_cinema_soundtrack(
         }
 
 
+def _dispatch_score_modal(prompt: str, *, duration: float, lyrics: str, seed: int) -> dict[str, Any]:
+    """Use deployed `reel-cinema-soundstage` Modal function when available, falling back to ephemeral app.run()."""
+    try:
+        fn = modal.Function.from_name(APP_NAME, "render_score")
+        return fn.remote(prompt, duration=duration, lyrics=lyrics, seed=seed)
+    except Exception:
+        with modal.enable_output(), app.run():
+            return render_score.remote(prompt, duration=duration, lyrics=lyrics, seed=seed)
+
+
 def run_soundstage(spec_path: Path, out_dir: Path) -> dict[str, Any]:
-    """Generate MIT ACE-Step-1.5 stereo film score on Modal L40S and mix with optional local CC0 SFX to -14.0 LUFS."""
+    """Generate MIT ACE-Step-1.5 stereo film score on Modal L40S (SHA-256 cached) and mix with optional CC0 SFX."""
+    import hashlib
+
     spec = json.loads(spec_path.read_text(encoding="utf-8"))
     base = spec_path.parent
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -252,20 +264,33 @@ def run_soundstage(spec_path: Path, out_dir: Path) -> dict[str, Any]:
         })
 
     score_cfg = spec.get("score")
-    score_res: dict[str, Any] | None = None
-    if score_cfg:
-        with modal.enable_output(), app.run():
-            score_res = render_score.remote(
-                str(score_cfg["prompt"]),
-                duration=float(score_cfg.get("duration", 24.0)),
-                lyrics=str(score_cfg.get("lyrics", "[Instrumental]")),
-                seed=int(score_cfg.get("seed", 42)),
-            )
-
     score_wav: Path | None = None
-    if score_res is not None:
+    score_elapsed_s = 0.0
+    score_cached = False
+    if score_cfg:
+        sc_payload = {
+            "prompt": str(score_cfg["prompt"]),
+            "duration": float(score_cfg.get("duration", 24.0)),
+            "lyrics": str(score_cfg.get("lyrics", "[Instrumental]")),
+            "seed": int(score_cfg.get("seed", 42)),
+        }
+        sc_hash = hashlib.sha256(json.dumps(sc_payload, sort_keys=True).encode("utf-8")).hexdigest()
+        mf_p = out_dir / "soundstage_manifest.json"
+        cache = json.loads(mf_p.read_text(encoding="utf-8")) if mf_p.is_file() else {}
         score_wav = out_dir / "score_acestep15.wav"
-        score_wav.write_bytes(score_res["wav_bytes"])
+        if cache.get("score") == sc_hash and score_wav.is_file():
+            score_cached = True
+        else:
+            score_res = _dispatch_score_modal(
+                sc_payload["prompt"],
+                duration=sc_payload["duration"],
+                lyrics=sc_payload["lyrics"],
+                seed=sc_payload["seed"],
+            )
+            score_wav.write_bytes(score_res["wav_bytes"])
+            score_elapsed_s = float(score_res.get("elapsed_s", 0.0))
+            cache["score"] = sc_hash
+            mf_p.write_text(json.dumps(cache, indent=2, sort_keys=True) + "\n", encoding="utf-8")
 
     total_dur = float(spec.get("total_duration_s", sum(m["dur"] for m in segs) or float((score_cfg or {}).get("duration", 10.0))))
     mix_stats = mix_cinema_soundtrack(
@@ -280,7 +305,8 @@ def run_soundstage(spec_path: Path, out_dir: Path) -> dict[str, Any]:
     )
     return {
         "status": "OK",
-        "score_elapsed_s": score_res["elapsed_s"] if score_res else 0.0,
+        "score_cached": score_cached,
+        "score_elapsed_s": score_elapsed_s,
         "mix": mix_stats,
     }
 
@@ -290,7 +316,7 @@ def main() -> int:
     ap.add_argument("spec", type=Path, help="Path to soundstage.json")
     ap.add_argument("--out-dir", type=Path, default=Path("outputs/audio"))
     args = ap.parse_args()
-    print(json.dumps(run_soundstage(args.spec, args.out_dir), indent=2))
+    print(json.dumps(run_soundstage(args.spec, args.out_dir), indent=2, allow_nan=False))
     return 0
 
 

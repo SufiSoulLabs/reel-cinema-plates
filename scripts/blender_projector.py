@@ -920,6 +920,8 @@ def render_projected_painting(
     backdrop_image: Path | str | None = None,
     pure_blender_out: Path | None = None,
     light_pos_xy: tuple[float, float] = (0.50, 0.56),
+    light_event: str = "passing_lantern",
+    atmosphere: str = "dust_motes",
 ) -> dict[str, Any]:
     """Project 1-5 painted keyframes onto Blender 3D geometry ($0.00 CPU) and emit VACE-ready RGB + Mask videos.
 
@@ -1090,6 +1092,8 @@ def render_projected_painting(
             impasto_strength=0.14,
             linen_strength=0.012,
             mist_strength=0.10,
+            light_event=light_event,
+            atmosphere=atmosphere,
             seed=40,
         )
         pure_blender_out.parent.mkdir(parents=True, exist_ok=True)

@@ -89,7 +89,7 @@ def duck_foley_under_host_audio(
     duck_threshold: float = 0.04,
     duck_ratio: float = 6.0,
 ) -> dict[str, Any]:
-    """Mix J-cut/L-cut MMAudio hook Foley under host narration using FFmpeg sidechaincompress + -14.0 LUFS loudnorm ($0.00 CPU)."""
+    """Mix J-cut/L-cut CC0/ACE-Step audio cues under host narration using FFmpeg sidechaincompress + -14.0 LUFS loudnorm ($0.00 CPU)."""
     out_wav.parent.mkdir(parents=True, exist_ok=True)
     host_has_audio = _has_audio_stream(host_source)
 
@@ -181,7 +181,7 @@ def build_hybrid_editorial_reel(
     host_audio: Path | None = None,
     out_strip: Path | None = None,
 ) -> dict[str, Any]:
-    """Composite cinema hooks, framed breakout plates with live light spill, and auto-ducked MMAudio Foley onto ANY host editorial MP4."""
+    """Composite living-painting hooks, framed breakout plates with live light spill, and auto-ducked audio onto ANY host editorial MP4."""
     base = (base_dir or host_video.parent).resolve()
 
     def _res(p: str | None) -> Path | None:
@@ -198,7 +198,7 @@ def build_hybrid_editorial_reel(
     with tempfile.TemporaryDirectory() as td:
         tmp = Path(td)
 
-        # 1) Optional Opening Cinema Hook (with optional speed ramp, Kodak 35mm optics, and smooth morph into editorial card)
+        # 1) Optional Opening Painted Hook (with optional speed ramp and smooth morph into editorial card)
         hook_cfg = spec.get("hook")
         if hook_cfg:
             hp = _res(hook_cfg["mp4"])
@@ -379,7 +379,7 @@ def main() -> int:
     ap.add_argument("--host-video", type=Path, default=None, help="Direct path to any 1080x1920@30fps host MP4")
     ap.add_argument("--episode-dir", type=Path, default=None, help="Auto-detect exhibit-b (build/reel.mp4) or editorial-dossier-studio (4_video.mp4)")
     ap.add_argument("--host-audio", type=Path, default=None, help="Optional separate host narration WAV")
-    ap.add_argument("--bridge-spec", type=Path, required=True, help="JSON spec declaring hook, insets, and MMAudio foley_cues")
+    ap.add_argument("--bridge-spec", type=Path, required=True, help="JSON spec declaring hook, insets, and CC0/ACE-Step foley_cues")
     ap.add_argument("--out-mp4", type=Path, required=True)
     ap.add_argument("--out-strip", type=Path, default=None)
     args = ap.parse_args()
@@ -388,7 +388,7 @@ def main() -> int:
     spec = json.loads(args.bridge_spec.read_text(encoding="utf-8"))
     res = build_hybrid_editorial_reel(hv, spec, args.out_mp4, base_dir=args.bridge_spec.parent, host_audio=ha, out_strip=args.out_strip)
     res["host_kind"] = host_kind
-    print(json.dumps(res, indent=2))
+    print(json.dumps(res, indent=2, allow_nan=False))
     return 0
 
 

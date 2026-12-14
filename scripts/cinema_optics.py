@@ -1,11 +1,9 @@
 #!/usr/bin/env python3
-"""True Z-Depth 35mm Cinema Optics Engine ($0.00 local CPU, commercial-clean NumPy/PIL).
+"""Living Painted Cinema Canvas Finish & 16-Bit Depth/Normal Loader ($0.00 local CPU, pure NumPy/PIL).
 
-Uses exact linear meter depth maps (from Blender Mist Z or Depth-Anything-V2) to deliver:
-  1. Physical thin-lens f/1.8 shallow-DOF rack-focus bokeh (normalized background mask prevents subject bleed;
-     near-camera foreground doors/monoliths soften naturally over the midground).
-  2. Depth-occluded volumetric warm tungsten light shaft + subtle drifting dust motes.
-  3. Subtle Panavision horizontal anamorphic highlight streak strictly on clipped practical lamps (>0.90 luma).
+Loads lossless 16-bit Blender Mist Z (`depth_*.png`) and camera-space normals (`normal_*.png`) and finishes
+painted frames with faceted brushstroke normals, signed warm/cool chiaroscuro light events, 16-bit silhouette
+edge breakup, 15fps on-twos impasto boil + depth-occluded dust/rain, and Belgian-linen canvas tooth.
 """
 from __future__ import annotations
 

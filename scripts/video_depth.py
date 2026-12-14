@@ -126,6 +126,8 @@ def extract_video_depth_maps(
 
     smooth = temporal_smooth_depths(dense, alpha=smooth_alpha)
     out_dir.mkdir(parents=True, exist_ok=True)
+    for stale in out_dir.glob("vdepth_*.png"):
+        stale.unlink(missing_ok=True)
     saved: list[Path] = []
     for fi, d in enumerate(smooth, 1):
         p = out_dir / f"vdepth_{fi:04d}.png"
@@ -201,6 +203,8 @@ def extract_birefnet_mattes(
 
     smooth = temporal_smooth_depths(dense, alpha=smooth_alpha)
     out_dir.mkdir(parents=True, exist_ok=True)
+    for stale in out_dir.glob("matte_*.png"):
+        stale.unlink(missing_ok=True)
     saved: list[Path] = []
     for fi, m in enumerate(smooth, 1):
         p = out_dir / f"matte_{fi:04d}.png"
