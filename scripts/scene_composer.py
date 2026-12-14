@@ -52,6 +52,8 @@ ALLOWED_PHYSICS = frozenset({
     "rotate",
     "rigidbody_freeze",
     "orbit_ring",
+    "sway_pendulum",
+    "float_drift",
 })
 ALLOWED_CAMERAS = frozenset({
     "push_through",
@@ -62,6 +64,12 @@ ALLOWED_CAMERAS = frozenset({
     "cinebot_plunge",
     "crane_rise",
     "whip_reveal",
+})
+ALLOWED_CAMERA_EASES = frozenset({
+    "linear",
+    "breach_settle",
+    "slow_surge",
+    "pendulum_breath",
 })
 ALLOWED_LIGHTING_MOODS = frozenset({
     "hopper_moonlight_slash",
@@ -82,6 +90,18 @@ ALLOWED_LIVING_ZONE_KINDS = frozenset({
 })
 
 
+def _ease_camera_t(t_raw: float, ease: str = "linear") -> float:
+    """Map linear normalized time [0, 1] through a cinematic camera velocity curve."""
+    t = max(0.0, min(1.0, float(t_raw)))
+    if ease == "breach_settle":
+        return 1.0 - (1.0 - t) ** 2.4
+    if ease == "slow_surge":
+        return t ** 2.1
+    if ease == "pendulum_breath":
+        return 0.5 - 0.5 * math.cos(math.pi * t)
+    return t
+
+
 def validate_scene_spec(spec: dict[str, Any]) -> list[str]:
     """Validate a composable SceneSpec offline ($0.00) before launching Blender."""
     errs: list[str] = []
@@ -90,6 +110,7 @@ def validate_scene_spec(spec: dict[str, Any]) -> list[str]:
     stage = str(spec.get("stage", "corridor")).strip()
     opener = str(spec.get("opener", "dilating_iris")).strip()
     camera = str(spec.get("camera", "push_through")).strip()
+    ease = str(spec.get("camera_ease", "linear")).strip()
     mood = str(spec.get("lighting_mood", "hopper_moonlight_slash")).strip()
     accent = str(spec.get("kinetic_accent", "none")).strip()
     if stage not in ALLOWED_STAGES:
@@ -98,6 +119,8 @@ def validate_scene_spec(spec: dict[str, Any]) -> list[str]:
         errs.append(f"invalid opener {opener!r}; allowed={sorted(ALLOWED_OPENERS)}")
     if camera not in ALLOWED_CAMERAS:
         errs.append(f"invalid camera {camera!r}; allowed={sorted(ALLOWED_CAMERAS)}")
+    if ease not in ALLOWED_CAMERA_EASES:
+        errs.append(f"invalid camera_ease {ease!r}; allowed={sorted(ALLOWED_CAMERA_EASES)}")
     if mood not in ALLOWED_LIGHTING_MOODS:
         errs.append(f"invalid lighting_mood {mood!r}; allowed={sorted(ALLOWED_LIGHTING_MOODS)}")
     if accent not in ALLOWED_KINETIC_ACCENTS:
@@ -373,6 +396,8 @@ def build_composed_blender_script(
 
     stage = str(spec.get("stage", "corridor")).strip()
     opener = str(spec.get("opener", "dilating_iris")).strip()
+    ease = str(spec.get("camera_ease", "linear")).strip()
+    show_pedestal = bool(spec.get("show_pedestal", True))
     mood = str(spec.get("lighting_mood", "hopper_moonlight_slash")).strip()
     accent = str(spec.get("kinetic_accent", "none")).strip()
     hx, hy, hz = [float(v) for v in spec.get("hero_pos", (0.0, 3.10, 1.06))]
@@ -402,6 +427,7 @@ OUT_DIR = Path(os.environ["OUT_DIR"])
 OUT_DIR.mkdir(parents=True, exist_ok=True)
 N_FRAMES, W, H = {n_frames}, {w}, {h}
 STAGE, OPENER = {stage!r}, {opener!r}
+CAMERA_EASE, SHOW_PEDESTAL = {ease!r}, {show_pedestal!r}
 LIGHTING_MOOD, KINETIC_ACCENT = {mood!r}, {accent!r}
 HERO_POS = Vector(({hx!r}, {hy!r}, {hz!r}))
 PTS = [Vector(p) for p in {cfg["pts"]!r}]
@@ -486,7 +512,8 @@ if STAGE == "corridor":
         box(f"BackMullion_{{mx}}", (mx, 7.95, 1.85), (0.06, 0.10, 2.30), m_iron)
     for mz in (1.25, 1.85, 2.45):
         box(f"BackTransom_{{mz}}", (0, 7.95, mz), (1.30, 0.09, 0.06), m_iron)
-    box("Pedestal", (HERO_POS.x, hy_val, (HERO_POS.z - 0.18)/2.0), (0.92, 0.72, max(0.30, HERO_POS.z - 0.18)), m_stone)
+    if SHOW_PEDESTAL:
+        box("Pedestal", (HERO_POS.x, hy_val, (HERO_POS.z - 0.18)/2.0), (0.92, 0.72, max(0.30, HERO_POS.z - 0.18)), m_stone)
 elif STAGE == "colonnade":
     box("Floor", (0, 4.0, -0.05), (7.6, 13.5, 0.12), m_stone)
     box("Ceil", (0, 4.0, 3.85), (7.6, 13.5, 0.14), m_stone)
@@ -495,7 +522,8 @@ elif STAGE == "colonnade":
         box(f"Beam_{{cy}}", (0, cy, 3.55), (7.2, 0.28, 0.32), m_stone)
         for sx in (-1.75, 1.75):
             cyl(f"Col_{{sx}}_{{cy}}", (sx, cy, 1.82), 0.22, 3.64, m_stone, v=24)
-    box("Pedestal", (HERO_POS.x, hy_val, (HERO_POS.z - 0.18)/2.0), (1.10, 0.80, max(0.30, HERO_POS.z - 0.18)), m_stone)
+    if SHOW_PEDESTAL:
+        box("Pedestal", (HERO_POS.x, hy_val, (HERO_POS.z - 0.18)/2.0), (1.10, 0.80, max(0.30, HERO_POS.z - 0.18)), m_stone)
 elif STAGE == "vertical_shaft":
     box("Floor", (0, hy_val, -0.05), (5.0, 5.0, 0.12), m_stone)
     for sx in (-2.2, 2.2):
@@ -505,20 +533,24 @@ elif STAGE == "vertical_shaft":
     for rz in (1.2, 2.4, 3.6, 4.8):
         box(f"RingL_{{rz}}", (-1.95, hy_val, rz), (0.32, 4.4, 0.18), m_iron)
         box(f"RingR_{{rz}}", (1.95, hy_val, rz), (0.32, 4.4, 0.18), m_iron)
-    box("Pedestal", (HERO_POS.x, hy_val, (HERO_POS.z - 0.18)/2.0), (1.0, 0.8, max(0.30, HERO_POS.z - 0.18)), m_stone)
+    if SHOW_PEDESTAL:
+        box("Pedestal", (HERO_POS.x, hy_val, (HERO_POS.z - 0.18)/2.0), (1.0, 0.8, max(0.30, HERO_POS.z - 0.18)), m_stone)
 elif STAGE == "tabletop_macro":
     box("Floor", (0, 2.4, -0.05), (6.0, 7.0, 0.12), m_wood)
     box("WallB", (0, 6.2, 1.70), (6.0, 0.24, 3.5), m_plaster)
-    box("LongDesk", (0, 2.2, HERO_POS.z - 0.22), (2.2, 5.4, 0.08), m_wood)
+    if SHOW_PEDESTAL:
+        box("LongDesk", (0, 2.2, HERO_POS.z - 0.22), (2.2, 5.4, 0.08), m_wood)
 elif STAGE == "open_terrace":
     box("Floor", (0, 3.5, -0.05), (10.0, 12.0, 0.12), m_stone)
     box("Parapet", (0, 8.4, 0.55), (10.0, 0.34, 1.10), m_stone)
     for sx in (-2.4, 2.4):
         box(f"Pier_{{sx}}", (sx, 8.2, 1.85), (0.48, 0.48, 3.70), m_stone)
-    box("Pedestal", (HERO_POS.x, hy_val, (HERO_POS.z - 0.18)/2.0), (0.96, 0.76, max(0.30, HERO_POS.z - 0.18)), m_stone)
+    if SHOW_PEDESTAL:
+        box("Pedestal", (HERO_POS.x, hy_val, (HERO_POS.z - 0.18)/2.0), (0.96, 0.76, max(0.30, HERO_POS.z - 0.18)), m_stone)
 elif STAGE == "void_pedestal":
     box("Floor", (0, 3.0, -0.05), (12.0, 12.0, 0.12), m_iron)
-    cyl("Pedestal", (HERO_POS.x, hy_val, (HERO_POS.z - 0.18)/2.0), 0.48, max(0.30, HERO_POS.z - 0.18), m_stone, v=32)
+    if SHOW_PEDESTAL:
+        cyl("Pedestal", (HERO_POS.x, hy_val, (HERO_POS.z - 0.18)/2.0), 0.48, max(0.30, HERO_POS.z - 0.18), m_stone, v=32)
 elif STAGE == "rain_alley":
     # Narrow nocturnal European stone lane with receding pilasters, iron overhead arch, and lamp plinth
     box("Floor", (0, 5.0, -0.05), (4.6, 16.0, 0.12), m_stone)
@@ -531,7 +563,8 @@ elif STAGE == "rain_alley":
         box(f"AlleyArch_{{ay}}", (0, ay, 3.65), (3.9, 0.28, 0.34), m_stone)
     box("AlleyCurbL", (-1.52, 5.0, 0.08), (0.72, 15.0, 0.16), m_stone)
     box("AlleyCurbR", (1.52, 5.0, 0.08), (0.72, 15.0, 0.16), m_stone)
-    box("Pedestal", (HERO_POS.x, hy_val, (HERO_POS.z - 0.18)/2.0), (0.86, 0.68, max(0.30, HERO_POS.z - 0.18)), m_stone)
+    if SHOW_PEDESTAL:
+        box("Pedestal", (HERO_POS.x, hy_val, (HERO_POS.z - 0.18)/2.0), (0.86, 0.68, max(0.30, HERO_POS.z - 0.18)), m_stone)
 elif STAGE == "spiral_stairwell":
     # Curved stone stairwell ascending around a central cast-iron column and arched wall alcoves
     box("Floor", (0, hy_val, -0.05), (6.4, 6.4, 0.12), m_stone)
@@ -544,7 +577,8 @@ elif STAGE == "spiral_stairwell":
         sz = 0.14 + st * 0.22
         box(f"Step_{{st}}", (math.cos(sa)*1.35, hy_val + 1.15 + math.sin(sa)*1.35, sz), (1.28, 0.38, 0.12), m_stone, rot=(0, 0, sa))
         cyl(f"Baluster_{{st}}", (math.cos(sa)*0.78, hy_val + 1.15 + math.sin(sa)*0.78, sz + 0.45), 0.025, 0.90, m_iron, v=12)
-    box("Pedestal", (HERO_POS.x, hy_val, (HERO_POS.z - 0.18)/2.0), (0.94, 0.72, max(0.30, HERO_POS.z - 0.18)), m_wood)
+    if SHOW_PEDESTAL:
+        box("Pedestal", (HERO_POS.x, hy_val, (HERO_POS.z - 0.18)/2.0), (0.94, 0.72, max(0.30, HERO_POS.z - 0.18)), m_wood)
 elif STAGE == "attic_skylight":
     # Steep bohemian garret with angled timber rafters and a recessed sloped skylight frame
     box("Floor", (0, 3.6, -0.05), (6.0, 8.2, 0.12), m_wood)
@@ -558,7 +592,8 @@ elif STAGE == "attic_skylight":
         box(f"RafterR_{{ry}}", (1.30, ry, 2.68), (2.9, 0.16, 0.20), m_wood, rot=(0, -0.56, 0))
     for mx in (-0.32, 0.0, 0.32):
         box(f"SkyM_{{mx}}", (mx, 6.85, 2.05), (0.05, 0.07, 1.95), m_iron)
-    box("DeskTop", (HERO_POS.x, hy_val, HERO_POS.z - 0.22), (1.68, 0.92, 0.08), m_wood)
+    if SHOW_PEDESTAL:
+        box("DeskTop", (HERO_POS.x, hy_val, HERO_POS.z - 0.22), (1.68, 0.92, 0.08), m_wood)
 elif STAGE == "night_train_car":
     # Intimate vintage nocturnal sleeping-car booth with dark timber paneling, booths, and framed back window
     box("Floor", (0, 3.4, -0.05), (3.0, 9.6, 0.12), m_wood)
@@ -586,7 +621,8 @@ elif STAGE == "night_train_car":
     box("BoothBackR", (1.28, hy_val, 0.92), (0.18, 1.36, 0.98), m_brick)
     box("LuggageRackL", (-1.12, 3.6, 2.18), (0.42, 6.4, 0.05), m_iron)
     box("LuggageRackR", (1.12, 3.6, 2.18), (0.42, 6.4, 0.05), m_iron)
-    box("DeskTop", (HERO_POS.x, hy_val, HERO_POS.z - 0.22), (1.16, 0.84, 0.07), m_wood)
+    if SHOW_PEDESTAL:
+        box("DeskTop", (HERO_POS.x, hy_val, HERO_POS.z - 0.22), (1.16, 0.84, 0.07), m_wood)
 elif STAGE == "observatory_dome":
     # Ribbed nocturnal plaster dome with tall zenith skylight slit and circular brass/stone plinth
     box("Floor", (0, hy_val, -0.05), (7.4, 7.4, 0.12), m_stone)
@@ -596,7 +632,8 @@ elif STAGE == "observatory_dome":
         box(f"DomeRib_{{k}}", (math.cos(ang)*2.95, hy_val + math.sin(ang)*2.95, 2.3), (0.22, 0.28, 4.5), m_iron, rot=(0, 0, ang + math.pi/2))
     box("ZenithL", (-0.95, hy_val + 1.8, 3.85), (1.35, 4.2, 0.20), m_iron, rot=(0, 0.32, 0))
     box("ZenithR", (0.95, hy_val + 1.8, 3.85), (1.35, 4.2, 0.20), m_iron, rot=(0, -0.32, 0))
-    cyl("Pedestal", (HERO_POS.x, hy_val, (HERO_POS.z - 0.18)/2.0), 0.72, max(0.30, HERO_POS.z - 0.18), m_wood, v=32)
+    if SHOW_PEDESTAL:
+        cyl("Pedestal", (HERO_POS.x, hy_val, (HERO_POS.z - 0.18)/2.0), 0.72, max(0.30, HERO_POS.z - 0.18), m_wood, v=32)
 else:  # chamber (default rich library/archive hall)
     box("Floor", (0, 3.6, -0.05), (6.2, 7.8, 0.12), m_wood)
     box("Ceil", (0, 3.6, 3.55), (6.2, 7.8, 0.14), m_plaster)
@@ -609,7 +646,8 @@ else:  # chamber (default rich library/archive hall)
         box(f"WinM_{{mx}}", (mx, 6.95, 1.96), (0.045, 0.06, 2.08), m_iron)
     for mz in (1.42, 1.96, 2.50):
         box(f"WinT_{{mz}}", (0, 6.95, mz), (1.32, 0.06, 0.045), m_iron)
-    box("DeskTop", (HERO_POS.x, hy_val, HERO_POS.z - 0.22), (1.72, 0.96, 0.08), m_wood)
+    if SHOW_PEDESTAL:
+        box("DeskTop", (HERO_POS.x, hy_val, HERO_POS.z - 0.22), (1.72, 0.96, 0.08), m_wood)
 
 # --- 2) COMPOSABLE ANIMATED START-COVERED OPENER ---
 if OPENER == "dilating_iris":
@@ -796,6 +834,40 @@ for idx, pr in enumerate(PROPS):
                 t = (f - 1) / max(1, N_FRAMES - 1)
                 o.location = mw.translation + Vector((0.0, 0.0, -0.025 * t))
                 o.keyframe_insert("location", frame=f)
+    elif phys == "sway_pendulum":
+        # Hang & sway around top pivot (e.g. Chandelier_01 / lantern_chandelier_01) — auto-locked by Sticky-UV!
+        piv = bpy.data.objects.new(f"SwayPivot_{{idx}}", None)
+        scene.collection.objects.link(piv)
+        pz = float(pr.get("pivot_z", loc[2] + th))
+        piv.location = (loc[0], loc[1], pz)
+        obj.parent = piv
+        obj.matrix_parent_inverse = piv.matrix_world.inverted()
+        sway_rad = math.radians(float(pr.get("sway_deg", 8.5)))
+        cycles = float(pr.get("sway_cycles", 1.0))
+        for f in range(1, N_FRAMES + 1):
+            t = (f - 1) / max(1, N_FRAMES - 1)
+            piv.rotation_euler = (
+                0.28 * sway_rad * math.cos(t * math.tau * cycles),
+                sway_rad * math.sin(t * math.tau * cycles),
+                0.0,
+            )
+            piv.keyframe_insert("rotation_euler", frame=f)
+    elif phys == "float_drift":
+        # Gentle zero-gravity drift & slow tilt for dream/portal tableaux — auto-locked by Sticky-UV!
+        base_p = obj.location.copy()
+        base_r = obj.rotation_euler.copy()
+        drift_m = float(pr.get("drift_m", 0.06))
+        tilt_rad = math.radians(float(pr.get("tilt_deg", 7.0)))
+        for f in range(1, N_FRAMES + 1):
+            t = (f - 1) / max(1, N_FRAMES - 1)
+            obj.location = base_p + Vector((0.0, 0.0, drift_m * math.sin(t * math.tau)))
+            obj.rotation_euler = (
+                base_r.x + tilt_rad * math.sin(t * math.tau),
+                base_r.y + 0.7 * tilt_rad * math.cos(t * math.tau),
+                base_r.z + 0.5 * tilt_rad * math.sin(t * math.tau),
+            )
+            obj.keyframe_insert("location", frame=f)
+            obj.keyframe_insert("rotation_euler", frame=f)
 
 # --- 3B) ORGANIC PAINTERLY GEOMETRY BREAKUP (eliminates ruler-straight CAD walls & edges) ---
 if PAINTERLY_GEOM:
@@ -923,9 +995,19 @@ cd = bpy.data.cameras.new("Cam"); cd.lens = LENS_START; cd.clip_start = 0.05; cd
 cam = bpy.data.objects.new("Cam", cd); scene.collection.objects.link(cam); scene.camera = cam
 scene.frame_start, scene.frame_end, scene.render.fps = 1, N_FRAMES, 16
 
+def _ease_cam(t_raw):
+    t = max(0.0, min(1.0, float(t_raw)))
+    if CAMERA_EASE == "breach_settle":
+        return 1.0 - (1.0 - t) ** 2.4
+    if CAMERA_EASE == "slow_surge":
+        return t ** 2.1
+    if CAMERA_EASE == "pendulum_breath":
+        return 0.5 - 0.5 * math.cos(math.pi * t)
+    return t
+
 d0 = max(1e-6, (TGT_START - PTS[0]).length)
 for f in range(1, N_FRAMES + 1):
-    t = (f - 1) / max(1, N_FRAMES - 1)
+    t = _ease_cam((f - 1) / max(1, N_FRAMES - 1))
     seg = t * (len(PTS) - 1); idx = min(int(seg), len(PTS) - 2); u = seg - idx
     p0, p1, p2, p3 = PTS[max(0,idx-1)], PTS[idx], PTS[idx+1], PTS[min(len(PTS)-1,idx+2)]
     pos = 0.5 * ((2*p1) + (-p0+p2)*u + (2*p0-5*p1+4*p2-p3)*u*u + (-p0+3*p1-3*p2+p3)*u*u*u)

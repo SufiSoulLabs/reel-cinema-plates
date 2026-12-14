@@ -22,6 +22,7 @@ gouache & dry oil on linen) directly onto the exact Blender 3D geometry along th
 """
 from __future__ import annotations
 
+import math
 import os
 import subprocess
 from pathlib import Path
@@ -34,10 +35,72 @@ from scripts.blender_rigs import clear_stale_pngs
 from scripts.cinema_optics import apply_painted_canvas_finish, load_rig_depth_meters, load_rig_normals
 from scripts.polyhaven_cache import ensure_cc0_gltf
 from scripts.scene_composer import (
+    _camera_curve_for_spec,
+    _ease_camera_t,
     build_composed_blender_script,
     eval_spec_mist_bounds,
     validate_scene_spec,
 )
+
+
+def plan_projection_keyframes(
+    spec: dict[str, Any],
+    num_frames: int = 49,
+    *,
+    max_keyframes: int = 5,
+    max_yaw_deg: float = 48.0,
+    max_shift_ratio: float = 0.65,
+) -> list[int]:
+    """Analytically plan minimal 1-based projection keyframes (<1ms CPU) so wide moves & 180° orbits stay >92% locked."""
+    errs = validate_scene_spec(spec)
+    if errs:
+        raise ValueError("Invalid SceneSpec:\n  - " + "\n  - ".join(errs))
+    n = ((max(5, int(num_frames)) - 1) // 4) * 4 + 1
+    cfg = _camera_curve_for_spec(spec)
+    ease = str(spec.get("camera_ease", "linear")).strip()
+    pts = [np.asarray(p, dtype=np.float64) for p in cfg["pts"]]
+    t_s = np.asarray(cfg["tgt_start"], dtype=np.float64)
+    t_e = np.asarray(cfg["tgt_end"], dtype=np.float64)
+    hero_h = max(0.18, float(spec.get("hero_height_m", 0.42)))
+    standoff = max(0.65, min(2.2, hero_h * 2.45))
+
+    positions: list[np.ndarray] = []
+    forwards: list[np.ndarray] = []
+    for f in range(1, n + 1):
+        t = _ease_camera_t((f - 1) / max(1, n - 1), ease)
+        seg = t * (len(pts) - 1)
+        idx = min(int(seg), len(pts) - 2)
+        u = seg - idx
+        p0, p1, p2, p3 = pts[max(0, idx - 1)], pts[idx], pts[idx + 1], pts[min(len(pts) - 1, idx + 2)]
+        pos = 0.5 * ((2 * p1) + (-p0 + p2) * u + (2 * p0 - 5 * p1 + 4 * p2 - p3) * u * u + (-p0 + 3 * p1 - 3 * p2 + p3) * u * u * u)
+        wb = min(1.0, t / 0.55)
+        wb = wb * wb * (3.0 - 2.0 * wb)
+        tgt = t_s * (1.0 - wb) + t_e * wb
+        fwd = tgt - pos
+        fwd = fwd / max(1e-8, float(np.linalg.norm(fwd)))
+        positions.append(pos)
+        forwards.append(fwd)
+
+    # Compute cumulative angular + translational difficulty along trajectory
+    cum = [0.0]
+    for i in range(1, n):
+        d_ang = math.degrees(math.acos(max(-1.0, min(1.0, float(np.dot(forwards[i - 1], forwards[i]))))))
+        d_pos = float(np.linalg.norm(positions[i] - positions[i - 1]))
+        step_cost = max(d_ang / max(1.0, float(max_yaw_deg)), d_pos / max(0.25, standoff * float(max_shift_ratio)))
+        cum.append(cum[-1] + step_cost)
+
+    total = cum[-1]
+    n_kfs = max(2, min(int(max_keyframes), int(math.ceil(total)) + 1))
+    if n_kfs == 2:
+        return [1, n]
+    kfs = [1]
+    for k in range(1, n_kfs - 1):
+        target_c = total * (k / float(n_kfs - 1))
+        best_f = min(range(2, n), key=lambda f_idx: abs(cum[f_idx - 1] - target_c))
+        if best_f not in kfs:
+            kfs.append(best_f)
+    kfs.append(n)
+    return sorted(set(kfs))
 
 
 def _resolve_spec_gltfs(spec: dict[str, Any]) -> dict[int, str]:
@@ -205,6 +268,7 @@ def build_projector_blender_script(
     apply_shadow_gobo: bool = False,
     render_guide_clay: bool = False,
     painterly_geometry: bool = False,
+    backdrop_image: Path | str | None = None,
 ) -> str:
     """Build a self-contained Blender 4.0.2 script that builds `spec` and projects `keyframes` in 3D."""
     base_script = build_composed_blender_script(
@@ -222,6 +286,7 @@ def build_projector_blender_script(
     kf_sorted = [(int(k), str(Path(v).resolve()), ov_map.get(int(k), 1.0)) for k, v in sorted(keyframes.items())]
     r_frames = sorted({max(1, min(int(num_frames), int(f))) for f in render_frames}) if render_frames else None
     do_gobo = bool(apply_shadow_gobo and str(spec.get("kinetic_accent", "none")).strip() != "none")
+    bd_path = str(Path(backdrop_image).resolve()) if backdrop_image else ""
     proj_suffix = f'''
 
 # --- 5) MULTI-CAMERA 3D PAINTING PROJECTION + EXR SILHOUETTE BLEED GUARD + LIVINGMASK + GOBO ---
@@ -235,6 +300,7 @@ BLEED_JUMP = {float(bleed_jump_m)!r}
 RENDER_FRAMES = {r_frames!r}
 DO_GOBO_PASS = {do_gobo!r}
 RENDER_GUIDE_CLAY = {bool(render_guide_clay)!r}
+BACKDROP_IMG = {bd_path!r}
 
 def _build_dist_mat(cam_pos):
     m = bpy.data.materials.new("ProjDistMat")
@@ -645,6 +711,45 @@ for o in mesh_objs:
 world.node_tree.nodes.get("Background").inputs["Color"].default_value = (0.2158, 0.2158, 0.2158, 1.0)
 world.node_tree.nodes.get("Background").inputs["Strength"].default_value = 1.0
 
+if BACKDROP_IMG:
+    # 18m-radius curved Painted Horizon Vista Dome (0% VACE sky mask, real 3D parallax behind columns/lamps!)
+    bpy.ops.mesh.primitive_cylinder_add(vertices=64, radius=18.0, depth=22.0, end_fill_type="NOTHING", location=(HERO_POS.x, HERO_POS.y, 7.5))
+    bd_obj = bpy.context.active_object
+    bd_obj.name = "BackdropVista"
+    bd_obj["rcp_backdrop_vista"] = True
+    uv_lay = bd_obj.data.uv_layers.active or bd_obj.data.uv_layers.new(name="VistaUV")
+    uv_lay.active = True
+    uv_lay.active_render = True
+    _span_rad = math.radians(82.0)
+    for poly in bd_obj.data.polygons:
+        for li in poly.loop_indices:
+            vco = bd_obj.data.vertices[bd_obj.data.loops[li].vertex_index].co
+            ang = math.atan2(vco.x, vco.y)
+            u_v = max(0.0, min(1.0, 0.5 + ang / _span_rad))
+            v_v = max(0.0, min(1.0, (vco.z + 10.2) / 18.5))
+            uv_lay.data[li].uv = (u_v, v_v)
+    bd_mat = bpy.data.materials.new("BackdropVistaMat")
+    bd_mat.use_nodes = True
+    bnt = bd_mat.node_tree
+    bnt.nodes.clear()
+    im_bd = bpy.data.images.load(BACKDROP_IMG, check_existing=True)
+    im_bd.colorspace_settings.name = "sRGB"
+    t_bd = bnt.nodes.new("ShaderNodeTexImage")
+    t_bd.image = im_bd
+    t_bd.extension = "EXTEND"
+    t_bd.interpolation = "Cubic"
+    em_bd = bnt.nodes.new("ShaderNodeEmission")
+    em_bd.inputs["Strength"].default_value = 1.0
+    out_bd = bnt.nodes.new("ShaderNodeOutputMaterial")
+    aov_bd = bnt.nodes.new("ShaderNodeOutputAOV")
+    aov_bd.name = "DisoccMask"
+    aov_bd.inputs["Value"].default_value = 0.0
+    bnt.links.new(t_bd.outputs["Color"], em_bd.inputs["Color"])
+    bnt.links.new(em_bd.outputs["Emission"], out_bd.inputs["Surface"])
+    bd_obj.data.materials.clear()
+    bd_obj.data.materials.append(bd_mat)
+    mesh_objs.append(bd_obj)
+
 # Render proj_rgb + DisoccMask + 16-bit Mist Depth + 16-bit Normals in ONE fast 1-sample pass!
 scene.view_layers[0].use_pass_mist = True
 scene.view_layers[0].use_pass_normal = True
@@ -694,12 +799,15 @@ fout.file_slots[2].format.color_management = "OVERRIDE"
 fout.file_slots[2].format.view_settings.view_transform = "Raw"
 fout.file_slots[2].format.view_settings.look = "None"
 
-sky_gt = cnt.nodes.new("CompositorNodeMath"); sky_gt.operation = "GREATER_THAN"; sky_gt.inputs[1].default_value = 0.995
-mask_max = cnt.nodes.new("CompositorNodeMath"); mask_max.operation = "MAXIMUM"; mask_max.use_clamp = True
-cnt.links.new(rl.outputs["Mist"], sky_gt.inputs[0])
-cnt.links.new(rl.outputs["DisoccMask"], mask_max.inputs[0])
-cnt.links.new(sky_gt.outputs["Value"], mask_max.inputs[1])
-cnt.links.new(mask_max.outputs["Value"], fout.inputs[0])
+if BACKDROP_IMG:
+    cnt.links.new(rl.outputs["DisoccMask"], fout.inputs[0])
+else:
+    sky_gt = cnt.nodes.new("CompositorNodeMath"); sky_gt.operation = "GREATER_THAN"; sky_gt.inputs[1].default_value = 0.995
+    mask_max = cnt.nodes.new("CompositorNodeMath"); mask_max.operation = "MAXIMUM"; mask_max.use_clamp = True
+    cnt.links.new(rl.outputs["Mist"], sky_gt.inputs[0])
+    cnt.links.new(rl.outputs["DisoccMask"], mask_max.inputs[0])
+    cnt.links.new(sky_gt.outputs["Value"], mask_max.inputs[1])
+    cnt.links.new(mask_max.outputs["Value"], fout.inputs[0])
 
 inv_m = cnt.nodes.new("CompositorNodeInvert")
 cnt.links.new(rl.outputs["Mist"], inv_m.inputs["Color"])
@@ -764,6 +872,7 @@ def render_projected_guide(
     keyframe_overscans: dict[int, float] | None = None,
     bleed_guard_px: int = 5,
     painterly_geometry: bool = True,
+    backdrop_image: Path | str | None = None,
 ) -> dict[int, Path]:
     """Cascaded Project-Then-Paint ($0.00 CPU): project earlier painted keyframe(s) onto `target_frames`.
 
@@ -793,6 +902,7 @@ def render_projected_guide(
             apply_shadow_gobo=False,
             render_guide_clay=True,
             painterly_geometry=painterly_geometry,
+            backdrop_image=backdrop_image,
         ),
         encoding="utf-8",
     )
@@ -857,6 +967,7 @@ def render_projected_painting(
     shadow_floor: float = 0.54,
     living_mask_boxes: list[tuple[float, float, float, float]] | None = None,
     painterly_geometry: bool = False,
+    backdrop_image: Path | str | None = None,
     pure_blender_out: Path | None = None,
     light_pos_xy: tuple[float, float] = (0.50, 0.56),
 ) -> dict[str, Any]:
@@ -897,6 +1008,7 @@ def render_projected_painting(
             keyframe_overscans=ov_map,
             apply_shadow_gobo=apply_shadow_gobo,
             painterly_geometry=painterly_geometry,
+            backdrop_image=backdrop_image,
         ),
         encoding="utf-8",
     )

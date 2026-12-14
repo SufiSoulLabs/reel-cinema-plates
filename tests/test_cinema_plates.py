@@ -467,7 +467,7 @@ def test_depth_title_emulsion_soundstage_and_composite_real_ffmpeg(tmp_path: Pat
 
 def test_scene_composer_all_axes_and_real_blender_smoke(tmp_path: Path) -> None:
     assert len(ALLOWED_STAGES) == 12 and len(ALLOWED_OPENERS) == 7
-    assert len(ALLOWED_PHYSICS) == 4 and len(ALLOWED_CAMERAS) == 8
+    assert len(ALLOWED_PHYSICS) == 6 and len(ALLOWED_CAMERAS) == 8
     assert len(ALLOWED_LIGHTING_MOODS) == 4 and len(ALLOWED_KINETIC_ACCENTS) == 3
     assert {"rain_alley", "spiral_stairwell", "attic_skylight", "night_train_car", "observatory_dome"}.issubset(ALLOWED_STAGES)
     assert "arc_push" in ALLOWED_CAMERAS
@@ -1145,6 +1145,64 @@ def test_v421_ponytail_audit_fixes(tmp_path: Path, monkeypatch) -> None:
 
     # 7. render_projected_painting defaults apply_shadow_gobo to False consistently
     assert inspect.signature(render_projected_painting).parameters["apply_shadow_gobo"].default is False
+
+
+def test_v43_cinema_upgrades(tmp_path: Path) -> None:
+    from scripts.blender_projector import build_projector_blender_script, plan_projection_keyframes
+    from scripts.scene_composer import (
+        ALLOWED_CAMERA_EASES,
+        ALLOWED_PHYSICS,
+        _ease_camera_t,
+        build_composed_blender_script,
+        validate_scene_spec,
+    )
+
+    # 1. Non-linear camera_ease curves: endpoints [0, 1], monotonic, distinct midpoints, validated offline
+    assert {"linear", "breach_settle", "slow_surge", "pendulum_breath"} <= set(ALLOWED_CAMERA_EASES)
+    for ease in ALLOWED_CAMERA_EASES:
+        vals = [_ease_camera_t(k / 10.0, ease) for k in range(11)]
+        assert abs(vals[0] - 0.0) < 1e-6 and abs(vals[-1] - 1.0) < 1e-6
+        assert all(vals[i] <= vals[i + 1] + 1e-9 for i in range(10))
+    assert _ease_camera_t(0.5, "breach_settle") > 0.70  # bursts fast then settles
+    assert _ease_camera_t(0.5, "slow_surge") < 0.30     # creeps slow then surges
+    assert any("camera_ease" in e for e in validate_scene_spec({"camera_ease": "turbo_spin"}))
+
+    # 2. Living kinetic world props (sway_pendulum, float_drift) + show_pedestal=False emission
+    assert {"sway_pendulum", "float_drift"} <= set(ALLOWED_PHYSICS)
+    spec = {
+        "stage": "open_terrace",
+        "opener": "none",
+        "camera": "push_through",
+        "camera_ease": "breach_settle",
+        "show_pedestal": False,
+        "props": [
+            {"primitive": "brass_prism", "loc": [0.0, 1.5, 2.2], "height_m": 0.4, "physics": "sway_pendulum"},
+            {"primitive": "brass_prism", "loc": [0.2, 3.0, 1.1], "height_m": 0.3, "physics": "float_drift"},
+        ],
+    }
+    assert validate_scene_spec(spec) == []
+    sc_src = build_composed_blender_script(spec, num_frames=17, stop_before_render=True)
+    assert "CAMERA_EASE, SHOW_PEDESTAL = 'breach_settle', False" in sc_src
+    assert "SwayPivot_" in sc_src and 'elif phys == "float_drift":' in sc_src
+
+    # 3. Analytical plan_projection_keyframes(): 180-deg orbit gets 5 keyframes, simple push gets fewer
+    kf_orbit = plan_projection_keyframes({"stage": "observatory_dome", "camera": "bullet_orbit_180"}, num_frames=49)
+    assert kf_orbit[0] == 1 and kf_orbit[-1] == 49 and len(kf_orbit) == 5
+    kf_push = plan_projection_keyframes({"stage": "chamber", "camera": "push_through", "camera_ease": "breach_settle"}, num_frames=49)
+    assert kf_push[0] == 1 and kf_push[-1] == 49 and 3 <= len(kf_push) <= 5
+
+    # 4. BackdropVista curved horizon dome emitted with 0% sky mask when backdrop_image is supplied
+    kf_p = tmp_path / "kf1.png"
+    bd_p = tmp_path / "vista.png"
+    Image.new("RGB", (32, 32), (30, 40, 55)).save(kf_p)
+    Image.new("RGB", (32, 32), (20, 32, 48)).save(bd_p)
+    proj_src = build_projector_blender_script(spec, {1: str(kf_p)}, num_frames=17, backdrop_image=bd_p)
+    assert "BackdropVista" in proj_src and str(bd_p.resolve()) in proj_src
+    assert "if BACKDROP_IMG:" in proj_src
+
+    # 5. vace_matchcut passes reference_images=[img_a, img_b] in cinema_worker.py
+    cw_src = (Path(__file__).resolve().parent.parent / "scripts" / "cinema_worker.py").read_text(encoding="utf-8")
+    assert "reference_images=([img_a, img_b] + extra_refs)[:3]" in cw_src
 
 
 

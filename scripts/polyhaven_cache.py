@@ -100,9 +100,10 @@ def ensure_cc0_gltf(
             return gltfs[0]
 
     files = _fetch_json(f"https://api.polyhaven.com/files/{aid}")
-    gltf_res = (files.get("gltf") or {}).get(resolution) or (files.get("gltf") or {}).get("1k")
-    if not gltf_res or "gltf" not in gltf_res:
-        raise RuntimeError(f"Poly Haven asset {aid!r} has no GLTF entry for resolution={resolution!r}")
+    gltf_map = files.get("gltf") or {}
+    gltf_res = next((gltf_map[r] for r in (resolution, "1k", "2k", "4k") if isinstance(gltf_map.get(r), dict) and "gltf" in gltf_map[r]), None)
+    if not gltf_res:
+        raise RuntimeError(f"Poly Haven asset {aid!r} has no GLTF entry (available={sorted(gltf_map.keys())})")
     entry = gltf_res["gltf"]
     main_url = str(entry["url"])
     main_name = main_url.rsplit("/", 1)[-1]

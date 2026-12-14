@@ -798,11 +798,16 @@ def _run_batch_h100_impl(jobs: list[dict[str, Any]]) -> dict[str, Any]:
                     n_f = ((int(j["frames"]) - 1) // 4) * 4 + 1
                     img_a = ImageOps.fit(Image.open(io.BytesIO(j["frame_start_bytes"])).convert("RGB"), (w, h), method=Image.Resampling.LANCZOS)
                     img_b = ImageOps.fit(Image.open(io.BytesIO(j["frame_end_bytes"])).convert("RGB"), (w, h), method=Image.Resampling.LANCZOS)
+                    extra_refs = [
+                        ImageOps.fit(Image.open(io.BytesIO(b)).convert("RGB"), (w, h), method=Image.Resampling.LANCZOS)
+                        for b in (j.get("ref_bytes") or [])
+                    ]
                     gray = Image.new("RGB", (w, h), (128, 128, 128))
                     bm, wm = Image.new("L", (w, h), 0), Image.new("L", (w, h), 255)
                     out = pipe(
                         video=[img_a] + [gray] * (n_f - 2) + [img_b],
                         mask=[bm] + [wm] * (n_f - 2) + [bm],
+                        reference_images=([img_a, img_b] + extra_refs)[:3],
                         prompt=j["prompt"], negative_prompt=neg_text,
                         height=h, width=w, num_frames=n_f, num_inference_steps=n_steps,
                         guidance_scale=1.0, conditioning_scale=c_scale,
@@ -1398,6 +1403,7 @@ def generate_plates(manifest_path: Path, out_dir: Path) -> dict[str, Any]:
                 _resolve(s.get("frame_start")), _resolve(s.get("frame_end")),
                 _resolve(s.get("depth_mp4")), _resolve(s.get("frame0_image")), _resolve(s.get("frame_last_image")),
                 _resolve(s.get("projected_rgb_mp4")), _resolve(s.get("disocclusion_mask_mp4")),
+                _resolve(s.get("backdrop_image")),
             ]
             if p
         ]
@@ -1467,6 +1473,8 @@ def generate_plates(manifest_path: Path, out_dir: Path) -> dict[str, Any]:
             assert fa and fa.is_file() and fb and fb.is_file(), f"Missing matchcut frames: {fa}, {fb}"
             job["frame_start_bytes"] = fa.read_bytes()
             job["frame_end_bytes"] = fb.read_bytes()
+            if ref_paths:
+                job["ref_bytes"] = [p.read_bytes() for p in ref_paths if p.is_file()][:2]
         elif mode == "vace_3d_project":
             root = Path(__file__).resolve().parent.parent
             if str(root) not in sys.path:
@@ -1485,6 +1493,7 @@ def generate_plates(manifest_path: Path, out_dir: Path) -> dict[str, Any]:
                 for ok, ov in (s.get("keyframe_overscans") or {}).items():
                     idx0 = resolve_keyframe_indices([ok], job["frames"])[0]
                     ov_map[idx0 + 1] = float(ov)
+                bd_p = _resolve(s.get("backdrop_image"))
                 proj_res = render_projected_painting(
                     s["scene_spec"],
                     kf_map,
@@ -1498,6 +1507,7 @@ def generate_plates(manifest_path: Path, out_dir: Path) -> dict[str, Any]:
                     apply_shadow_gobo=bool(s.get("apply_shadow_gobo", False)),
                     living_mask_boxes=s.get("living_mask_boxes"),
                     painterly_geometry=(look == "noir_painted"),
+                    backdrop_image=bd_p,
                 )
                 pr_p = Path(proj_res["projected_rgb_mp4"])
                 pm_p = Path(proj_res["disocclusion_mask_mp4"])

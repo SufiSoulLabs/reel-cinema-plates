@@ -77,6 +77,15 @@ Add newly discovered Blender rigs, lighting stocks, transition rules, and viral 
 4. **16-Bit Depth-Silhouette Edge Breakup (`edge_breakup=0.26`):** Uses relative 16-bit depth discontinuities (`|∇Z|/Z`) to add subtle bristle edge wobble (`±1.5px`) and whispering raw-umber dry-brush contact marks along hard 3D mesh boundaries (zero cartoon outlines).
 5. **Split Cadence (`step_cadence=2` = `15fps` on-twos) + 3-Band Depth-Occluded Atmosphere (`dust_motes` / `rain_streaks`):** Keeps the 3D camera silky smooth at `30fps` while stepping impasto boil, linen micro-phase, and near/mid/far depth-occluded painted motes or slanted rain streaks on twos (`15fps`).
 
+## 10. `v4.3` Continuous-Illusion Painted Cinema (3-Plane Dressing, Vista Domes, Camera Velocity & Portals)
+1. **3-Plane Dressed Noir Tableaux (`show_pedestal=False`):** Never leave a single prop on a bare geometric `Pedestal` cube. Compose all three depth planes using GLTF-verified `CC0-1.0` Poly Haven photogrammetry assets:
+   - **Plane 1 (Foreground lens-edge silhouette for visceral 3D parallax):** `Chandelier_01` (`physics="sway_pendulum"`), `street_lamp_01`, `fancy_picture_frame_01`.
+   - **Plane 2 (Inhabited hero tableau):** `wooden_table_02`, `round_wooden_table_01`, `ornate_mirror_01`, `brass_candleholders`, `book_encyclopedia_set_01`, `wine_bottles_01`, `Lantern_01`, `vintage_suitcase`, `GreenChair_01`, `wooden_bookshelf_worn`, `vintage_grandfather_clock_01`, `wine_barrel_01`.
+   - **Plane 3 (Deep horizon vista):** Pass `backdrop_image` (16:9 gouache-on-linen sea/storm/skyline painting) to `render_projected_painting()` / `cinema_worker.py` to wrap an 18m seamless `BackdropVista` dome behind open terraces or windows with **`0%` sky disocclusion mask** and real 3D parallax.
+2. **Non-Linear Camera Velocity (`camera_ease`):** Replace flat linear splines with `breach_settle` (fast doorway breach decelerating into hushed arrival), `slow_surge` (ominous creep accelerating into a portal dive), or `pendulum_breath` (velvet S-curve for arcs & orbits).
+3. **Analytical Keyframe Coverage (`plan_projection_keyframes()`):** Always call `plan_projection_keyframes(spec, num_frames=49)` (`<1ms` CPU) instead of guessing `[1, 24, 48]` — accounts for non-linear `camera_ease` and 180° orbits so `mean_mask_frac` stays `<8%` (`>92%` pixel-locked).
+4. **Impossible Portal-Through-Object Transitions (`vace_matchcut` + `reference_images=[img_a, img_b]`):** Paint a misty preview of World B *inside* an antique gilded mirror (`ornate_mirror_01`) or picture frame at the end of Act I (`f49`), then bridge Act I `f49` -> Act II `f01` (`1.0x` cropped) with paint-locked `vace_matchcut` (`21f -> 44f`) so the camera flies unbroken straight through the glass into World B!
+
 
 
 
