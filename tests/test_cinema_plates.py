@@ -963,4 +963,77 @@ def test_v41_overscan_guide_silhouette_guard_living_mask_and_gobo(tmp_path: Path
     assert int(shadowed.max()) <= 180 and int(shadowed.min()) >= 95
 
 
+def test_v42_sticky_uv_opener_faceted_normals_signed_light_and_atmosphere(tmp_path: Path) -> None:
+    from scripts.blender_projector import render_overscan_clay, render_projected_painting
+    from scripts.cinema_optics import (
+        ALLOWED_PAINTED_ATMOSPHERES,
+        ALLOWED_PAINTED_LIGHT_EVENTS,
+        _facet_brushstroke_normals,
+    )
+
+    assert {"hearth_breath", "passing_lantern", "lighthouse_sweep", "storm_flash", "venetian_drift"} == ALLOWED_PAINTED_LIGHT_EVENTS
+    assert {"none", "dust_motes", "rain_streaks"} == ALLOWED_PAINTED_ATMOSPHERES
+
+    # 1. Real Blender Sticky Multi-Camera Projection on animated swinging_doors opener!
+    #    Doors swing 70 deg between f01 and f05; Sticky Object-Space projection MUST keep door faces painted (not masked!)
+    spec = {
+        "stage": "colonnade",
+        "opener": "swinging_doors",
+        "camera": "push_through",
+        "lighting_mood": "hopper_moonlight_slash",
+        "kinetic_accent": "none",
+        "painterly_geometry": True,
+        "props": [{"primitive": "brass_prism", "loc": [0.0, 3.2, 1.05]}],
+    }
+    w, h = 160, 288
+    ov1 = render_overscan_clay(spec, tmp_path / "ov1", frame=1, overscan=1.15, num_frames=9, width=w, height=h)
+    ov5 = render_overscan_clay(spec, tmp_path / "ov5", frame=5, overscan=1.15, num_frames=9, width=w, height=h)
+    ov9 = render_overscan_clay(spec, tmp_path / "ov9", frame=9, overscan=1.0, num_frames=9, width=w, height=h)
+    res = render_projected_painting(
+        spec, {1: ov1, 5: ov5, 9: ov9}, tmp_path / "sticky_proj",
+        num_frames=9, width=w, height=h,
+        keyframe_overscans={1: 1.15, 5: 1.15}, bleed_guard_px=3, feather_mask_px=2.0,
+        apply_shadow_gobo=False, painterly_geometry=True,
+    )
+    assert Path(res["projected_rgb_mp4"]).is_file()
+    # Frame 2: swinging doors have already rotated open; Sticky Object-Space projection keeps raw mask < 25%!
+    pm2 = np.asarray(Image.open(tmp_path / "sticky_proj" / "proj_mask_0002.png").convert("L"), dtype=np.float32) / 255.0
+    assert float(pm2.mean()) < 0.25, f"Sticky projection failed on moving swinging_doors (raw mask={pm2.mean():.3f})!"
+    # Verify generated Blender script actually created StickyProj_ materials for SwingDoor_*!
+    src_py = (tmp_path / "sticky_proj" / "project_scene.py").read_text()
+    assert "StickyProj_" in src_py and "_is_animated_obj" in src_py
+
+    # 2. Cody Gindy faceted brushstroke normals preserve unit length and smooth noisy normals into flat planes
+    yy, xx = np.mgrid[0:64, 0:64].astype(np.float32)
+    ang = (xx / 63.0 - 0.5) * 1.4
+    raw_n = np.stack([np.sin(ang), np.zeros_like(ang), np.cos(ang)], axis=-1).astype(np.float32)
+    fac_n = _facet_brushstroke_normals(raw_n, radius=2)
+    norms_len = np.linalg.norm(fac_n, axis=-1)
+    assert float(norms_len.min()) > 0.99 and float(norms_len.max()) < 1.01
+
+    # 3. Signed Light-Event Sweep + 16-bit Silhouette Edge Breakup + Split-Cadence 3-Band Depth-Occluded Atmosphere
+    fr = np.full((96, 64, 3), 110, dtype=np.uint8)
+    z = np.full((96, 64), 6.0, dtype=np.float32)
+    z[24:72, 16:48] = 2.0  # crisp foreground silhouette jump (6m -> 2m)
+    n_hemi = np.zeros((96, 64, 3), dtype=np.float32)
+    n_hemi[:, :32] = (-0.7, 0.1, 0.707)
+    n_hemi[:, 32:] = (0.7, 0.1, 0.707)
+    for ev_name, atm_name in (("passing_lantern", "dust_motes"), ("lighthouse_sweep", "rain_streaks"), ("storm_flash", "none")):
+        out_f = apply_painted_canvas_finish(
+            [fr, fr, fr, fr], [z] * 4, normal_maps=[n_hemi] * 4,
+            brush_strength=0.0, light_event=ev_name, event_strength=0.28,
+            facet_normals=True, edge_breakup=0.30, step_cadence=2, atmosphere=atm_name, seed=42,
+        )
+        assert len(out_f) == 4 and out_f[0].shape == (96, 64, 3) and out_f[0].dtype == np.uint8
+        assert int(out_f[0].max()) <= 240
+    # Signed sweep must shift illumination between start (t=0, left) and end (t=1, right)!
+    sweep = apply_painted_canvas_finish(
+        [fr, fr, fr, fr], [z] * 4, normal_maps=[n_hemi] * 4,
+        brush_strength=0.0, light_event="passing_lantern", event_strength=0.32,
+        facet_normals=True, edge_breakup=0.25, step_cadence=2, atmosphere="dust_motes", seed=42,
+    )
+    assert float(np.abs(sweep[0].astype(np.float32) - sweep[-1].astype(np.float32)).mean()) > 1.5
+
+
+
 

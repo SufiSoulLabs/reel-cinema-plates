@@ -454,9 +454,15 @@ def shot_sha256(shot: dict[str, Any], asset_hashes: list[str]) -> str:
         "keyframe_overscans": shot.get("keyframe_overscans"),
         "bleed_guard_px": shot.get("bleed_guard_px", 5),
         "feather_mask_px": shot.get("feather_mask_px", 2.5),
-        "apply_shadow_gobo": bool(shot.get("apply_shadow_gobo", True)),
+        "apply_shadow_gobo": bool(shot.get("apply_shadow_gobo", False)),
+        "light_event": str(shot.get("light_event", "passing_lantern")),
+        "event_strength": float(shot.get("event_strength", 0.24)),
+        "facet_normals": bool(shot.get("facet_normals", True)),
+        "edge_breakup": float(shot.get("edge_breakup", 0.26)),
+        "step_cadence": int(shot.get("step_cadence", 2)),
+        "atmosphere": str(shot.get("atmosphere", "dust_motes")),
         "asset_hashes": asset_hashes,
-        "pipeline_ver": "rcp-v4.1-alive-3d-painting",
+        "pipeline_ver": "rcp-v4.2-living-brushstroke-cinema",
     }
     return hashlib.sha256(json.dumps(payload, sort_keys=True).encode("utf-8")).hexdigest()
 
@@ -1285,6 +1291,12 @@ def finish_noir_painted_plate(
         impasto_strength=float(shot.get("impasto_strength", 0.16)),
         linen_strength=float(shot.get("linen_strength", 0.014)),
         mist_strength=float(shot.get("mist_strength", 0.12)),
+        light_event=str(shot.get("light_event", "passing_lantern")),
+        event_strength=float(shot.get("event_strength", 0.24)),
+        facet_normals=bool(shot.get("facet_normals", True)),
+        edge_breakup=float(shot.get("edge_breakup", 0.26)),
+        step_cadence=int(shot.get("step_cadence", 2)),
+        atmosphere=str(shot.get("atmosphere", "dust_motes")),
         seed=int(shot.get("seed", 42)),
     )
 
@@ -1445,7 +1457,7 @@ def generate_plates(manifest_path: Path, out_dir: Path) -> dict[str, Any]:
                     bleed_guard_px=int(s.get("bleed_guard_px", 5)),
                     feather_mask_px=float(s.get("feather_mask_px", 2.5)),
                     keyframe_overscans=ov_map or None,
-                    apply_shadow_gobo=bool(s.get("apply_shadow_gobo", True)),
+                    apply_shadow_gobo=bool(s.get("apply_shadow_gobo", False)),
                     living_mask_boxes=s.get("living_mask_boxes"),
                     painterly_geometry=(look == "noir_painted"),
                 )
@@ -1544,19 +1556,28 @@ def generate_plates(manifest_path: Path, out_dir: Path) -> dict[str, Any]:
         use_refine=use_refine,
     )
 
-    finished_painted: list[str] = []
+    # Persist ALL raw Modal renders to disk FIRST so zero GPU work is ever lost if local finishing is interrupted
+    raw_paths: dict[str, Path] = {}
     for key, mp4_bytes in res["clips"].items():
-        dst_mp4 = out_dir / f"{key}.mp4"
-        s_meta, r_dir, z_npy = finish_meta[key]
+        s_meta, _r_dir, _z_npy = finish_meta[key]
         if resolve_painted_finish(s_meta):
             raw_mp4 = out_dir / f"_raw_{key}.mp4"
             raw_mp4.write_bytes(mp4_bytes)
-            finish_noir_painted_plate(raw_mp4, dst_mp4, s_meta, rig_dir=r_dir, z_maps_npy=z_npy, work_dir=out_dir)
-            raw_mp4.unlink(missing_ok=True)
-            finished_painted.append(key)
+            raw_paths[key] = raw_mp4
         else:
-            dst_mp4.write_bytes(mp4_bytes)
+            (out_dir / f"{key}.mp4").write_bytes(mp4_bytes)
+            cache[key] = hashes[key]
+
+    finished_painted: list[str] = []
+    for key, raw_mp4 in raw_paths.items():
+        dst_mp4 = out_dir / f"{key}.mp4"
+        s_meta, r_dir, z_npy = finish_meta[key]
+        finish_noir_painted_plate(raw_mp4, dst_mp4, s_meta, rig_dir=r_dir, z_maps_npy=z_npy, work_dir=out_dir)
+        raw_mp4.unlink(missing_ok=True)
+        finished_painted.append(key)
         cache[key] = hashes[key]
+        mf_path.write_text(json.dumps(cache, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+
     mf_path.write_text(json.dumps(cache, indent=2, sort_keys=True) + "\n", encoding="utf-8")
     return {
         "status": "OK", "generated": sorted(res["clips"]), "cached": cached,

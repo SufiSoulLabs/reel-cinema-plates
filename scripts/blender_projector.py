@@ -358,11 +358,24 @@ scene.view_settings.look = "None"
 scene.use_nodes = False
 
 # Step 5A: Render float32 linear Euclidean distance EXR + Silhouette Bleed Guard at each projection keyframe
+def _is_animated_obj(obj):
+    cur = obj
+    while cur is not None:
+        if cur.animation_data and cur.animation_data.action:
+            return True
+        cur = cur.parent
+    return False
+
+anim_objs = [o for o in mesh_objs if _is_animated_obj(o)]
+anim_ref_mats = {{o.name: {{}} for o in anim_objs}}
+
 cam_metas = []
 for kf, img_path, ov in KEYFRAMES:
     kf_cl = max(1, min(N_FRAMES, int(kf)))
     scene.frame_set(kf_cl)
     bpy.context.view_layer.update()
+    for ao in anim_objs:
+        anim_ref_mats[ao.name][kf_cl] = ao.matrix_world.copy()
     orig_lens = float(cam.data.lens)
     proj_lens = orig_lens / max(1.0, float(ov))
     mw = cam.matrix_world.copy()
@@ -415,167 +428,219 @@ for kf, img_path, ov in KEYFRAMES:
     _compute_bleed_guard_png(dist_exr, bleed_png, BLEED_PX, BLEED_JUMP)
     cam_metas.append((kf_cl, img_path, str(dist_exr), str(bleed_png), c_pos, c_right, c_up, c_fwd, sx, sy, proj_lens))
 
-# Step 5B: Build Universal Multi-Camera 3D Projection Shader (RGB -> Surface Emission, DisoccMask -> AOV!)
+# Step 5B: Build Universal Multi-Camera 3D Projection Shader (World-Space for static + Sticky Object-Space for moving openers/debris!)
 aov = scene.view_layers[0].aovs.add()
 aov.name = "DisoccMask"
 aov.type = "VALUE"
 
-proj_mat = bpy.data.materials.new("MultiCamPaintedProj")
-proj_mat.use_nodes = True
-nt = proj_mat.node_tree
-nt.nodes.clear()
-geom = nt.nodes.new("ShaderNodeNewGeometry")
+def _build_proj_material(mat_name, ref_mats_by_kf=None):
+    mat = bpy.data.materials.new(mat_name)
+    mat.use_nodes = True
+    nt = mat.node_tree
+    nt.nodes.clear()
+    geom = nt.nodes.new("ShaderNodeNewGeometry")
+    tc = nt.nodes.new("ShaderNodeTexCoord") if ref_mats_by_kf is not None else None
+    n_to_obj = None
+    if ref_mats_by_kf is not None:
+        n_to_obj = nt.nodes.new("ShaderNodeVectorTransform")
+        n_to_obj.vector_type = "NORMAL"
+        n_to_obj.convert_from = "WORLD"
+        n_to_obj.convert_to = "OBJECT"
+        nt.links.new(geom.outputs["Normal"], n_to_obj.inputs["Vector"])
 
-def _s_math(op, a=None, b=None, clamp=False):
-    n = nt.nodes.new("ShaderNodeMath")
-    n.operation = op
-    n.use_clamp = clamp
-    if isinstance(a, (int, float)):
-        n.inputs[0].default_value = float(a)
-    elif a is not None:
-        nt.links.new(a, n.inputs[0])
-    if isinstance(b, (int, float)):
-        n.inputs[1].default_value = float(b)
-    elif b is not None:
-        nt.links.new(b, n.inputs[1])
-    return n.outputs["Value"]
+    def _s_math(op, a=None, b=None, clamp=False):
+        n = nt.nodes.new("ShaderNodeMath")
+        n.operation = op
+        n.use_clamp = clamp
+        if isinstance(a, (int, float)):
+            n.inputs[0].default_value = float(a)
+        elif a is not None:
+            nt.links.new(a, n.inputs[0])
+        if isinstance(b, (int, float)):
+            n.inputs[1].default_value = float(b)
+        elif b is not None:
+            nt.links.new(b, n.inputs[1])
+        return n.outputs["Value"]
 
-def _v_math(op, a=None, b=None):
-    n = nt.nodes.new("ShaderNodeVectorMath")
-    n.operation = op
-    if isinstance(a, (tuple, list)):
-        n.inputs[0].default_value = tuple(float(x) for x in a)
-    elif a is not None:
-        nt.links.new(a, n.inputs[0])
-    if isinstance(b, (tuple, list)):
-        n.inputs[1].default_value = tuple(float(x) for x in b)
-    elif b is not None:
-        nt.links.new(b, n.inputs[1])
-    return n
+    def _v_math(op, a=None, b=None):
+        n = nt.nodes.new("ShaderNodeVectorMath")
+        n.operation = op
+        if isinstance(a, (tuple, list)):
+            n.inputs[0].default_value = tuple(float(x) for x in a)
+        elif a is not None:
+            nt.links.new(a, n.inputs[0])
+        if isinstance(b, (tuple, list)):
+            n.inputs[1].default_value = tuple(float(x) for x in b)
+        elif b is not None:
+            nt.links.new(b, n.inputs[1])
+        return n
 
-acc_r = None
-acc_g = None
-acc_b = None
-acc_w = None
-any_valid = None
+    def _mat4_mul_point(m4, p_sock):
+        r0, r1, r2 = m4[0], m4[1], m4[2]
+        px = _s_math("ADD", _v_math("DOT_PRODUCT", p_sock, (r0[0], r0[1], r0[2])).outputs["Value"], r0[3])
+        py = _s_math("ADD", _v_math("DOT_PRODUCT", p_sock, (r1[0], r1[1], r1[2])).outputs["Value"], r1[3])
+        pz = _s_math("ADD", _v_math("DOT_PRODUCT", p_sock, (r2[0], r2[1], r2[2])).outputs["Value"], r2[3])
+        c = nt.nodes.new("ShaderNodeCombineXYZ")
+        nt.links.new(px, c.inputs["X"])
+        nt.links.new(py, c.inputs["Y"])
+        nt.links.new(pz, c.inputs["Z"])
+        return c.outputs["Vector"]
 
-for kf_cl, img_path, dist_path, bleed_path, c_pos, c_right, c_up, c_fwd, sx, sy, lens_mm in cam_metas:
-    rel = _v_math("SUBTRACT", geom.outputs["Position"], (c_pos.x, c_pos.y, c_pos.z)).outputs["Vector"]
-    dx = _v_math("DOT_PRODUCT", rel, (c_right.x, c_right.y, c_right.z)).outputs["Value"]
-    dy = _v_math("DOT_PRODUCT", rel, (c_up.x, c_up.y, c_up.z)).outputs["Value"]
-    dz = _v_math("DOT_PRODUCT", rel, (c_fwd.x, c_fwd.y, c_fwd.z)).outputs["Value"]
-    dz_safe = _s_math("MAXIMUM", dz, 0.05)
+    def _mat3_mul_norm(m3, n_sock):
+        r0, r1, r2 = m3[0], m3[1], m3[2]
+        nx = _v_math("DOT_PRODUCT", n_sock, (r0[0], r0[1], r0[2])).outputs["Value"]
+        ny = _v_math("DOT_PRODUCT", n_sock, (r1[0], r1[1], r1[2])).outputs["Value"]
+        nz = _v_math("DOT_PRODUCT", n_sock, (r2[0], r2[1], r2[2])).outputs["Value"]
+        c = nt.nodes.new("ShaderNodeCombineXYZ")
+        nt.links.new(nx, c.inputs["X"])
+        nt.links.new(ny, c.inputs["Y"])
+        nt.links.new(nz, c.inputs["Z"])
+        return _v_math("NORMALIZE", c.outputs["Vector"]).outputs["Vector"]
 
-    u = _s_math("ADD", 0.5, _s_math("MULTIPLY", _s_math("DIVIDE", dx, dz_safe), sx))
-    v = _s_math("ADD", 0.5, _s_math("MULTIPLY", _s_math("DIVIDE", dy, dz_safe), sy))
-    uv_node = nt.nodes.new("ShaderNodeCombineXYZ")
-    nt.links.new(u, uv_node.inputs["X"])
-    nt.links.new(v, uv_node.inputs["Y"])
+    acc_r = None
+    acc_g = None
+    acc_b = None
+    acc_w = None
+    any_valid = None
 
-    # In-frustum binary gate + smooth outer-14% quadratic feather (melts close-up into wide with ZERO seam!)
-    in_z = _s_math("GREATER_THAN", dz, 0.05)
-    in_u0 = _s_math("GREATER_THAN", u, 0.003)
-    in_u1 = _s_math("LESS_THAN", u, 0.997)
-    in_v0 = _s_math("GREATER_THAN", v, 0.003)
-    in_v1 = _s_math("LESS_THAN", v, 0.997)
-    in_frustum = _s_math("MULTIPLY", in_z, _s_math("MULTIPLY", _s_math("MULTIPLY", in_u0, in_u1), _s_math("MULTIPLY", in_v0, in_v1)))
-    du_edge = _s_math("MINIMUM", u, _s_math("SUBTRACT", 1.0, u))
-    dv_edge = _s_math("MINIMUM", v, _s_math("SUBTRACT", 1.0, v))
-    edge_u = _s_math("MULTIPLY", _s_math("SUBTRACT", du_edge, 0.003), 7.0, clamp=True)
-    edge_v = _s_math("MULTIPLY", _s_math("SUBTRACT", dv_edge, 0.003), 7.0, clamp=True)
-    edge_lin = _s_math("MULTIPLY", edge_u, edge_v)
-    edge_soft = _s_math("ADD", _s_math("POWER", edge_lin, 2.0), 1e-5)
+    for kf_cl, img_path, dist_path, bleed_path, c_pos, c_right, c_up, c_fwd, sx, sy, lens_mm in cam_metas:
+        if ref_mats_by_kf is not None:
+            m_ref = ref_mats_by_kf[kf_cl]
+            pos_sock = _mat4_mul_point(m_ref, tc.outputs["Object"])
+            n_ref_m3 = m_ref.to_3x3().inverted_safe().transposed()
+            norm_sock = _mat3_mul_norm(n_ref_m3, n_to_obj.outputs["Vector"])
+        else:
+            pos_sock = geom.outputs["Position"]
+            norm_sock = geom.outputs["Normal"]
 
-    im_rgb = bpy.data.images.load(img_path, check_existing=True)
-    im_rgb.colorspace_settings.name = "sRGB"
-    tex_rgb = nt.nodes.new("ShaderNodeTexImage")
-    tex_rgb.image = im_rgb
-    tex_rgb.extension = "CLIP"
-    tex_rgb.interpolation = "Cubic"
-    nt.links.new(uv_node.outputs["Vector"], tex_rgb.inputs["Vector"])
+        rel = _v_math("SUBTRACT", pos_sock, (c_pos.x, c_pos.y, c_pos.z)).outputs["Vector"]
+        dx = _v_math("DOT_PRODUCT", rel, (c_right.x, c_right.y, c_right.z)).outputs["Value"]
+        dy = _v_math("DOT_PRODUCT", rel, (c_up.x, c_up.y, c_up.z)).outputs["Value"]
+        dz = _v_math("DOT_PRODUCT", rel, (c_fwd.x, c_fwd.y, c_fwd.z)).outputs["Value"]
+        dz_safe = _s_math("MAXIMUM", dz, 0.05)
 
-    im_dist = bpy.data.images.load(dist_path, check_existing=True)
-    im_dist.colorspace_settings.name = "Non-Color"
-    tex_dist = nt.nodes.new("ShaderNodeTexImage")
-    tex_dist.image = im_dist
-    tex_dist.extension = "CLIP"
-    tex_dist.interpolation = "Closest"
-    nt.links.new(uv_node.outputs["Vector"], tex_dist.inputs["Vector"])
-    sep_d = nt.nodes.new("ShaderNodeSeparateColor")
-    nt.links.new(tex_dist.outputs["Color"], sep_d.inputs["Color"])
+        u = _s_math("ADD", 0.5, _s_math("MULTIPLY", _s_math("DIVIDE", dx, dz_safe), sx))
+        v = _s_math("ADD", 0.5, _s_math("MULTIPLY", _s_math("DIVIDE", dy, dz_safe), sy))
+        uv_node = nt.nodes.new("ShaderNodeCombineXYZ")
+        nt.links.new(u, uv_node.inputs["X"])
+        nt.links.new(v, uv_node.inputs["Y"])
 
-    # EXR Silhouette Bleed Guard: reject background pixels within BLEED_PX of a closer foreground silhouette!
-    im_bl = bpy.data.images.load(bleed_path, check_existing=True)
-    im_bl.colorspace_settings.name = "Non-Color"
-    tex_bl = nt.nodes.new("ShaderNodeTexImage")
-    tex_bl.image = im_bl
-    tex_bl.extension = "CLIP"
-    tex_bl.interpolation = "Closest"
-    nt.links.new(uv_node.outputs["Vector"], tex_bl.inputs["Vector"])
-    sep_bl = nt.nodes.new("ShaderNodeSeparateColor")
-    nt.links.new(tex_bl.outputs["Color"], sep_bl.inputs["Color"])
-    not_bleed = _s_math("LESS_THAN", sep_bl.outputs["Red"], 0.5)
+        # In-frustum binary gate + smooth outer-14% quadratic feather (melts close-up into wide with ZERO seam!)
+        in_z = _s_math("GREATER_THAN", dz, 0.05)
+        in_u0 = _s_math("GREATER_THAN", u, 0.003)
+        in_u1 = _s_math("LESS_THAN", u, 0.997)
+        in_v0 = _s_math("GREATER_THAN", v, 0.003)
+        in_v1 = _s_math("LESS_THAN", v, 0.997)
+        in_frustum = _s_math("MULTIPLY", in_z, _s_math("MULTIPLY", _s_math("MULTIPLY", in_u0, in_u1), _s_math("MULTIPLY", in_v0, in_v1)))
+        du_edge = _s_math("MINIMUM", u, _s_math("SUBTRACT", 1.0, u))
+        dv_edge = _s_math("MINIMUM", v, _s_math("SUBTRACT", 1.0, v))
+        edge_u = _s_math("MULTIPLY", _s_math("SUBTRACT", du_edge, 0.003), 7.0, clamp=True)
+        edge_v = _s_math("MULTIPLY", _s_math("SUBTRACT", dv_edge, 0.003), 7.0, clamp=True)
+        edge_lin = _s_math("MULTIPLY", edge_u, edge_v)
+        edge_soft = _s_math("ADD", _s_math("POWER", edge_lin, 2.0), 1e-5)
 
-    actual_dist = _v_math("LENGTH", rel).outputs["Value"]
-    dist_err = _s_math("ABSOLUTE", _s_math("SUBTRACT", actual_dist, sep_d.outputs["Red"]))
-    tol_eff = _s_math("ADD", DISOCC_TOL, _s_math("MULTIPLY", actual_dist, 0.020))
-    not_occ = _s_math("LESS_THAN", dist_err, tol_eff)
+        im_rgb = bpy.data.images.load(img_path, check_existing=True)
+        im_rgb.colorspace_settings.name = "sRGB"
+        tex_rgb = nt.nodes.new("ShaderNodeTexImage")
+        tex_rgb.image = im_rgb
+        tex_rgb.extension = "CLIP"
+        tex_rgb.interpolation = "Cubic"
+        nt.links.new(uv_node.outputs["Vector"], tex_rgb.inputs["Vector"])
 
-    to_cam = _v_math("NORMALIZE", _v_math("SUBTRACT", (c_pos.x, c_pos.y, c_pos.z), geom.outputs["Position"]).outputs["Vector"]).outputs["Vector"]
-    ndotv = _v_math("DOT_PRODUCT", geom.outputs["Normal"], to_cam).outputs["Value"]
-    not_grazing = _s_math("GREATER_THAN", ndotv, MIN_GRAZING)
-    graz_soft = _s_math("ADD", _s_math("DIVIDE", _s_math("SUBTRACT", ndotv, MIN_GRAZING), 0.14, clamp=True), 1e-4)
+        im_dist = bpy.data.images.load(dist_path, check_existing=True)
+        im_dist.colorspace_settings.name = "Non-Color"
+        tex_dist = nt.nodes.new("ShaderNodeTexImage")
+        tex_dist.image = im_dist
+        tex_dist.extension = "CLIP"
+        tex_dist.interpolation = "Closest"
+        nt.links.new(uv_node.outputs["Vector"], tex_dist.inputs["Vector"])
+        sep_d = nt.nodes.new("ShaderNodeSeparateColor")
+        nt.links.new(tex_dist.outputs["Color"], sep_d.inputs["Color"])
 
-    valid_k = _s_math("MULTIPLY", _s_math("MULTIPLY", in_frustum, not_bleed), _s_math("MULTIPLY", not_occ, not_grazing))
+        # EXR Silhouette Bleed Guard: reject background pixels within BLEED_PX of a closer foreground silhouette!
+        im_bl = bpy.data.images.load(bleed_path, check_existing=True)
+        im_bl.colorspace_settings.name = "Non-Color"
+        tex_bl = nt.nodes.new("ShaderNodeTexImage")
+        tex_bl.image = im_bl
+        tex_bl.extension = "CLIP"
+        tex_bl.interpolation = "Closest"
+        nt.links.new(uv_node.outputs["Vector"], tex_bl.inputs["Vector"])
+        sep_bl = nt.nodes.new("ShaderNodeSeparateColor")
+        nt.links.new(tex_bl.outputs["Color"], sep_bl.inputs["Color"])
+        not_bleed = _s_math("LESS_THAN", sep_bl.outputs["Red"], 0.5)
 
-    res_ratio = _s_math("DIVIDE", lens_mm, _s_math("MAXIMUM", actual_dist, 0.30))
-    prio_w = _s_math("MULTIPLY", _s_math("MULTIPLY", edge_soft, graz_soft), _s_math("ADD", _s_math("POWER", res_ratio, 1.5), 1e-4))
-    w_k = _s_math("MULTIPLY", valid_k, prio_w)
+        actual_dist = _v_math("LENGTH", rel).outputs["Value"]
+        dist_err = _s_math("ABSOLUTE", _s_math("SUBTRACT", actual_dist, sep_d.outputs["Red"]))
+        tol_base = min(DISOCC_TOL, 0.025) if ref_mats_by_kf is not None else DISOCC_TOL
+        tol_slope = 0.010 if ref_mats_by_kf is not None else 0.020
+        tol_eff = _s_math("ADD", tol_base, _s_math("MULTIPLY", actual_dist, tol_slope))
+        not_occ = _s_math("LESS_THAN", dist_err, tol_eff)
 
-    sep_c = nt.nodes.new("ShaderNodeSeparateColor")
-    nt.links.new(tex_rgb.outputs["Color"], sep_c.inputs["Color"])
-    wr = _s_math("MULTIPLY", sep_c.outputs["Red"], w_k)
-    wg = _s_math("MULTIPLY", sep_c.outputs["Green"], w_k)
-    wb = _s_math("MULTIPLY", sep_c.outputs["Blue"], w_k)
+        to_cam = _v_math("NORMALIZE", _v_math("SUBTRACT", (c_pos.x, c_pos.y, c_pos.z), pos_sock).outputs["Vector"]).outputs["Vector"]
+        ndotv = _v_math("DOT_PRODUCT", norm_sock, to_cam).outputs["Value"]
+        not_grazing = _s_math("GREATER_THAN", ndotv, MIN_GRAZING)
+        graz_soft = _s_math("ADD", _s_math("DIVIDE", _s_math("SUBTRACT", ndotv, MIN_GRAZING), 0.14, clamp=True), 1e-4)
 
-    if acc_w is None:
-        acc_r, acc_g, acc_b, acc_w, any_valid = wr, wg, wb, w_k, valid_k
-    else:
-        acc_r = _s_math("ADD", acc_r, wr)
-        acc_g = _s_math("ADD", acc_g, wg)
-        acc_b = _s_math("ADD", acc_b, wb)
-        acc_w = _s_math("ADD", acc_w, w_k)
-        any_valid = _s_math("MAXIMUM", any_valid, valid_k)
+        valid_k = _s_math("MULTIPLY", _s_math("MULTIPLY", in_frustum, not_bleed), _s_math("MULTIPLY", not_occ, not_grazing))
 
-w_denom = _s_math("MAXIMUM", acc_w, 1e-6)
-fin_r = _s_math("DIVIDE", acc_r, w_denom, clamp=True)
-fin_g = _s_math("DIVIDE", acc_g, w_denom, clamp=True)
-fin_b = _s_math("DIVIDE", acc_b, w_denom, clamp=True)
+        res_ratio = _s_math("DIVIDE", lens_mm, _s_math("MAXIMUM", actual_dist, 0.30))
+        prio_w = _s_math("MULTIPLY", _s_math("MULTIPLY", edge_soft, graz_soft), _s_math("ADD", _s_math("POWER", res_ratio, 1.5), 1e-4))
+        w_k = _s_math("MULTIPLY", valid_k, prio_w)
 
-comb_col = nt.nodes.new("ShaderNodeCombineColor")
-nt.links.new(fin_r, comb_col.inputs["Red"])
-nt.links.new(fin_g, comb_col.inputs["Green"])
-nt.links.new(fin_b, comb_col.inputs["Blue"])
+        sep_c = nt.nodes.new("ShaderNodeSeparateColor")
+        nt.links.new(tex_rgb.outputs["Color"], sep_c.inputs["Color"])
+        wr = _s_math("MULTIPLY", sep_c.outputs["Red"], w_k)
+        wg = _s_math("MULTIPLY", sep_c.outputs["Green"], w_k)
+        wb = _s_math("MULTIPLY", sep_c.outputs["Blue"], w_k)
 
-mix_out = nt.nodes.new("ShaderNodeMix")
-mix_out.data_type = "RGBA"
-mix_out.inputs[6].default_value = (0.2158, 0.2158, 0.2158, 1.0)
-nt.links.new(any_valid, mix_out.inputs[0])
-nt.links.new(comb_col.outputs["Color"], mix_out.inputs[7])
+        if acc_w is None:
+            acc_r, acc_g, acc_b, acc_w, any_valid = wr, wg, wb, w_k, valid_k
+        else:
+            acc_r = _s_math("ADD", acc_r, wr)
+            acc_g = _s_math("ADD", acc_g, wg)
+            acc_b = _s_math("ADD", acc_b, wb)
+            acc_w = _s_math("ADD", acc_w, w_k)
+            any_valid = _s_math("MAXIMUM", any_valid, valid_k)
 
-em_out = nt.nodes.new("ShaderNodeEmission")
-nt.links.new(mix_out.outputs[2], em_out.inputs["Color"])
-mat_out = nt.nodes.new("ShaderNodeOutputMaterial")
-nt.links.new(em_out.outputs["Emission"], mat_out.inputs["Surface"])
+    w_denom = _s_math("MAXIMUM", acc_w, 1e-6)
+    fin_r = _s_math("DIVIDE", acc_r, w_denom, clamp=True)
+    fin_g = _s_math("DIVIDE", acc_g, w_denom, clamp=True)
+    fin_b = _s_math("DIVIDE", acc_b, w_denom, clamp=True)
 
-aov_out = nt.nodes.new("ShaderNodeOutputAOV")
-aov_out.name = "DisoccMask"
-disocc_val = _s_math("SUBTRACT", 1.0, any_valid, clamp=True)
-nt.links.new(disocc_val, aov_out.inputs["Value"])
+    comb_col = nt.nodes.new("ShaderNodeCombineColor")
+    nt.links.new(fin_r, comb_col.inputs["Red"])
+    nt.links.new(fin_g, comb_col.inputs["Green"])
+    nt.links.new(fin_b, comb_col.inputs["Blue"])
 
+    mix_out = nt.nodes.new("ShaderNodeMix")
+    mix_out.data_type = "RGBA"
+    mix_out.inputs[6].default_value = (0.2158, 0.2158, 0.2158, 1.0)
+    nt.links.new(any_valid, mix_out.inputs[0])
+    nt.links.new(comb_col.outputs["Color"], mix_out.inputs[7])
+
+    em_out = nt.nodes.new("ShaderNodeEmission")
+    nt.links.new(mix_out.outputs[2], em_out.inputs["Color"])
+    mat_out = nt.nodes.new("ShaderNodeOutputMaterial")
+    nt.links.new(em_out.outputs["Emission"], mat_out.inputs["Surface"])
+
+    aov_out = nt.nodes.new("ShaderNodeOutputAOV")
+    aov_out.name = "DisoccMask"
+    disocc_val = _s_math("SUBTRACT", 1.0, any_valid, clamp=True)
+    nt.links.new(disocc_val, aov_out.inputs["Value"])
+    return mat
+
+proj_mat = _build_proj_material("MultiCamPaintedProj", ref_mats_by_kf=None)
+anim_set = set(anim_ref_mats.keys())
 for o in mesh_objs:
-    o.data.materials.clear()
-    o.data.materials.append(proj_mat)
+    if o.name in anim_set:
+        if o.data.users > 1:
+            o.data = o.data.copy()
+        smat = _build_proj_material(f"StickyProj_{{o.name}}", ref_mats_by_kf=anim_ref_mats[o.name])
+        o.data.materials.clear()
+        o.data.materials.append(smat)
+    else:
+        o.data.materials.clear()
+        o.data.materials.append(proj_mat)
 
 world.node_tree.nodes.get("Background").inputs["Color"].default_value = (0.2158, 0.2158, 0.2158, 1.0)
 world.node_tree.nodes.get("Background").inputs["Strength"].default_value = 1.0

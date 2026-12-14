@@ -70,5 +70,13 @@ Add newly discovered Blender rigs, lighting stocks, transition rules, and viral 
 5. **Shadow-Only Painterly Gobo Sweep (`apply_shadow_gobo=True`):** Never divide `diffuse(t) / diffuse(kf)` (amplifies dark-paint noise). Modulate projected paint strictly in `[shadow_floor, 1.0]` using a fast 50%-res Cycles shadow pass so real Venetian-slat / swaying-lamp shadows sweep cleanly across walls, tables, and props.
 6. **16-Bit Linear Depth/Normals + Automatic `finish_noir_painted_plate()` + Snapshotted `CinemaH100Worker`:** All Blender depth/normal passes export lossless 16-bit linear `Raw` PNGs, `cinema_worker.py` automatically runs `apply_painted_canvas_finish()` on every `look="noir_painted"` clip, and deployed `CinemaH100Worker` uses `@modal.enter(snap=True)` with `scaledown_window=2` (`$0.00` idle cost).
 
+## 9. `v4.2` Living Brushstroke Cinema (Sticky Openers, Faceted Normals, Signed Sweeps & Split Cadence)
+1. **Sticky Object-Space Multi-Camera Projection (`blender_projector.py`):** Animated openers (`swinging_doors`, `dilating_iris`, `spinning_gears`, `split_monolith`) and `rigidbody_freeze` Bullet-time debris automatically receive exact object-space projection materials (`StickyProj_*`) using per-keyframe `matrix_world` + inverse-transpose normals — keeping painted brushwork locked onto rotating doors and drifting shards with zero texture sliding. On Start-Covered breaches, always paint 3 keyframes: `f01` (closed/cracked opener), `f20` (just opened revealing the full space), and `f48` (hero close-up).
+2. **Cody Gindy Faceted Brushstroke Normals (`facet_normals=True`):** `_facet_brushstroke_normals()` flattens smooth 16-bit CG normals into anisotropic brush planes before relighting so moving light illuminates individual gouache strokes instead of smooth 3D CG shading.
+3. **Signed Light-Event Sweeps (`light_event`: `passing_lantern`, `lighthouse_sweep`, `storm_flash`, `venetian_drift`):** Inspired by `MengTo/Skills` (`Relight Painted Surfaces`), gives every shot ONE clear motivated light crossing the scene with signed `+warm ochre / -cool Prussian` color difference on faceted normals (`$0.00` GPU, ~2× faster locally than CPU Cycles gobos).
+4. **16-Bit Depth-Silhouette Edge Breakup (`edge_breakup=0.26`):** Uses relative 16-bit depth discontinuities (`|∇Z|/Z`) to add subtle bristle edge wobble (`±1.5px`) and whispering raw-umber dry-brush contact marks along hard 3D mesh boundaries (zero cartoon outlines).
+5. **Split Cadence (`step_cadence=2` = `15fps` on-twos) + 3-Band Depth-Occluded Atmosphere (`dust_motes` / `rain_streaks`):** Keeps the 3D camera silky smooth at `30fps` while stepping impasto boil, linen micro-phase, and near/mid/far depth-occluded painted motes or slanted rain streaks on twos (`15fps`).
+
+
 
 
