@@ -48,11 +48,21 @@ LIGHTX2V_VACE_FILE = "Lightx2v/lightx2v_T2V_14B_cfg_step_distill_v2_lora_rank64_
 LIGHTX2V_A14B_REPO = "lightx2v/Wan2.2-Distill-Loras"
 LIGHTX2V_A14B_HIGH = "wan2.2_i2v_A14b_high_noise_lora_rank64_lightx2v_4step_1022.safetensors"
 LIGHTX2V_A14B_LOW = "wan2.2_i2v_A14b_low_noise_lora_rank64_lightx2v_4step_1022.safetensors"
+REWARD_LORA_REPO = "alibaba-pai/Wan2.2-Fun-Reward-LoRAs"
+REWARD_LORA_HIGH = "Wan2.2-Fun-A14B-InP-high-noise-HPS2.1.safetensors"
+REWARD_LORA_LOW = "Wan2.2-Fun-A14B-InP-low-noise-MPS.safetensors"
+FLASHVSR_PLUS_REPO = "ruchangyao/FlashVSR_plus"
+FLASHVSR_PLUS_FILES = (
+    "turbo/dit.safetensors",
+    "turbo/lq_proj_in.safetensors",
+    "TCDecoder.ckpt",
+)
 RIFE_ZIP_URL = "https://huggingface.co/hzwer/RIFE/resolve/main/RIFEv4.26_0921.zip"
 ESRGAN_URL = "https://github.com/xinntao/Real-ESRGAN/releases/download/v0.2.1/RealESRGAN_x2plus.pth"
 
 ALLOWED_MODES = frozenset({"i2v_a14b", "i2v", "vace_depth", "vace_matchcut"})
 ALLOWED_ROLES = frozenset({"framed_plate", "hero_full"})
+ALLOWED_UPSCALERS = frozenset({"flashvsr_plus", "esrgan"})
 DEFAULT_STYLE_SUFFIX = (
     " Shot on Kodak Vision3 500T 35mm cinema film, warm amber tungsten highlights contrasting deep "
     "Prussian-slate shadows, rich readable shadow detail with zero crushed blacks, natural 35mm grain, "
@@ -74,15 +84,17 @@ cinema_gpu_image = (
         "HF_XET_HIGH_PERFORMANCE": "1",
         "PYTHONUNBUFFERED": "1",
     })
-    .apt_install("ffmpeg", "git")
+    .apt_install("ffmpeg", "git", "gcc")
     .pip_install("torch==2.6.0", "torchvision==0.21.0", index_url="https://download.pytorch.org/whl/cu124")
     .pip_install(
         "diffusers>=0.35.0", "transformers>=4.49.0", "accelerate>=1.3.0",
         "sentencepiece>=0.2.0", "ftfy>=6.2.0", "imageio>=2.36.0", "imageio-ffmpeg>=0.5.1",
         "Pillow>=10.4.0", "numpy>=2.0.0,<3", "hf-xet>=1.1.0",
+        "einops>=0.8.0", "opencv-python-headless>=4.10.0", "safetensors>=0.5.0", "tqdm>=4.66.0",
     )
     .pip_install("peft>=0.14.0")
     .pip_install("spandrel>=0.4.0")
+    .run_commands("git clone --depth 1 https://github.com/OpenImagingLab/FlashVSR_Plus.git /opt/FlashVSR_Plus")
 )
 
 cpu_cache_image = (
@@ -99,7 +111,11 @@ cpu_cache_image = (
     timeout=1800,
     volumes={CACHE_MOUNT: model_cache},
 )
-def warm_model_cache_cpu(modes: list[str]) -> dict[str, Any]:
+def warm_model_cache_cpu(
+    modes: list[str],
+    upscalers: list[str] | None = None,
+    use_reward_lora: bool = False,
+) -> dict[str, Any]:
     """Download/cache missing HF weights on cheap CPU (~$0.0001/s) using HF Xet before booting H100!"""
     from huggingface_hub import hf_hub_download, snapshot_download
 
@@ -110,11 +126,17 @@ def warm_model_cache_cpu(modes: list[str]) -> dict[str, Any]:
         snapshot_download(repo_id=WAN22_A14B_ID)
         hf_hub_download(repo_id=LIGHTX2V_A14B_REPO, filename=LIGHTX2V_A14B_HIGH)
         hf_hub_download(repo_id=LIGHTX2V_A14B_REPO, filename=LIGHTX2V_A14B_LOW)
+        if use_reward_lora:
+            hf_hub_download(repo_id=REWARD_LORA_REPO, filename=REWARD_LORA_HIGH)
+            hf_hub_download(repo_id=REWARD_LORA_REPO, filename=REWARD_LORA_LOW)
     if any(m in modes for m in ("vace_depth", "vace_matchcut")):
         snapshot_download(repo_id=VACE_MODEL_ID)
         hf_hub_download(repo_id=LIGHTX2V_VACE_REPO, filename=LIGHTX2V_VACE_FILE)
     if "i2v" in modes:
         snapshot_download(repo_id=WAN22_5B_ID)
+    if upscalers and "flashvsr_plus" in upscalers:
+        for fn in FLASHVSR_PLUS_FILES:
+            hf_hub_download(repo_id=FLASHVSR_PLUS_REPO, filename=fn)
     after = sum(1 for _ in Path(CACHE_MOUNT).rglob("*") if _.is_file()) if Path(CACHE_MOUNT).exists() else 0
     if after != before:
         model_cache.commit()
@@ -174,6 +196,33 @@ def resolve_nag_scale(shot: dict[str, Any]) -> float:
     return 4.0 if mode in ("vace_depth", "vace_matchcut", "i2v_a14b") else 0.0
 
 
+def resolve_upscaler(shot: dict[str, Any]) -> str:
+    """Resolve 1080p video super-resolution engine: Apache-2.0 FlashVSR+ for hero/VACE shots, ESRGAN fast default for framed plates."""
+    if shot.get("upscaler") is not None:
+        return str(shot["upscaler"]).strip()
+    mode = str(shot.get("mode") or "i2v_a14b").strip()
+    role = str(shot.get("role") or "framed_plate").strip()
+    if mode in ("vace_depth", "vace_matchcut") or role == "hero_full":
+        return "flashvsr_plus"
+    return "esrgan"
+
+
+def resolve_motion_amplitude(shot: dict[str, Any]) -> float:
+    """Resolve PainterI2V latent motion-amplitude boost (1.15 default on i2v_a14b eliminates 4-step slow-motion damping)."""
+    mode = str(shot.get("mode") or "i2v_a14b").strip()
+    if shot.get("motion_amplitude") is not None:
+        return float(shot["motion_amplitude"])
+    return 1.15 if mode == "i2v_a14b" else 1.0
+
+
+def resolve_reward_lora_weight(shot: dict[str, Any]) -> float:
+    """Resolve Apache-2.0 Alibaba PAI HPS2.1/MPS aesthetic reward LoRA weight on Wan2.2-I2V-A14B."""
+    mode = str(shot.get("mode") or "i2v_a14b").strip()
+    if shot.get("reward_lora_weight") is not None:
+        return float(shot["reward_lora_weight"])
+    return 0.35 if mode == "i2v_a14b" else 0.0
+
+
 def validate_shots(shots: list[dict[str, Any]]) -> list[str]:
     """Validate shots.json manifest offline ($0.00) before touching any GPU."""
     errors: list[str] = []
@@ -194,6 +243,9 @@ def validate_shots(shots: list[dict[str, Any]]) -> list[str]:
         role = s.get("role")
         if role is not None and str(role).strip() not in ALLOWED_ROLES:
             errors.append(f"shots[{i}] ({key}): invalid role {role!r}; allowed={sorted(ALLOWED_ROLES)}")
+        upscaler = s.get("upscaler")
+        if upscaler is not None and str(upscaler).strip() not in ALLOWED_UPSCALERS:
+            errors.append(f"shots[{i}] ({key}): invalid upscaler {upscaler!r}; allowed={sorted(ALLOWED_UPSCALERS)}")
         steps = s.get("steps")
         if steps is not None and (not isinstance(steps, int) or steps < 4 or steps > 20):
             errors.append(f"shots[{i}] ({key}): steps must be an integer in [4, 20], got {steps!r}")
@@ -203,6 +255,12 @@ def validate_shots(shots: list[dict[str, Any]]) -> list[str]:
         ns = s.get("nag_scale")
         if ns is not None and (not isinstance(ns, (int, float)) or not (0.0 <= float(ns) <= 12.0)):
             errors.append(f"shots[{i}] ({key}): nag_scale must be in [0.0, 12.0], got {ns!r}")
+        ma = s.get("motion_amplitude")
+        if ma is not None and (not isinstance(ma, (int, float)) or not (0.5 <= float(ma) <= 2.0)):
+            errors.append(f"shots[{i}] ({key}): motion_amplitude must be in [0.5, 2.0], got {ma!r}")
+        rw = s.get("reward_lora_weight")
+        if rw is not None and (not isinstance(rw, (int, float)) or not (0.0 <= float(rw) <= 1.0)):
+            errors.append(f"shots[{i}] ({key}): reward_lora_weight must be in [0.0, 1.0], got {rw!r}")
         if not str(s.get("prompt") or "").strip():
             errors.append(f"shots[{i}] ({key}): non-empty prompt required")
         rig = s.get("rig")
@@ -230,12 +288,15 @@ def shot_sha256(shot: dict[str, Any], asset_hashes: list[str]) -> str:
         "steps": resolve_steps(shot),
         "conditioning_scale": resolve_conditioning_scale(shot),
         "nag_scale": resolve_nag_scale(shot),
+        "upscaler": resolve_upscaler(shot),
+        "motion_amplitude": resolve_motion_amplitude(shot),
+        "reward_lora_weight": resolve_reward_lora_weight(shot),
         "isolate_ref_bg": bool(shot.get("isolate_ref_bg", False)),
         "frames": int(shot.get("frames", default_frames_for_mode(mode))),
         "out_frames": shot.get("out_frames"),
         "seed": int(shot.get("seed", 42)),
         "asset_hashes": asset_hashes,
-        "pipeline_ver": "rcp-v3.2-nag-reshot-a14b-rife426-esrgan2x",
+        "pipeline_ver": "rcp-v3.3-flashvsrplus-reward-painter-nag-reshot",
     }
     return hashlib.sha256(json.dumps(payload, sort_keys=True).encode("utf-8")).hexdigest()
 
@@ -373,7 +434,7 @@ def render_batch_h100(jobs: list[dict[str, Any]]) -> dict[str, Any]:
             print(f"[nag] skipped gracefully ({exc})")
         return procs
 
-    raw_clips: dict[str, tuple[list[np.ndarray], float, int | None, bool]] = {}
+    raw_clips: dict[str, tuple[list[np.ndarray], float, int | None, bool, str]] = {}
     timings: dict[str, float] = {}
     vace_jobs = [j for j in jobs if j["mode"] in ("vace_depth", "vace_matchcut")]
     a14b_jobs = [j for j in jobs if j["mode"] == "i2v_a14b"]
@@ -389,7 +450,7 @@ def render_batch_h100(jobs: list[dict[str, Any]]) -> dict[str, Any]:
     with tempfile.TemporaryDirectory() as td:
         tmp = Path(td)
 
-        # 1) Wan2.2-I2V-A14B (27B MoE, 14B active) + LightX2V 4/6-step high/low LoRAs (Apache-2.0!)
+        # 1) Wan2.2-I2V-A14B (27B MoE, 14B active) + LightX2V + Alibaba PAI Reward LoRAs + PainterI2V motion boost
         if a14b_jobs:
             tl = time.perf_counter()
             vae = AutoencoderKLWan.from_pretrained(WAN22_A14B_ID, subfolder="vae", torch_dtype=torch.float32)
@@ -399,6 +460,17 @@ def render_batch_h100(jobs: list[dict[str, Any]]) -> dict[str, Any]:
             lo_p = hf_hub_download(repo_id=LIGHTX2V_A14B_REPO, filename=LIGHTX2V_A14B_LOW)
             pipe.load_lora_weights(hi_p, adapter_name="high")
             pipe.load_lora_weights(lo_p, adapter_name="low", load_into_transformer_2=True)
+            has_reward = any(float(j.get("reward_lora_weight", 0.0)) > 0.0 for j in a14b_jobs)
+            if has_reward:
+                try:
+                    rhi_p = hf_hub_download(repo_id=REWARD_LORA_REPO, filename=REWARD_LORA_HIGH)
+                    rlo_p = hf_hub_download(repo_id=REWARD_LORA_REPO, filename=REWARD_LORA_LOW)
+                    pipe.load_lora_weights(rhi_p, adapter_name="reward_hi")
+                    pipe.load_lora_weights(rlo_p, adapter_name="reward_lo", load_into_transformer_2=True)
+                    print("[a14b] loaded Apache-2.0 Alibaba PAI HPS2.1 + MPS Reward LoRAs")
+                except Exception as exc:
+                    print(f"[a14b] reward LoRA skipped gracefully ({exc})")
+                    has_reward = False
             pipe.set_adapters(["high", "low"], adapter_weights=[1.0, 1.0])
             if hasattr(pipe.vae, "enable_tiling"):
                 pipe.vae.enable_tiling()
@@ -421,11 +493,44 @@ def render_batch_h100(jobs: list[dict[str, Any]]) -> dict[str, Any]:
             timings["a14b_load_s"] = round(time.perf_counter() - tl, 1)
             print(f"[a14b] loaded Wan2.2-I2V-A14B ({'direct_cuda' if direct_vram else 'cpu_offload'}) in {timings['a14b_load_s']}s")
 
+            # PainterI2V mean-centered latent motion-amplitude wrapper (fixes 4-step LightX2V slow-motion damping)
+            orig_prepare_latents = pipe.prepare_latents
+            active_motion_amp = [1.0]
+
+            def _painter_prepare_latents(*args, **kwargs):
+                res = orig_prepare_latents(*args, **kwargs)
+                amp = float(active_motion_amp[0])
+                if abs(amp - 1.0) > 1e-3 and isinstance(res, tuple) and len(res) >= 2 and torch.is_tensor(res[1]) and res[1].ndim == 5 and res[1].shape[2] > 1:
+                    cond = res[1].clone()
+                    # Wan I2V condition layout: [mask_ch..., vae_latent_ch(16)]; scale mean-centered delta of latent channels
+                    c_lat = cond[:, -16:] if cond.shape[1] >= 16 else cond
+                    base = c_lat[:, :, 0:1]
+                    diff = c_lat[:, :, 1:] - base
+                    diff_mean = diff.mean(dim=(1, 3, 4), keepdim=True)
+                    scaled = (diff - diff_mean) * amp + diff_mean
+                    new_sub = torch.clamp(base + scaled, -6.0, 6.0)
+                    if cond.shape[1] >= 16:
+                        cond[:, -16:, 1:] = new_sub
+                    else:
+                        cond[:, :, 1:] = new_sub
+                    return (res[0], cond, *res[2:])
+                return res
+
+            pipe.prepare_latents = _painter_prepare_latents
+
             for j in a14b_jobs:
                 tg = time.perf_counter()
                 w, h = (720, 1280) if j.get("native_720p", False) else (480, 832)
                 n_f = ((int(j["frames"]) - 1) // 4) * 4 + 1
                 n_steps = int(j.get("steps") or 4)
+                role = str(j.get("role") or "framed_plate")
+                hi_w = 1.35 if (role == "hero_full" and n_steps >= 6) else 1.0
+                rw = float(j.get("reward_lora_weight", 0.0)) if has_reward else 0.0
+                if has_reward and rw > 0.0:
+                    pipe.set_adapters(["high", "reward_hi", "low", "reward_lo"], adapter_weights=[hi_w, rw, 1.0, rw])
+                else:
+                    pipe.set_adapters(["high", "low"], adapter_weights=[hi_w, 1.0])
+                active_motion_amp[0] = float(j.get("motion_amplitude", 1.15))
                 for p in nag_procs:
                     p.nag_scale = float(j.get("nag_scale", 4.0))
                 img = ImageOps.fit(Image.open(io.BytesIO(j["hero_bytes"])).convert("RGB"), (w, h), method=Image.Resampling.LANCZOS)
@@ -446,8 +551,11 @@ def render_batch_h100(jobs: list[dict[str, Any]]) -> dict[str, Any]:
                     out = pipe(**kw).frames[0]
                 dt = round(time.perf_counter() - tg, 1)
                 timings[f"gen_{j['key']}_s"] = dt
-                print(f"[a14b] {j['key']} ({w}x{h} {n_f}f {n_steps}st nag={j.get('nag_scale', 4.0)}) generated in {dt}s")
-                raw_clips[j["key"]] = (_to_u8(out), 16.0, j.get("out_frames"), False)
+                print(
+                    f"[a14b] {j['key']} ({w}x{h} {n_f}f {n_steps}st hi={hi_w} rw={rw} ma={active_motion_amp[0]} "
+                    f"nag={j.get('nag_scale', 4.0)}) generated in {dt}s"
+                )
+                raw_clips[j["key"]] = (_to_u8(out), 16.0, j.get("out_frames"), False, str(j.get("upscaler") or "esrgan"))
             del pipe, vae
             gc.collect()
             torch.cuda.empty_cache()
@@ -469,6 +577,7 @@ def render_batch_h100(jobs: list[dict[str, Any]]) -> dict[str, Any]:
                 w, h = (720, 1280) if j.get("native_720p") else (480, 832)
                 c_scale = float(j.get("conditioning_scale", 0.85 if j["mode"] == "vace_depth" else 1.0))
                 n_steps = int(j.get("steps") or 6)
+                upscaler = str(j.get("upscaler") or "flashvsr_plus")
                 for p in nag_procs:
                     p.nag_scale = float(j.get("nag_scale", 4.0))
                 if j["mode"] == "vace_matchcut":
@@ -485,7 +594,7 @@ def render_batch_h100(jobs: list[dict[str, Any]]) -> dict[str, Any]:
                         guidance_scale=1.0, conditioning_scale=c_scale,
                         generator=torch.Generator(device="cuda").manual_seed(int(j["seed"])),
                     ).frames[0]
-                    raw_clips[j["key"]] = (_to_u8(out), 16.0, int(j.get("out_frames") or 41), True)
+                    raw_clips[j["key"]] = (_to_u8(out), 16.0, int(j.get("out_frames") or 41), True, upscaler)
                 else:
                     dp = tmp / f"{j['key']}_depth.mp4"
                     dp.write_bytes(j["depth_bytes"])
@@ -502,10 +611,10 @@ def render_batch_h100(jobs: list[dict[str, Any]]) -> dict[str, Any]:
                     )
                     if refs:
                         kw["reference_images"] = refs
-                    raw_clips[j["key"]] = (_to_u8(pipe(**kw).frames[0]), 16.0, j.get("out_frames"), False)
+                    raw_clips[j["key"]] = (_to_u8(pipe(**kw).frames[0]), 16.0, j.get("out_frames"), False, upscaler)
                 dt = round(time.perf_counter() - tg, 1)
                 timings[f"gen_{j['key']}_s"] = dt
-                print(f"[vace] {j['key']} ({w}x{h} {n_steps}st cs={c_scale} nag={j.get('nag_scale', 4.0)}) generated in {dt}s")
+                print(f"[vace] {j['key']} ({w}x{h} {n_steps}st cs={c_scale} nag={j.get('nag_scale', 4.0)} up={upscaler}) generated in {dt}s")
             del pipe, vae
             gc.collect()
             torch.cuda.empty_cache()
@@ -525,12 +634,12 @@ def render_batch_h100(jobs: list[dict[str, Any]]) -> dict[str, Any]:
                     generator=torch.Generator(device="cuda").manual_seed(int(j["seed"])),
                 ).frames[0]
                 timings[f"gen_{j['key']}_s"] = round(time.perf_counter() - tg, 1)
-                raw_clips[j["key"]] = (_to_u8(out), 24.0, j.get("out_frames"), False)
+                raw_clips[j["key"]] = (_to_u8(out), 24.0, j.get("out_frames"), False, str(j.get("upscaler") or "esrgan"))
             del pipe, vae
             gc.collect()
             torch.cuda.empty_cache()
 
-        # 4) In-container MIT RIFE v4.26 arbitrary-timestep 30fps + BSD RealESRGAN_x2plus 1080x1920
+        # 4) In-container MIT RIFE v4.26 arbitrary-timestep 30fps + Apache-2.0 FlashVSR+ (or BSD RealESRGAN_x2plus) 1080x1920
         polish_dir = Path(CACHE_MOUNT) / "polish"
         polish_dir.mkdir(parents=True, exist_ok=True)
         rife_dir, esr_path = polish_dir / "RIFEv4.26_0921", polish_dir / "RealESRGAN_x2plus.pth"
@@ -540,8 +649,6 @@ def render_batch_h100(jobs: list[dict[str, Any]]) -> dict[str, Any]:
             with zipfile.ZipFile(zp) as zf:
                 zf.extractall(polish_dir)
             zp.unlink(missing_ok=True)
-        if not esr_path.is_file():
-            urllib.request.urlretrieve(ESRGAN_URL, str(esr_path))
 
         grid_cache: dict = {}
         def _warp(ten_in, ten_flow):
@@ -563,25 +670,64 @@ def render_batch_h100(jobs: list[dict[str, Any]]) -> dict[str, Any]:
         flownet = IFNet_HDv3.IFNet().cuda().eval()
         sd = torch.load(str(rife_dir / "flownet.pkl"), map_location="cuda")
         flownet.load_state_dict({k.replace("module.", ""): v for k, v in sd.items()}, strict=False)
-        esr = spandrel.ModelLoader(device="cuda").load_from_file(str(esr_path)).model.cuda().half().eval()
+
+        # Lazy-init FlashVSR+ Turbo RY-DMD (Apache-2.0) and/or RealESRGAN_x2plus (BSD-3-Clause)
+        fvsr_pipe = None
+        if any(v[4] == "flashvsr_plus" for v in raw_clips.values()):
+            try:
+                tfv = time.perf_counter()
+                fvsr_root = Path("/opt/FlashVSR_Plus")
+                fvsr_op = fvsr_root / "operators" / "flashvsr_attn"
+                for p_add in (str(fvsr_op), str(fvsr_root)):
+                    if p_add not in sys.path:
+                        sys.path.insert(0, p_add)
+                from inference import InferenceRequest, build_inference_pipeline
+                from inference.loading import ModelPaths
+                from inference.presets import stream_config_for_mode
+
+                dit_p = hf_hub_download(repo_id=FLASHVSR_PLUS_REPO, filename="turbo/dit.safetensors")
+                lq_p = hf_hub_download(repo_id=FLASHVSR_PLUS_REPO, filename="turbo/lq_proj_in.safetensors")
+                tcd_p = hf_hub_download(repo_id=FLASHVSR_PLUS_REPO, filename="TCDecoder.ckpt")
+                fvsr_cfg = stream_config_for_mode(
+                    "turbo",
+                    device="cuda:0",
+                    temporal_compression=4,
+                    color_correction=True,
+                    attn_kernel="auto",
+                )
+                fvsr_paths = ModelPaths(
+                    dit=dit_p,
+                    lq_projection=lq_p,
+                    context=str(fvsr_root / "prompt_tensor/posi_prompt.pth"),
+                    tiny_decoder=tcd_p,
+                )
+                fvsr_pipe = build_inference_pipeline(fvsr_cfg, fvsr_paths)
+                timings["flashvsr_load_s"] = round(time.perf_counter() - tfv, 1)
+                print(f"[flashvsr+] loaded Apache-2.0 FlashVSR+ Turbo RY-DMD (attn={fvsr_cfg.attn_kernel}) in {timings['flashvsr_load_s']}s")
+            except Exception as exc:
+                print(f"[flashvsr+] init failed, falling back to RealESRGAN ({exc})")
+                fvsr_pipe = None
+
+        esr = None
+        def _get_esr():
+            nonlocal esr
+            if esr is None:
+                if not esr_path.is_file():
+                    urllib.request.urlretrieve(ESRGAN_URL, str(esr_path))
+                esr = spandrel.ModelLoader(device="cuda").load_from_file(str(esr_path)).model.cuda().half().eval()
+            return esr
 
         clips_out: dict[str, bytes] = {}
         with torch.no_grad():
-            for key, (frs, sfps, custom_out_f, ease_s) in raw_clips.items():
+            for key, (frs, sfps, custom_out_f, ease_s, upscaler) in raw_clips.items():
                 tp = time.perf_counter()
                 n_src, h0, w0 = len(frs), frs[0].shape[0], frs[0].shape[1]
                 n_out = int(custom_out_f) if custom_out_f else (int(round(((n_src - 1) / sfps) * 30.0)) + 1)
                 ph, pw = ((h0 - 1) // 64 + 1) * 64, ((w0 - 1) // 64 + 1) * 64
                 t_src = [F.pad(torch.from_numpy(f).cuda().permute(2, 0, 1).unsqueeze(0).float().div_(255.0), (0, pw - w0, 0, ph - h0), mode="replicate") for f in frs]
-                out_mp4 = tmp / f"{key}.mp4"
-                proc = subprocess.Popen(
-                    ["ffmpeg", "-y", "-v", "error", "-f", "rawvideo", "-vcodec", "rawvideo", "-pix_fmt", "rgb24",
-                     "-s", "1080x1920", "-r", "30", "-i", "-", "-c:v", "libx264", "-preset", "fast", "-crf", "15",
-                     "-pix_fmt", "yuv420p", "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709",
-                     "-movflags", "+faststart", str(out_mp4)],
-                    stdin=subprocess.PIPE,
-                )
-                assert proc.stdin is not None
+
+                # Step 4A: MIT RIFE v4.26 arbitrary-timestep interpolation -> smooth 30fps frames [n_out, 3, h0, w0]
+                rife_frames: list[torch.Tensor] = []
                 for k_i in range(n_out):
                     if ease_s:
                         u = k_i / max(1, n_out - 1)
@@ -591,12 +737,56 @@ def render_batch_h100(jobs: list[dict[str, Any]]) -> dict[str, Any]:
                     i0, i1 = min(n_src - 1, int(pos)), min(n_src - 1, int(pos) + 1)
                     frac = pos - i0
                     tf = t_src[i0] if (i0 == i1 or frac < 1e-3) else (t_src[i1] if frac > 0.999 else flownet(torch.cat([t_src[i0], t_src[i1]], 1), frac, [16.0, 8.0, 4.0, 2.0, 1.0])[2][-1])
-                    sr = esr(tf[:, :, :h0, :w0].clamp_(0.0, 1.0).half()).float().clamp_(0.0, 1.0)
-                    sc = max(1920 / sr.shape[2], 1080 / sr.shape[3])
-                    nh, nw = int(round(sr.shape[2] * sc)), int(round(sr.shape[3] * sc))
-                    rs = F.interpolate(sr, size=(nh, nw), mode="bicubic", align_corners=False, antialias=True)
-                    y0, x0 = (nh - 1920) // 2, (nw - 1080) // 2
-                    proc.stdin.write((rs[0, :, y0 : y0 + 1920, x0 : x0 + 1080].clamp_(0.0, 1.0).permute(1, 2, 0) * 255.0).round().byte().cpu().numpy().tobytes())
+                    rife_frames.append(tf[0, :, :h0, :w0].clamp(0.0, 1.0).cpu())
+                del t_src
+                torch.cuda.empty_cache()
+
+                out_mp4 = tmp / f"{key}.mp4"
+                proc = subprocess.Popen(
+                    ["ffmpeg", "-y", "-v", "error", "-f", "rawvideo", "-vcodec", "rawvideo", "-pix_fmt", "rgb24",
+                     "-s", "1080x1920", "-r", "30", "-i", "-", "-c:v", "libx264", "-preset", "fast", "-crf", "15",
+                     "-pix_fmt", "yuv420p", "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709",
+                     "-movflags", "+faststart", str(out_mp4)],
+                    stdin=subprocess.PIPE,
+                )
+                assert proc.stdin is not None
+
+                used_fvsr = False
+                if upscaler == "flashvsr_plus" and fvsr_pipe is not None:
+                    try:
+                        # Exact 9:16 128-multiple canvas (1152x2048 -> bicubic supersample to 1080x1920, 0% aspect distortion)
+                        lq = torch.stack(rife_frames, dim=1).unsqueeze(0).float() * 2.0 - 1.0  # [1, 3, F, H, W] in [-1, 1]
+                        res_fv = fvsr_pipe.infer(InferenceRequest(lq_video=lq, height=2048, width=1152, fps=30.0))
+                        vid = res_fv.video
+                        assert vid is not None, "FlashVSR+ returned empty video tensor"
+                        if vid.ndim == 5:
+                            vid = vid[0]  # [3, F, H, W]
+                        is_signed = float(vid.min().item()) < -0.05
+                        n_fv = vid.shape[1]
+                        for k_i in range(n_fv):
+                            fr = vid[:, k_i].float().cuda().unsqueeze(0)
+                            fr = (fr.clamp(-1.0, 1.0) * 0.5 + 0.5) if is_signed else fr.clamp(0.0, 1.0)
+                            rs = F.interpolate(fr, size=(1920, 1080), mode="bicubic", align_corners=False, antialias=True)
+                            proc.stdin.write((rs[0].clamp(0.0, 1.0).permute(1, 2, 0) * 255.0).round().byte().cpu().numpy().tobytes())
+                        used_fvsr = True
+                        timings[f"upscaler_{key}"] = 2.0  # flashvsr_plus
+                        print(f"[flashvsr+] {key} upscaled {n_fv}f via 1-step RY-DMD (1152x2048 -> 1080x1920)")
+                        del lq, res_fv, vid
+                        torch.cuda.empty_cache()
+                    except Exception as exc:
+                        print(f"[flashvsr+] {key} runtime fallback to RealESRGAN ({exc})")
+
+                if not used_fvsr:
+                    esr_m = _get_esr()
+                    for rf in rife_frames:
+                        sr = esr_m(rf.unsqueeze(0).cuda().half()).float().clamp_(0.0, 1.0)
+                        sc = max(1920 / sr.shape[2], 1080 / sr.shape[3])
+                        nh, nw = int(round(sr.shape[2] * sc)), int(round(sr.shape[3] * sc))
+                        rs = F.interpolate(sr, size=(nh, nw), mode="bicubic", align_corners=False, antialias=True)
+                        y0, x0 = (nh - 1920) // 2, (nw - 1080) // 2
+                        proc.stdin.write((rs[0, :, y0 : y0 + 1920, x0 : x0 + 1080].clamp_(0.0, 1.0).permute(1, 2, 0) * 255.0).round().byte().cpu().numpy().tobytes())
+                    timings[f"upscaler_{key}"] = 1.0  # esrgan
+
                 proc.stdin.close()
                 if proc.wait() != 0:
                     raise RuntimeError(f"FFmpeg encode failed for {key}")
@@ -653,11 +843,15 @@ def generate_plates(manifest_path: Path, out_dir: Path) -> dict[str, Any]:
         job: dict[str, Any] = {
             "key": key,
             "mode": mode,
+            "role": str(s.get("role") or "framed_plate").strip(),
             "prompt": build_prompt(s["prompt"], s.get("style_suffix", DEFAULT_STYLE_SUFFIX)),
             "native_720p": resolve_native_720p(s),
             "steps": resolve_steps(s),
             "conditioning_scale": resolve_conditioning_scale(s),
             "nag_scale": resolve_nag_scale(s),
+            "upscaler": resolve_upscaler(s),
+            "motion_amplitude": resolve_motion_amplitude(s),
+            "reward_lora_weight": resolve_reward_lora_weight(s),
             "frames": int(s.get("frames", default_frames_for_mode(mode))),
             "out_frames": s.get("out_frames"),
             "seed": int(s.get("seed", 42)),
@@ -698,8 +892,10 @@ def generate_plates(manifest_path: Path, out_dir: Path) -> dict[str, Any]:
         return {"status": "CACHE_HIT", "generated": [], "cached": cached}
 
     modes_needed = sorted({str(j["mode"]) for j in pending})
+    upscalers_needed = sorted({str(j["upscaler"]) for j in pending})
+    use_reward = any(float(j.get("reward_lora_weight", 0.0)) > 0.0 for j in pending)
     with modal.enable_output(), app.run():
-        warm_info = warm_model_cache_cpu.remote(modes_needed)
+        warm_info = warm_model_cache_cpu.remote(modes_needed, upscalers=upscalers_needed, use_reward_lora=use_reward)
         print(f"[cache] cpu pre-warm: {warm_info}", flush=True)
         res = render_batch_h100.remote(pending)
 

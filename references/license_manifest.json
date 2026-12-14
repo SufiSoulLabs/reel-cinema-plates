@@ -99,6 +99,20 @@
       "spdx": "Apache-2.0",
       "commercial_ok": true,
       "url": "https://github.com/maosika-ai/reshot"
+    },
+    {
+      "id": "OpenImagingLab/FlashVSR_Plus::ruchangyao/FlashVSR_plus",
+      "role": "1-step Reward-Yield Distilled (RY-DMD) diffusion video super-resolution with Hybrid Attention & wavelet color correction for hero 1080p plates",
+      "spdx": "Apache-2.0",
+      "commercial_ok": true,
+      "url": "https://github.com/OpenImagingLab/FlashVSR_Plus"
+    },
+    {
+      "id": "alibaba-pai/Wan2.2-Fun-Reward-LoRAs",
+      "role": "Official human-preference aesthetic reward LoRAs (HPS v2.1 high-noise + MPS low-noise) stacked on Wan2.2-I2V-A14B",
+      "spdx": "Apache-2.0",
+      "commercial_ok": true,
+      "url": "https://huggingface.co/alibaba-pai/Wan2.2-Fun-Reward-LoRAs"
     }
   ]
 }

@@ -16,16 +16,22 @@ from scripts.blender_rigs import (
     RIG_CONFIGS,
     build_blender_rig_script,
     eval_rig_camera,
+    eval_rig_focus_distance,
     eval_rig_lens,
+    eval_rig_mist_bounds,
     normalize_depth_sequence,
 )
+from scripts.cinema_optics import apply_cinema_depth_optics, load_rig_depth_meters
 from scripts.cinema_worker import (
     ALLOWED_RIGS as WORKER_ALLOWED_RIGS,
     generate_plates,
     resolve_conditioning_scale,
+    resolve_motion_amplitude,
     resolve_nag_scale,
     resolve_native_720p,
+    resolve_reward_lora_weight,
     resolve_steps,
+    resolve_upscaler,
     shot_sha256,
     validate_shots,
 )
@@ -76,7 +82,7 @@ def _make_dummy_wav(path: Path, *, freq: int = 220, dur: float = 2.0) -> Path:
 def test_license_manifest_strictly_commercial_clean() -> None:
     mf = json.loads((ROOT / "references" / "license_manifest.json").read_text(encoding="utf-8"))
     allowed = set(mf["allowed_spdx"])
-    assert len(mf["models"]) >= 14
+    assert len(mf["models"]) >= 16
     for m in mf["models"]:
         assert m["commercial_ok"] is True
         assert m["spdx"] in allowed, f"Disallowed SPDX license: {m}"
@@ -90,15 +96,21 @@ def test_blender_rigs_script_and_camera_poses() -> None:
         src = build_blender_rig_script(rig, num_frames=17, width=480, height=832)
         ast.parse(src)
         assert "bpy.ops.render.render(animation=True)" in src
+        ms, md = eval_rig_mist_bounds(rig)
+        assert ms > 0.0 and md > 3.0
         for t in (0.0, 0.5, 1.0):
             pos, right, up, fwd = eval_rig_camera(rig, t)
             lens = eval_rig_lens(rig, t)
-            assert lens >= 18.0
+            fdist = eval_rig_focus_distance(rig, t)
+            assert lens >= 18.0 and fdist >= 0.15
             assert pos.shape == (3,)
             assert abs(np.linalg.norm(fwd) - 1.0) < 1e-6
             assert abs(np.linalg.norm(right) - 1.0) < 1e-6
             assert abs(np.linalg.norm(up) - 1.0) < 1e-6
             assert abs(float(np.dot(right, fwd))) < 1e-6
+    assert "WinMullion_" in build_blender_rig_script("vault_breach")
+    assert "ScaleRodL" in build_blender_rig_script("probe_slalom")
+    assert "HallBackShelf_" in build_blender_rig_script("vertigo_dolly_zoom")
 
     # Mathematical Vertigo invariant: d(t) / f(t) stays constant across the entire counter-dolly!
     tgt = np.array(RIG_CONFIGS["vertigo_dolly_zoom"]["tgt_start"], dtype=np.float64)
@@ -108,6 +120,37 @@ def test_blender_rigs_script_and_camera_poses() -> None:
         ratios.append(float(np.linalg.norm(tgt - pos)) / eval_rig_lens("vertigo_dolly_zoom", t))
     assert max(ratios) - min(ratios) < 1e-4
     assert eval_rig_lens("vertigo_dolly_zoom", 1.0) > eval_rig_lens("vertigo_dolly_zoom", 0.0) * 2.5
+
+
+def test_cinema_optics_shallow_dof_godrays_and_anamorphic(tmp_path: Path) -> None:
+    # Build synthetic high-frequency checkerboard split into near (0.8m), in-focus (3.0m), and far (7.5m) bands
+    h, w = 160, 96
+    yy, xx = np.mgrid[0:h, 0:w]
+    checker = (((xx // 4) + (yy // 4)) % 2 * 180 + 25).astype(np.uint8)
+    frame = np.stack([checker, checker, checker], axis=-1)
+    # Hot practical lamp highlight in upper right for anamorphic streak test
+    frame[20:28, 70:78] = (255, 245, 220)
+    z_map = np.full((h, w), 3.0, dtype=np.float32)
+    z_map[:, :24] = 0.85   # near foreground door
+    z_map[:, 68:] = 7.50   # deep background library
+
+    out = apply_cinema_depth_optics(
+        [frame, frame], [z_map, z_map], [3.0, 3.0],
+        aperture_blur_px=6.0, godray_strength=0.18, dust_count=12, anamorphic_strength=0.20, seed=7,
+    )
+    assert len(out) == 2 and out[0].shape == (h, w, 3) and out[0].dtype == np.uint8
+    # Midground focal band stays sharper (higher spatial contrast std) than blurred far background band!
+    mid_std = float(out[0][60:120, 32:60].std())
+    far_std = float(out[0][60:120, 74:92].std())
+    assert mid_std > far_std * 1.15
+
+    # Verify load_rig_depth_meters round-trips linear Mist bounds cleanly
+    raw = tmp_path / "rig"
+    raw.mkdir()
+    for i in range(1, 4):
+        Image.fromarray(np.full((32, 24), 128, dtype=np.uint8), mode="L").save(raw / f"depth_{i:04d}.png")
+    zs = load_rig_depth_meters(raw, 0.2, 10.0, target_n=5, target_size=(48, 64))
+    assert len(zs) == 5 and zs[0].shape == (64, 48) and 0.2 <= float(zs[0].mean()) <= 10.2
 
 
 def test_normalize_depth_sequence_preserves_midas_contrast_and_global_stability(tmp_path: Path) -> None:
@@ -142,11 +185,16 @@ def test_validate_shots_role_routing_and_sha256_cache_hit(tmp_path: Path) -> Non
     assert resolve_conditioning_scale(shots[0]) == 0.85
     assert resolve_conditioning_scale(shots[1]) == 1.0
     assert resolve_nag_scale(shots[0]) == 4.0 and resolve_nag_scale(shots[4]) == 0.0
+    assert resolve_upscaler(shots[0]) == "flashvsr_plus"
+    assert resolve_upscaler(shots[2]) == "flashvsr_plus"
+    assert resolve_upscaler(shots[3]) == "esrgan"
+    assert resolve_motion_amplitude(shots[2]) == 1.15 and resolve_motion_amplitude(shots[0]) == 1.0
+    assert resolve_reward_lora_weight(shots[2]) == 0.35 and resolve_reward_lora_weight(shots[0]) == 0.0
     assert resolve_native_720p(shots[2]) is True and resolve_steps(shots[2]) == 6
     assert resolve_native_720p(shots[3]) is False and resolve_steps(shots[3]) == 4
     assert resolve_native_720p({"key": "implicit_framed", "mode": "i2v_a14b", "hero_image": str(img), "prompt": "Inset"}) is False
     assert resolve_native_720p({**shots[3], "native_720p": True}) is True
-    assert len(validate_shots([{"key": "bad key!", "mode": "unknown", "role": "weird", "steps": 99, "conditioning_scale": 9.0, "nag_scale": -1.0, "prompt": ""}])) >= 7
+    assert len(validate_shots([{"key": "bad key!", "mode": "unknown", "role": "weird", "upscaler": "bad", "steps": 99, "conditioning_scale": 9.0, "nag_scale": -1.0, "motion_amplitude": 9.0, "reward_lora_weight": 5.0, "prompt": ""}])) >= 10
 
     manifest = tmp_path / "shots.json"
     manifest.write_text(json.dumps({"shots": [shots[2]]}), encoding="utf-8")

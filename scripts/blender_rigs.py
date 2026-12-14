@@ -207,6 +207,22 @@ def eval_rig_lens(rig_name: str, t: float) -> float:
     return lens0 + (lens1 - lens0) * s
 
 
+def eval_rig_focus_distance(rig_name: str, t: float) -> float:
+    """Return exact optical focus distance in meters from camera to hero target at t in [0, 1]."""
+    if rig_name not in RIG_CONFIGS:
+        raise ValueError(f"Unknown Blender rig {rig_name!r}; allowed={sorted(ALLOWED_RIGS)}")
+    pos, tgt, _ = _eval_pos_tgt(RIG_CONFIGS[rig_name], t)
+    return max(0.15, float(np.linalg.norm(tgt - pos)))
+
+
+def eval_rig_mist_bounds(rig_name: str) -> tuple[float, float]:
+    """Return (mist_start_m, mist_depth_m) used by Blender's linear Mist pass for meter Z recovery."""
+    if rig_name not in RIG_CONFIGS:
+        raise ValueError(f"Unknown Blender rig {rig_name!r}; allowed={sorted(ALLOWED_RIGS)}")
+    cfg = RIG_CONFIGS[rig_name]
+    return float(cfg["mist_start"]), float(cfg["mist_depth"])
+
+
 def eval_rig_camera(rig_name: str, t: float) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
     """Return exact Catmull-Rom camera pose (pos, right, up, forward) matching Blender's rig at t in [0, 1]."""
     if rig_name not in RIG_CONFIGS:
@@ -282,6 +298,26 @@ for ry in (1.55, 2.95, 4.35, 5.75):
 for sx in (-2.62, 2.62):
     for sz in (0.45, 1.05, 1.65, 2.25, 2.85):
         box(f"ArchiveShelf_{sx}_{sz}", (sx,3.8,sz), (0.40,5.2,0.05), m_wood)
+# Sculpted back-wall architecture (Y in [6.3, 7.1]) eliminating flat charcoal backdrop without blocky artifacts:
+box("BackDado", (0,6.68,0.42), (5.6,0.34,0.84), m_wood)
+box("BackCornice", (0,6.58,3.22), (5.8,0.42,0.20), m_wood)
+for px in (-1.62, -0.78, 0.78, 1.62):
+    box(f"BackPilaster_{px}", (px,6.48,1.68), (0.20,0.28,3.26), m_wood)
+# Clean recessed central tall leaded archival window frame (X in [-0.66, 0.66], Y=6.92)
+box("WinSillB", (0,6.76,0.88), (1.44,0.36,0.10), m_stone)
+box("WinLintelB", (0,6.74,3.04), (1.46,0.38,0.16), m_stone)
+for mx in (-0.34, 0.0, 0.34):
+    box(f"WinMullion_{mx}", (mx,6.92,1.96), (0.04,0.06,2.08), m_iron)
+for mz in (1.42, 1.96, 2.50):
+    box(f"WinTransom_{mz}", (0,6.92,mz), (1.30,0.06,0.04), m_iron)
+# Refined recessed mahogany library bays flanking the central window (varied dark leather spines)
+for side in (-1, 1):
+    for bay_x in (side*1.20, side*2.04):
+        for sz in (0.94, 1.36, 1.78, 2.20, 2.62):
+            box(f"BackShelf_{bay_x}_{sz}", (bay_x,6.66,sz), (0.72,0.30,0.035), m_wood)
+            for bi, (bx_off, bh, bd) in enumerate(((-0.27,0.26,0.20), (-0.16,0.31,0.22), (-0.04,0.23,0.19), (0.08,0.29,0.21), (0.20,0.25,0.20), (0.29,0.28,0.22))):
+                box(f"BackBook_{bay_x}_{sz}_{bi}", (bay_x+bx_off, 6.66 + (bi % 3)*0.015, sz+0.02+bh/2), (0.085, bd, bh), m_brick if (bi % 2 == 0) else m_wood)
+    cyl(f"Sconce_{side}", (side*0.78, 6.28, 2.12), 0.042, 0.22, m_brass, v=14)
 # Hero archive desk & sculpted brass balance scale centerpiece at Y=3.12 (aligned with right-side banker's lamp)
 box("DeskTop", (0,3.12,0.80), (1.72,0.96,0.08), m_wood)
 for lx in (-0.74, 0.74):
@@ -295,10 +331,21 @@ box("LedgerStack", (-0.50,3.18,0.91), (0.30,0.22,0.14), m_brick, rot=(0,0,0.18))
 cyl("Cord", (0,3.12,2.85), 0.010, 1.35, m_iron, v=10); cone("Dome", (0,3.12,2.16), 0.30, 0.07, 0.24, m_brass)
 ''',
     "probe_corridor": '''
-# Intimate mahogany probe-lens corridor with alternating foreground monoliths + hollow brass arch
+# Intimate mahogany probe-lens corridor with alternating foreground monoliths + hollow brass arch + back bookcases
 box("Floor", (0,2.5,-0.05), (5.6,7.0,0.12), m_wood); box("Ceil", (0,2.5,3.20), (5.6,7.0,0.14), m_plaster)
 box("WallL", (-2.6,2.5,1.60), (0.2,7.0,3.3), m_plaster); box("WallR", (2.6,2.5,1.60), (0.2,7.0,3.3), m_plaster)
 box("WallB", (0,5.85,1.60), (5.6,0.22,3.3), m_plaster)
+for px in (-1.45, -0.68, 0.68, 1.45):
+    box(f"BackPilaster_{px}", (px,5.42,1.58), (0.22,0.34,3.05), m_stone)
+for mx in (-0.28, 0.0, 0.28):
+    box(f"WinMullion_{mx}", (mx,5.64,1.88), (0.05,0.08,1.86), m_iron)
+for mz in (1.38, 1.88, 2.38):
+    box(f"WinTransom_{mz}", (0,5.64,mz), (1.16,0.07,0.05), m_iron)
+for side in (-1, 1):
+    for sz in (0.95, 1.42, 1.89, 2.36):
+        box(f"BackShelf_{side}_{sz}", (side*1.08,5.50,sz), (0.68,0.34,0.045), m_wood)
+        for bi, (bx_off, bh) in enumerate(((-0.20,0.28), (0.0,0.33), (0.20,0.26))):
+            box(f"BackBook_{side}_{sz}_{bi}", (side*1.08+bx_off, 5.46, sz+0.02+bh/2), (0.15,0.24,bh), m_brick if bi != 1 else m_wood)
 box("LongDesk", (0,2.15,0.78), (1.90,5.20,0.08), m_wood)
 # Start-Covered foreground monoliths (left -> right -> hollow brass archway)
 box("MonoLedgerL", (-0.42,0.62,1.06), (0.36,0.28,0.48), m_brick, rot=(0,0,0.14))
@@ -307,15 +354,16 @@ box("MonoBoxL2", (-0.50,1.52,1.02), (0.28,0.26,0.40), m_wood, rot=(0,0,-0.12))
 # Hollow brass arch at Y=1.90 the 22mm probe lens physically flies through
 cyl("ArchLegL", (-0.36,1.90,1.12), 0.035, 0.62, m_brass, v=16); cyl("ArchLegR", (0.36,1.90,1.12), 0.035, 0.62, m_brass, v=16)
 box("ArchTop", (0.0,1.90,1.42), (0.80,0.07,0.07), m_brass)
-# Centerpiece brass balance scale at Y=3.05
-cyl("ScaleBase", (0,3.05,0.86), 0.14, 0.08, m_brass, v=24); cyl("ScaleCol", (0,3.05,1.14), 0.024, 0.48, m_brass, v=16)
-box("ScaleBeam", (0,3.05,1.36), (0.46,0.024,0.028), m_brass, rot=(0,math.radians(-4.0),0))
-cone("ScalePanL", (-0.20,3.05,1.05), 0.09, 0.03, 0.05, m_brass); cone("ScalePanR", (0.20,3.05,1.09), 0.09, 0.03, 0.05, m_brass)
-cyl("LampStem", (-0.52,3.20,1.06), 0.018, 0.44, m_brass); box("LampShade", (-0.44,3.18,1.28), (0.25,0.16,0.09), m_brass, rot=(0,math.radians(-18),0))
-box("BackLedger", (0.46,3.14,0.91), (0.30,0.22,0.14), m_brick, rot=(0,0,-0.20))
+# Centerpiece brass balance scale at Y=3.05 (bowl pans + rods + right-side banker lamp)
+cyl("ScaleBase", (0,3.05,0.86), 0.14, 0.08, m_brass, v=24); cyl("ScaleCol", (0,3.05,1.16), 0.024, 0.54, m_brass, v=16)
+box("ScaleBeam", (0,3.05,1.38), (0.46,0.024,0.028), m_brass, rot=(0,math.radians(-3.5),0))
+cone("ScalePanL", (-0.20,3.05,1.02), 0.04, 0.11, 0.045, m_brass); cone("ScalePanR", (0.20,3.05,1.06), 0.04, 0.11, 0.045, m_brass)
+cyl("ScaleRodL", (-0.20,3.05,1.20), 0.008, 0.34, m_brass, v=10); cyl("ScaleRodR", (0.20,3.05,1.22), 0.008, 0.32, m_brass, v=10)
+cyl("LampStem", (0.50,3.20,1.06), 0.018, 0.42, m_brass); box("LampShade", (0.42,3.18,1.26), (0.25,0.16,0.09), m_brass, rot=(0,math.radians(16),0))
+box("BackLedger", (-0.48,3.14,0.91), (0.30,0.22,0.14), m_brick, rot=(0,0,0.20))
 ''',
     "archive_hall": '''
-# Deep symmetrical vaulted archive hall with 6 pairs of rhythmic columns (ideal for Vertigo & Cinebot Plunge)
+# Deep symmetrical vaulted archive hall with 6 pairs of rhythmic columns + sculpted back Gothic window & library bays
 box("Floor", (0,3.5,-0.05), (6.8,12.8,0.12), m_wood); box("Ceil", (0,3.5,3.60), (6.8,12.8,0.14), m_plaster)
 box("WallL", (-3.25,3.5,1.80), (0.22,12.8,3.8), m_plaster); box("WallR", (3.25,3.5,1.80), (0.22,12.8,3.8), m_plaster)
 box("WallB", (0,9.65,1.80), (6.8,0.24,3.8), m_stone)
@@ -326,15 +374,31 @@ for cy in (0.95, 2.35, 3.75, 5.15, 6.55, 7.95):
 for sx in (-2.85, 2.85):
     for sz in (0.45, 1.05, 1.65, 2.25, 2.85):
         box(f"HallShelf_{sx}_{sz}", (sx,4.4,sz), (0.44,8.6,0.06), m_wood)
-# Hero archive desk & sculpted brass balance scale at Y=2.85
+# Back-wall Gothic arched lancet window + flanking library stacks at Y=9.15 (visible during Vertigo zoom & Cinebot plunge)
+for px in (-1.55, -0.78, 0.78, 1.55):
+    box(f"HallBackPilaster_{px}", (px,9.02,1.76), (0.26,0.42,3.42), m_stone)
+for mx in (-0.36, 0.0, 0.36):
+    box(f"HallWinMullion_{mx}", (mx,9.32,2.04), (0.06,0.10,2.24), m_iron)
+for mz in (1.42, 2.02, 2.62):
+    box(f"HallWinTransom_{mz}", (0,9.32,mz), (1.36,0.09,0.06), m_iron)
+for k in range(7):
+    ang = math.radians(18.0 + k*(144.0/6.0))
+    box(f"HallBackArch_{k}", (math.cos(ang)*0.76,9.10,2.58+math.sin(ang)*0.58), (0.24,0.44,0.18), m_stone, rot=(0,ang-math.pi/2,0))
+for side in (-1, 1):
+    for sz in (0.90, 1.44, 1.98, 2.52):
+        box(f"HallBackShelf_{side}_{sz}", (side*1.18,9.12,sz), (0.72,0.38,0.05), m_wood)
+        for bi, (bx_off, bh) in enumerate(((-0.22,0.34), (0.0,0.38), (0.22,0.31))):
+            box(f"HallBackBook_{side}_{sz}_{bi}", (side*1.18+bx_off, 9.06, sz+0.025+bh/2), (0.16,0.26,bh), m_brick if bi != 1 else m_wood)
+# Hero archive desk & sculpted brass balance scale at Y=2.85 (bowl pans + rods + right-side lamp)
 box("DeskTop", (0,2.85,0.80), (1.68,0.96,0.08), m_wood)
 for lx in (-0.72, 0.72):
     for ly in (2.48, 3.22): box(f"Leg_{lx}_{ly}", (lx,ly,0.39), (0.09,0.09,0.78), m_wood)
-cyl("ScaleBase", (0,2.85,0.88), 0.14, 0.08, m_brass, v=24); cyl("ScaleCol", (0,2.85,1.16), 0.024, 0.50, m_brass, v=16)
-box("ScaleBeam", (0,2.85,1.39), (0.48,0.024,0.028), m_brass, rot=(0,math.radians(4.0),0))
-cone("ScalePanL", (-0.21,2.85,1.08), 0.09, 0.03, 0.05, m_brass); cone("ScalePanR", (0.21,2.85,1.04), 0.09, 0.03, 0.05, m_brass)
-cyl("LampStem", (-0.52,2.98,1.08), 0.018, 0.44, m_brass); box("LampShade", (-0.44,2.96,1.30), (0.25,0.16,0.09), m_brass, rot=(0,math.radians(-18),0))
-box("LedgerStack", (0.46,2.94,0.92), (0.30,0.22,0.14), m_brick, rot=(0,0,-0.22))
+cyl("ScaleBase", (0,2.85,0.88), 0.14, 0.08, m_brass, v=24); cyl("ScaleCol", (0,2.85,1.18), 0.024, 0.56, m_brass, v=16)
+box("ScaleBeam", (0,2.85,1.40), (0.48,0.024,0.028), m_brass, rot=(0,math.radians(3.5),0))
+cone("ScalePanL", (-0.21,2.85,1.03), 0.04, 0.11, 0.045, m_brass); cone("ScalePanR", (0.21,2.85,1.07), 0.04, 0.11, 0.045, m_brass)
+cyl("ScaleRodL", (-0.21,2.85,1.22), 0.008, 0.34, m_brass, v=10); cyl("ScaleRodR", (0.21,2.85,1.24), 0.008, 0.32, m_brass, v=10)
+cyl("LampStem", (0.50,2.98,1.08), 0.018, 0.42, m_brass); box("LampShade", (0.42,2.96,1.28), (0.25,0.16,0.09), m_brass, rot=(0,math.radians(16),0))
+box("LedgerStack", (-0.48,2.94,0.92), (0.30,0.22,0.14), m_brick, rot=(0,0,0.22))
 ''',
 }
 
