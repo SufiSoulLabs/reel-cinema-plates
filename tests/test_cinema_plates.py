@@ -895,3 +895,72 @@ def test_v402_audit_hardening_regression(tmp_path: Path, monkeypatch) -> None:
     assert (probe_reel_mp4(titled16)["width"], probe_reel_mp4(titled16)["height"]) == (1080, 1920)
 
 
+def test_v41_overscan_guide_silhouette_guard_living_mask_and_gobo(tmp_path: Path) -> None:
+    from scripts.blender_projector import (
+        _apply_shadow_only_gobo,
+        render_overscan_clay,
+        render_projected_guide,
+    )
+    from scripts.scene_composer import ALLOWED_LIVING_ZONE_KINDS
+
+    assert {"flame_core", "rain_pane", "smoke_plume", "dust_beam"} == ALLOWED_LIVING_ZONE_KINDS
+    spec = {
+        "stage": "night_train_car",
+        "opener": "none",
+        "camera": "arc_push",
+        "lighting_mood": "noir_venetian_slats",
+        "kinetic_accent": "drifting_slats",
+        "painterly_geometry": True,
+        "props": [{"primitive": "brass_scale", "loc": [0.0, 3.1, 0.90]}],
+        "living_zones": [
+            {"kind": "flame_core", "loc": [0.0, 3.1, 1.15], "radius": 0.16},
+            {"kind": "rain_pane", "loc": [0.0, 7.28, 1.66], "size": [1.4, 0.08, 1.55]},
+        ],
+    }
+    assert validate_scene_spec(spec) == []
+    assert len(validate_scene_spec({**spec, "living_zones": [{"kind": "invalid_kind", "loc": [0, 0]}]})) >= 2
+
+    w, h = 160, 288
+    # 1. Overscan 1.15x clay render (real Blender 4.0.2)
+    ov_clay = render_overscan_clay(spec, tmp_path / "ov_clay", frame=1, overscan=1.15, num_frames=5, width=w, height=h)
+    assert ov_clay.is_file() and Image.open(ov_clay).size == (w, h)
+
+    # 2. Cascaded Project-Then-Paint guide render (projects f01 onto f05 in ~3s CPU!)
+    guides = render_projected_guide(
+        spec, {1: ov_clay}, [5], tmp_path / "guide_out",
+        num_frames=5, width=w, height=h, keyframe_overscans={1: 1.15}, bleed_guard_px=4,
+    )
+    assert 5 in guides and guides[5].is_file() and Image.open(guides[5]).size == (w, h)
+    # EXR Silhouette Bleed Guard PNG must exist for keyframe 1
+    assert (tmp_path / "guide_out" / "kf_bleed_0001.png").is_file()
+
+    # 3. Full projection with 1.15x overscan + EXR silhouette guard + 3D LivingMask + Shadow-Only Gobo + Feathered Masks!
+    res = render_projected_painting(
+        spec, {1: ov_clay, 5: guides[5]}, tmp_path / "proj_v41",
+        num_frames=5, width=w, height=h,
+        keyframe_overscans={1: 1.15}, bleed_guard_px=4, feather_mask_px=2.0,
+        apply_shadow_gobo=True, painterly_geometry=True,
+    )
+    assert Path(res["projected_rgb_mp4"]).is_file()
+    assert Path(res["disocclusion_mask_mp4"]).is_file()
+    assert res["gobo_applied"] is True
+    assert float(res["mean_living_frac"]) > 0.005, "3D LivingMask pass must detect flame_core / rain_pane!"
+    assert (tmp_path / "proj_v41" / "living_mask_0003.png").is_file()
+    assert (tmp_path / "proj_v41" / "gobo_0003.png").is_file()
+    # Overscan keyframe 1 must project cleanly onto frame 1 with <20% raw mask at 160x288 (broken lens snapback hits ~74%!)
+    pm1 = np.asarray(Image.open(tmp_path / "proj_v41" / "proj_mask_0001.png").convert("L"), dtype=np.float32) / 255.0
+    assert float(pm1.mean()) < 0.20, f"Overscan kf1 failed to cover frame 1 (raw mask={pm1.mean():.3f})!"
+    # Non-keyframe feathered mask should contain intermediate gray values (0 < m < 255) for seamless VACE blending!
+    m3 = np.asarray(Image.open(tmp_path / "proj_v41" / "vace_mask" / "m_0003.png").convert("L"))
+    assert int(((m3 > 10) & (m3 < 245)).sum()) > 10, "Feathered VACE mask must soften mask boundaries!"
+
+    # 4. Shadow-Only Gobo invariant: strictly darkens in [shadow_floor, 1.0] (never brightens/amplifies dark paint!)
+    base = np.full((64, 64, 3), 180, dtype=np.uint8)
+    g_p = tmp_path / "gobo_unit.png"
+    g_arr = np.tile(np.linspace(0, 255, 64, dtype=np.uint8)[None, :], (64, 1))
+    Image.fromarray(g_arr, mode="L").save(g_p)
+    shadowed = _apply_shadow_only_gobo(base, g_p, shadow_floor=0.54)
+    assert int(shadowed.max()) <= 180 and int(shadowed.min()) >= 95
+
+
+

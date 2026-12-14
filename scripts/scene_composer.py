@@ -76,6 +76,12 @@ ALLOWED_KINETIC_ACCENTS = frozenset({
     "drifting_slats",
     "opening_shutter",
 })
+ALLOWED_LIVING_ZONE_KINDS = frozenset({
+    "flame_core",
+    "rain_pane",
+    "smoke_plume",
+    "dust_beam",
+})
 
 
 def validate_scene_spec(spec: dict[str, Any]) -> list[str]:
@@ -107,6 +113,16 @@ def validate_scene_spec(spec: dict[str, Any]) -> list[str]:
             errs.append(f"props[{idx}]: invalid physics {phys!r}; allowed={sorted(ALLOWED_PHYSICS)}")
         if not (pr.get("polyhaven_id") or pr.get("glb_path") or pr.get("primitive")):
             errs.append(f"props[{idx}]: requires 'polyhaven_id', 'glb_path', or 'primitive'")
+    for idx, lz in enumerate(spec.get("living_zones") or []):
+        if not isinstance(lz, dict):
+            errs.append(f"living_zones[{idx}] must be a dict")
+            continue
+        kind = str(lz.get("kind", "flame_core")).strip()
+        if kind not in ALLOWED_LIVING_ZONE_KINDS:
+            errs.append(f"living_zones[{idx}]: invalid kind {kind!r}; allowed={sorted(ALLOWED_LIVING_ZONE_KINDS)}")
+        loc = lz.get("loc")
+        if not (isinstance(loc, (list, tuple)) and len(loc) == 3):
+            errs.append(f"living_zones[{idx}]: requires 3D 'loc' [x, y, z]")
     return errs
 
 
@@ -342,6 +358,7 @@ def build_composed_blender_script(
     p_clay = bool(painterly_clay or spec.get("painterly_clay", False))
     p_geom = bool(painterly_geometry or spec.get("painterly_geometry", False))
     use_clay_frames = tuple(int(f) for f in (spec.get("clay_frames") or clay_frames))
+    living_zones = [dict(lz) for lz in (spec.get("living_zones") or [])]
     props_list: list[dict[str, Any]] = []
     gltfs = resolved_gltfs or {}
     for idx, pr in enumerate(spec.get("props") or []):
@@ -373,6 +390,7 @@ PAINTERLY_CLAY = {p_clay!r}
 PAINTERLY_GEOM = {p_geom!r}
 STOP_BEFORE_RENDER = {bool(stop_before_render)!r}
 PROPS = {props_list!r}
+LIVING_ZONES = {living_zones!r}
 
 bpy.ops.wm.read_factory_settings(use_empty=True)
 scene = bpy.context.scene
@@ -518,18 +536,32 @@ elif STAGE == "attic_skylight":
         box(f"SkyM_{{mx}}", (mx, 6.85, 2.05), (0.05, 0.07, 1.95), m_iron)
     box("DeskTop", (HERO_POS.x, hy_val, HERO_POS.z - 0.22), (1.68, 0.92, 0.08), m_wood)
 elif STAGE == "night_train_car":
-    # Intimate vintage nocturnal sleeping-car booth with dark timber paneling and framed side windows
+    # Intimate vintage nocturnal sleeping-car booth with dark timber paneling, booths, and framed back window
     box("Floor", (0, 3.4, -0.05), (3.0, 9.6, 0.12), m_wood)
     box("Ceil", (0, 3.4, 2.75), (3.0, 9.6, 0.14), m_wood)
     box("WallL", (-1.48, 3.4, 1.35), (0.18, 9.6, 2.8), m_wood)
     box("WallR", (1.48, 3.4, 1.35), (0.18, 9.6, 2.8), m_wood)
     box("WallB", (0, 7.6, 1.35), (3.0, 0.22, 2.8), m_wood)
+    # Recessed compartment observation window frame & mullions at back wall
+    box("TrainWinFrameL", (-0.82, 7.22, 1.72), (0.18, 0.26, 1.90), m_wood)
+    box("TrainWinFrameR", (0.82, 7.22, 1.72), (0.18, 0.26, 1.90), m_wood)
+    box("TrainWinSill", (0.0, 7.18, 0.80), (1.84, 0.34, 0.12), m_wood)
+    box("TrainWinHeader", (0.0, 7.22, 2.52), (1.84, 0.28, 0.20), m_wood)
+    for mx in (-0.36, 0.0, 0.36):
+        box(f"TrainWinM_{{mx}}", (mx, 7.36, 1.66), (0.045, 0.06, 1.68), m_iron)
+    for mz in (1.30, 1.95):
+        box(f"TrainWinT_{{mz}}", (0.0, 7.36, mz), (1.56, 0.06, 0.045), m_iron)
     for wy in (0.4, 1.9, 3.4, 4.9, 6.4):
         box(f"TrainRibL_{{wy}}", (-1.34, wy, 1.35), (0.12, 0.16, 2.65), m_wood)
         box(f"TrainRibR_{{wy}}", (1.34, wy, 1.35), (0.12, 0.16, 2.65), m_wood)
         box(f"TrainBeam_{{wy}}", (0, wy, 2.60), (2.75, 0.16, 0.14), m_wood)
-    box("BoothBenchL", (-0.98, hy_val, 0.42), (0.76, 1.30, 0.84), m_brick)
-    box("BoothBenchR", (0.98, hy_val, 0.42), (0.76, 1.30, 0.84), m_brick)
+    # Velvet/wood compartment booth benches + high backs + brass-bracket luggage shelves
+    box("BoothBenchL", (-1.02, hy_val, 0.38), (0.72, 1.36, 0.76), m_brick)
+    box("BoothBackL", (-1.28, hy_val, 0.92), (0.18, 1.36, 0.98), m_brick)
+    box("BoothBenchR", (1.02, hy_val, 0.38), (0.72, 1.36, 0.76), m_brick)
+    box("BoothBackR", (1.28, hy_val, 0.92), (0.18, 1.36, 0.98), m_brick)
+    box("LuggageRackL", (-1.12, 3.6, 2.18), (0.42, 6.4, 0.05), m_iron)
+    box("LuggageRackR", (1.12, 3.6, 2.18), (0.42, 6.4, 0.05), m_iron)
     box("DeskTop", (HERO_POS.x, hy_val, HERO_POS.z - 0.22), (1.16, 0.84, 0.07), m_wood)
 elif STAGE == "observatory_dome":
     # Ribbed nocturnal plaster dome with tall zenith skylight slit and circular brass/stone plinth
@@ -758,6 +790,33 @@ if PAINTERLY_GEOM:
             dm.strength = 0.018
             dm.mid_level = 0.5
 
+# --- 3C) 3D-TRACKED LIVING ZONES (flames, rain panes, smoke plumes, dust shafts for LivingMask pass) ---
+for _lzi, _lz in enumerate(LIVING_ZONES):
+    _lkind = str(_lz.get("kind", "flame_core"))
+    _lloc = tuple(float(v) for v in _lz["loc"])
+    _lrot = tuple(math.radians(float(v)) for v in (_lz.get("rot_deg") or (0.0, 0.0, 0.0)))
+    if _lkind == "flame_core":
+        _rad = float(_lz.get("radius", 0.10))
+        bpy.ops.mesh.primitive_uv_sphere_add(segments=16, ring_count=12, radius=1.0 if _lz.get("size") else _rad, location=_lloc, rotation=_lrot)
+        _lo = bpy.context.active_object
+        if _lz.get("size"):
+            _sz = tuple(float(v) for v in _lz["size"])
+            _lo.scale = (_sz[0] * 0.5, _sz[1] * 0.5, _sz[2] * 0.5)
+    elif _lkind == "smoke_plume":
+        _rad = float(_lz.get("radius", 0.16))
+        _ht = float(_lz.get("height", 0.72))
+        bpy.ops.mesh.primitive_cylinder_add(vertices=16, radius=_rad, depth=_ht, location=_lloc, rotation=_lrot)
+        _lo = bpy.context.active_object
+    else:  # rain_pane / dust_beam
+        _sz = tuple(float(v) for v in (_lz.get("size") or (1.35, 0.08, 1.85)))
+        bpy.ops.mesh.primitive_cube_add(size=2.0, location=_lloc, rotation=_lrot)
+        _lo = bpy.context.active_object
+        _lo.scale = (_sz[0] / 2.0, _sz[1] / 2.0, _sz[2] / 2.0)
+    _lo.name = f"LivingZone_{{_lzi}}_{{_lkind}}"
+    _lo["rcp_living_zone"] = _lkind
+    _lo.hide_render = True
+    _lo.hide_viewport = True
+
 # --- 4) LIGHTING MOODS, KINETIC ACCENTS & CAMERA ---
 world = bpy.data.worlds.new("W"); scene.world = world; world.use_nodes = True
 bg_node = world.node_tree.nodes.get("Background")
@@ -778,19 +837,27 @@ if LIGHTING_MOOD == "hopper_moonlight_slash":
 elif LIGHTING_MOOD == "noir_venetian_slats":
     bg_node.inputs["Color"].default_value = (0.015, 0.022, 0.036, 1.0)
     bg_node.inputs["Strength"].default_value = 0.18
+    _narrow = STAGE in ("night_train_car", "corridor", "spiral_stairwell")
+    _spot_dx = -1.32 if _narrow else -2.60
+    _gobo_dx = -1.04 if _narrow else -1.55
     slat_d = bpy.data.lights.new("NoirSpot", "SPOT")
-    slat_d.energy = 850; slat_d.color = (0.72, 0.78, 0.90); slat_d.spot_size = math.radians(46.0); slat_d.spot_blend = 0.15; slat_d.shadow_soft_size = 0.03
+    slat_d.energy = 680 if _narrow else 850
+    slat_d.color = (0.64, 0.74, 0.90); slat_d.spot_size = math.radians(58.0 if _narrow else 46.0); slat_d.spot_blend = 0.18; slat_d.shadow_soft_size = 0.035
     slat_o = bpy.data.objects.new("NoirSpot", slat_d); scene.collection.objects.link(slat_o)
-    slat_o.location = (HERO_POS.x - 2.6, HERO_POS.y - 0.8, HERO_POS.z + 1.8)
-    slat_o.rotation_euler = (HERO_POS - slat_o.location).normalized().to_track_quat("-Z", "Y").to_euler()
-    # Real physical gobo slats casting crisp diagonal noir bars
+    slat_o.location = (HERO_POS.x + _spot_dx, HERO_POS.y - 0.65, HERO_POS.z + 1.18)
+    slat_o.rotation_euler = (Vector((HERO_POS.x + 0.45, HERO_POS.y + 0.55, HERO_POS.z - 0.15)) - slat_o.location).normalized().to_track_quat("-Z", "Y").to_euler()
+    # Real physical shadow-only gobo slats casting crisp diagonal noir bars (invisible to camera!)
     gobo_root = bpy.data.objects.new("GoboRoot", None); scene.collection.objects.link(gobo_root)
-    gobo_root.location = (HERO_POS.x - 1.55, HERO_POS.y - 0.45, HERO_POS.z + 1.10)
+    gobo_root.location = (HERO_POS.x + _gobo_dx, HERO_POS.y - 0.40, HERO_POS.z + 0.95)
     for si in range(7):
-        sb = box(f"GoboSlat_{{si}}", (0.0, 0.0, (si - 3) * 0.16), (0.04, 1.8, 0.065), m_iron, rot=(0.0, 0.35, 0.25))
+        sb = box(f"GoboSlat_{{si}}", (0.0, 0.0, (si - 3) * 0.14), (0.03, 2.2, 0.055), m_iron, rot=(0.0, 0.28, 0.20))
         sb.parent = gobo_root
+        sb.visible_camera = False
+        sb.visible_diffuse = False
+        sb.visible_glossy = False
+        sb["rcp_gobo_only"] = True
     warm_d = bpy.data.lights.new("WarmPool", "POINT")
-    warm_d.energy = 85; warm_d.color = (1.0, 0.70, 0.36); warm_d.shadow_soft_size = 0.10
+    warm_d.energy = 75; warm_d.color = (1.0, 0.68, 0.34); warm_d.shadow_soft_size = 0.09
     warm_o = bpy.data.objects.new("WarmPool", warm_d); scene.collection.objects.link(warm_o)
     warm_o.location = (HERO_POS.x + 0.12, HERO_POS.y - 0.25, HERO_POS.z + 0.18)
 elif LIGHTING_MOOD == "candle_chiaroscuro_pool":

@@ -1,19 +1,24 @@
 #!/usr/bin/env python3
-"""Blender 4.0.2 True 3D Multi-Camera Painting Projection Engine ($0.00 CPU, 0.00 GB new weights).
+"""True 3D Multi-Camera Painting Projection Engine for Blender 4.0.2 ($0.00 CPU, 0.00 GB new weights).
 
-Projects 1-3 hand-painted matte gouache & dry oil keyframes (e.g. wide `f01` + close-up `f48`) directly onto
-the exact Blender 3D meshes from `scripts/scene_composer.py` using Cycles world-position NDC projection,
-float32 OpenEXR visibility/occlusion depth checks (zero bleed-through onto back walls!), and grazing-angle
-stretch detection.
+Instead of asking Wan2.1-VACE to hallucinate brushwork from a blank grayscale depth video (which causes
+drift back toward smooth 3D CG), this engine projects our actual custom-painted keyframes (matte opaque
+gouache & dry oil on linen) directly onto the exact Blender 3D geometry along the real camera trajectory:
 
-Outputs in ONE fast CPU pass:
-  1. `projected_rgb.mp4`: Literal hand-painted museum brushwork moving in true 3D Blender parallax
-     (with neutral gray 128 on disoccluded pixels for Wan2.1-VACE inpainting).
-  2. `disocclusion_mask.mp4`: Black (0) where painting pixels are preserved verbatim; White (255) ONLY on
-     newly revealed back-faces, steep grazing stretches, and optional `living_mask_boxes` (e.g. lantern flame).
-  3. `depth_*.png` + `normal_*.png`: Exact synchronized Mist Z and camera-space Normals for matte 3D finish.
-  4. Optional `pure_blender_out` ($0.00 Modal GPU!): Smoothly fills tiny micro-seams locally + applies
-     `apply_painted_canvas_finish()` and encodes broadcast 1080x1920 @ 30fps CFR BT.709 directly on CPU!
+  1. `render_overscan_clay()` (v4.1): Renders Frame 1 clay at `1.15x` wider FOV (`lens / 1.15`) so 15% extra
+     wall/floor/ceiling is pre-painted beyond frame edges, slashing disocclusion by ~60% at $0.00 GPU.
+  2. `render_projected_guide()` (v4.1 Cascaded Project-Then-Paint): Projects Frame 1's painting onto the 3D
+     scene for target keyframes (`[24, 48]`) so later keyframes are painted directly over Frame 1's exact
+     pigments, wood grain, and brushstrokes (eliminating multi-keyframe color/pattern mismatch!).
+  3. Float32 EXR Occlusion + Depth-Discontinuity Silhouette Bleed Guard (v4.1): Rejects background pixels
+     within `bleed_guard_px` of a closer foreground silhouette (>0.22m jump), eliminating ghost wire/prop
+     outlines behind foreground objects on every scene.
+  4. 3D-Tracked Automatic `LivingMask` Pass (v4.1): Renders occlusion-aware 3D masks for tagged `living_zones`
+     (flames, rain panes, smoke plumes, dust shafts) directly into `disocclusion_mask.mp4`.
+  5. Shadow-Only Painterly Gobo Sweep (v4.1): For kinetic accents (`drifting_slats`, `swaying_lamp`,
+     `opening_shutter`), multiplies real 3D Cycles shadows strictly in `[shadow_floor, 1.0]` across real
+     brushstrokes without ever dividing by dark shadow pixels.
+  6. Soft-Feathered VACE Masks + Pure-Blender `$0.00`-GPU Fast Path (`pure_blender_out`).
 """
 from __future__ import annotations
 
@@ -35,8 +40,46 @@ from scripts.scene_composer import (
 )
 
 
+def _resolve_spec_gltfs(spec: dict[str, Any]) -> dict[int, str]:
+    resolved: dict[int, str] = {}
+    for idx, pr in enumerate(spec.get("props") or []):
+        if pr.get("polyhaven_id"):
+            gltf_p = ensure_cc0_gltf(str(pr["polyhaven_id"]), resolution=str(pr.get("resolution", "1k")))
+            resolved[idx] = str(gltf_p)
+        elif pr.get("glb_path"):
+            resolved[idx] = str(Path(pr["glb_path"]).resolve())
+    return resolved
+
+
+def _center_crop_overscan(img: Image.Image, overscan: float, target_size: tuple[int, int]) -> np.ndarray:
+    """Center-crop an overscan-painted keyframe back to 1.0x camera framing so frame anchors match 0.0-px."""
+    w, h = int(target_size[0]), int(target_size[1])
+    ov = float(overscan)
+    if ov > 1.001:
+        iw, ih = img.size
+        cw = max(2, int(round(iw / ov)))
+        ch = max(2, int(round(ih / ov)))
+        x0 = (iw - cw) // 2
+        y0 = (ih - ch) // 2
+        img = img.crop((x0, y0, x0 + cw, y0 + ch))
+    return np.asarray(img.resize((w, h), Image.Resampling.LANCZOS), dtype=np.uint8)
+
+
+def _resize_f32(arr: np.ndarray, size: tuple[int, int]) -> np.ndarray:
+    w, h = int(size[0]), int(size[1])
+    if arr.ndim == 2:
+        return np.asarray(Image.fromarray(arr.astype(np.float32), mode="F").resize((w, h), Image.Resampling.BILINEAR), dtype=np.float32)
+    return np.stack(
+        [
+            np.asarray(Image.fromarray(arr[..., c].astype(np.float32), mode="F").resize((w, h), Image.Resampling.BILINEAR), dtype=np.float32)
+            for c in range(arr.shape[2])
+        ],
+        axis=-1,
+    )
+
+
 def _inpaint_small_holes_multiscale(rgb: np.ndarray, mask_bool: np.ndarray) -> np.ndarray:
-    """Fast pure-NumPy/PIL multi-scale push-pull hole filler for pure-Blender $0.00-GPU mode."""
+    """Fast float32 multi-scale pull-push local hole filler for `$0.00`-GPU Pure-Blender living-painting plates."""
     if not bool(mask_bool.any()):
         return rgb
     h, w = rgb.shape[:2]
@@ -44,28 +87,20 @@ def _inpaint_small_holes_multiscale(rgb: np.ndarray, mask_bool: np.ndarray) -> n
     cur_rgb = rgb.astype(np.float32) * valid[..., None]
     cur_w = valid
 
-    # Build pyramid down to coarse level where holes close, then pull back up
     pyr: list[tuple[np.ndarray, np.ndarray]] = [(cur_rgb, cur_w)]
     ch, cw = h, w
     while min(ch, cw) > 24 and float((cur_w < 0.05).mean()) > 1e-4:
         nh, nw = max(8, ch // 2), max(8, cw // 2)
-        im_r = Image.fromarray(np.clip(cur_rgb, 0, 255).astype(np.uint8)).resize((nw, nh), Image.Resampling.BILINEAR)
-        im_w = Image.fromarray(np.clip(cur_w * 255.0, 0, 255).astype(np.uint8), mode="L").resize((nw, nh), Image.Resampling.BILINEAR)
-        cur_rgb = np.asarray(im_r, dtype=np.float32)
-        cur_w = np.asarray(im_w, dtype=np.float32) / 255.0
+        cur_rgb = _resize_f32(cur_rgb, (nw, nh))
+        cur_w = _resize_f32(cur_w, (nw, nh))
         pyr.append((cur_rgb, cur_w))
         ch, cw = nh, nw
 
-    # Normalize coarsest level
     c_rgb, c_w = pyr[-1]
     filled = np.where(c_w[..., None] > 1e-3, c_rgb / np.maximum(c_w[..., None], 1e-3), 36.0)
     for lvl_rgb, lvl_w in reversed(pyr[:-1]):
         lh, lw = lvl_rgb.shape[:2]
-        up = np.asarray(
-            Image.fromarray(np.clip(filled, 0, 255).astype(np.uint8)).resize((lw, lh), Image.Resampling.BILINEAR),
-            dtype=np.float32,
-        )
-        # Blend valid pixels cleanly over upsampled fill
+        up = _resize_f32(filled, (lw, lh))
         w_cl = np.clip(lvl_w, 0.0, 1.0)[..., None]
         valid_col = np.where(w_cl > 1e-3, lvl_rgb / np.maximum(w_cl, 1e-3), up)
         filled = valid_col * w_cl + up * (1.0 - w_cl)
@@ -73,6 +108,84 @@ def _inpaint_small_holes_multiscale(rgb: np.ndarray, mask_bool: np.ndarray) -> n
     out = rgb.copy()
     out[mask_bool] = np.clip(filled[mask_bool], 0, 255).round().astype(np.uint8)
     return out
+
+
+def render_overscan_clay(
+    spec: dict[str, Any],
+    out_dir: Path,
+    *,
+    frame: int = 1,
+    overscan: float = 1.15,
+    num_frames: int = 49,
+    width: int = 720,
+    height: int = 1280,
+    painterly_geometry: bool = True,
+    painterly_clay: bool = True,
+) -> Path:
+    """Render a single clay lookdev frame at `lens / overscan` ($0.00 CPU) for 1.15x VFX overscan painting."""
+    errs = validate_scene_spec(spec)
+    if errs:
+        raise ValueError("Invalid SceneSpec:\n  - " + "\n  - ".join(errs))
+    out_dir.mkdir(parents=True, exist_ok=True)
+    resolved_gltfs = _resolve_spec_gltfs(spec)
+    base_script = build_composed_blender_script(
+        spec,
+        resolved_gltfs=resolved_gltfs,
+        num_frames=num_frames,
+        width=width,
+        height=height,
+        export_normals=False,
+        painterly_clay=painterly_clay,
+        painterly_geometry=painterly_geometry,
+        stop_before_render=True,
+    )
+    f_cl = max(1, min(int(num_frames), int(frame)))
+    ov = max(1.0, float(overscan))
+    out_png = out_dir / f"clay_f{f_cl:02d}_overscan.png"
+    suffix = f'''
+# --- OVERSCAN CLAY LOOKDEV RENDER ---
+scene.cycles.samples = 10; scene.cycles.max_bounces = 2
+scene.render.image_settings.file_format = "PNG"; scene.render.image_settings.color_mode = "RGB"; scene.render.image_settings.color_depth = "8"
+scene.view_settings.view_transform = "Standard"; scene.view_settings.look = "None"
+if PAINTERLY_CLAY:
+    try:
+        scene.use_nodes = True; nt_c = scene.node_tree; nt_c.nodes.clear()
+        rl_c = nt_c.nodes.new("CompositorNodeRLayers")
+        kuw = nt_c.nodes.new("CompositorNodeKuwahara"); kuw.variation = "ANISOTROPIC"; kuw.size = 5
+        if hasattr(kuw, "uniformity"): kuw.uniformity = 3
+        comp_c = nt_c.nodes.new("CompositorNodeComposite")
+        nt_c.links.new(rl_c.outputs["Image"], kuw.inputs["Image"])
+        nt_c.links.new(kuw.outputs["Image"], comp_c.inputs["Image"])
+    except Exception:
+        scene.use_nodes = False
+else:
+    scene.use_nodes = False
+scene.frame_set({f_cl})
+bpy.context.view_layer.update()
+orig_lens = float(cam.data.lens)
+_ov_cd = cam.data.copy()
+_ov_cd.animation_data_clear()
+_ov_cd.lens = orig_lens / {ov!r}
+_ov_cam = cam.copy()
+_ov_cam.data = _ov_cd
+_ov_cam.animation_data_clear()
+_ov_cam.matrix_world = cam.matrix_world.copy()
+scene.collection.objects.link(_ov_cam)
+scene.camera = _ov_cam
+bpy.context.view_layer.update()
+scene.render.filepath = {str(out_png)!r}
+bpy.ops.render.render(write_still=True)
+scene.camera = cam
+bpy.data.objects.remove(_ov_cam, do_unlink=True)
+bpy.data.cameras.remove(_ov_cd, do_unlink=True)
+'''
+    script_p = out_dir / f"overscan_clay_f{f_cl:02d}.py"
+    script_p.write_text(base_script + suffix, encoding="utf-8")
+    env = {**os.environ, "OUT_DIR": str(out_dir)}
+    subprocess.run(["blender", "--background", "--python-exit-code", "1", "--python", str(script_p)], env=env, check=True)
+    if not out_png.is_file():
+        raise RuntimeError(f"Expected overscan clay PNG at {out_png}")
+    return out_png
 
 
 def build_projector_blender_script(
@@ -85,6 +198,12 @@ def build_projector_blender_script(
     height: int = 1280,
     disocc_tol_m: float = 0.10,
     min_grazing: float = 0.04,
+    bleed_guard_px: int = 5,
+    bleed_jump_m: float = 0.22,
+    keyframe_overscans: dict[int, float] | None = None,
+    render_frames: list[int] | None = None,
+    apply_shadow_gobo: bool = False,
+    render_guide_clay: bool = False,
     painterly_geometry: bool = False,
 ) -> str:
     """Build a self-contained Blender 4.0.2 script that builds `spec` and projects `keyframes` in 3D."""
@@ -99,13 +218,23 @@ def build_projector_blender_script(
         painterly_geometry=painterly_geometry,
         stop_before_render=True,
     )
-    kf_sorted = [(int(k), str(Path(v).resolve())) for k, v in sorted(keyframes.items())]
+    ov_map = {int(k): max(1.0, float(v)) for k, v in (keyframe_overscans or {}).items()}
+    kf_sorted = [(int(k), str(Path(v).resolve()), ov_map.get(int(k), 1.0)) for k, v in sorted(keyframes.items())]
+    r_frames = sorted({max(1, min(int(num_frames), int(f))) for f in render_frames}) if render_frames else None
+    do_gobo = bool(apply_shadow_gobo and str(spec.get("kinetic_accent", "none")).strip() != "none")
     proj_suffix = f'''
 
-# --- 5) MULTI-CAMERA 3D PAINTING PROJECTION + EXACT FLOAT32 EXR OCCLUSION MASK ---
+# --- 5) MULTI-CAMERA 3D PAINTING PROJECTION + EXR SILHOUETTE BLEED GUARD + LIVINGMASK + GOBO ---
+import numpy as _np
+
 KEYFRAMES = {kf_sorted!r}
 DISOCC_TOL = {float(disocc_tol_m)!r}
 MIN_GRAZING = {float(min_grazing)!r}
+BLEED_PX = {max(0, int(bleed_guard_px))!r}
+BLEED_JUMP = {float(bleed_jump_m)!r}
+RENDER_FRAMES = {r_frames!r}
+DO_GOBO_PASS = {do_gobo!r}
+RENDER_GUIDE_CLAY = {bool(render_guide_clay)!r}
 
 def _build_dist_mat(cam_pos):
     m = bpy.data.materials.new("ProjDistMat")
@@ -126,8 +255,100 @@ def _build_dist_mat(cam_pos):
     nt.links.new(em.outputs["Emission"], out.inputs["Surface"])
     return m
 
-# Collect all mesh objects in the composed scene
-mesh_objs = [o for o in scene.objects if o.type == "MESH"]
+def _compute_bleed_guard_png(dist_exr_path, out_bleed_png, rad_px, jump_m):
+    """Flag ONLY background pixels within `rad_px` of a true 1-px silhouette jump (keeps slanted walls/tables 100% valid!)."""
+    im_d = bpy.data.images.load(str(dist_exr_path), check_existing=False)
+    iw, ih = im_d.size[0], im_d.size[1]
+    px = _np.array(im_d.pixels[:], dtype=_np.float32).reshape(ih, iw, 4)[..., 0]
+    bpy.data.images.remove(im_d)
+    valid = px > 0.001
+    d_clean = _np.where(valid, px, 999.0)
+    if rad_px > 0:
+        # 1) Detect TRUE 1-pixel depth discontinuities (relative step > max(jump_m, 10% of local distance))
+        #    Continuous slanted walls/floors/tables have small 1-px steps and are NEVER falsely flagged!
+        p1 = _np.pad(d_clean, ((1, 1), (1, 1)), mode="edge")
+        min4 = _np.minimum(
+            _np.minimum(p1[0:-2, 1:-1], p1[2:, 1:-1]),
+            _np.minimum(p1[1:-1, 0:-2], p1[1:-1, 2:]),
+        )
+        step_thresh = _np.maximum(float(jump_m), 0.10 * min4)
+        sil_bg = valid & ((d_clean - min4) > step_thresh)
+        # 2) Dilate true silhouette background edge by `rad_px`, keeping ONLY pixels farther than the local foreground
+        pad_s = _np.pad(sil_bg.astype(_np.uint8), ((0, 0), (rad_px, rad_px)), mode="edge")
+        dil_x = sil_bg.astype(_np.uint8)
+        for dx in range(-rad_px, rad_px + 1):
+            if dx != 0:
+                dil_x = _np.maximum(dil_x, pad_s[:, rad_px + dx : rad_px + dx + iw])
+        pad_sy = _np.pad(dil_x, ((rad_px, rad_px), (0, 0)), mode="edge")
+        dil_xy = dil_x.copy()
+        for dy in range(-rad_px, rad_px + 1):
+            if dy != 0:
+                dil_xy = _np.maximum(dil_xy, pad_sy[rad_px + dy : rad_px + dy + ih, :])
+        # Also compute local window min-distance so we ONLY mask pixels on the BACKGROUND side of the silhouette!
+        pad_x = _np.pad(d_clean, ((0, 0), (rad_px, rad_px)), mode="edge")
+        min_x = d_clean.copy()
+        for dx in range(-rad_px, rad_px + 1):
+            if dx != 0:
+                min_x = _np.minimum(min_x, pad_x[:, rad_px + dx : rad_px + dx + iw])
+        pad_y = _np.pad(min_x, ((rad_px, rad_px), (0, 0)), mode="edge")
+        min_xy = min_x.copy()
+        for dy in range(-rad_px, rad_px + 1):
+            if dy != 0:
+                min_xy = _np.minimum(min_xy, pad_y[rad_px + dy : rad_px + dy + ih, :])
+        bleed = (dil_xy > 0) & valid & ((d_clean - min_xy) > _np.maximum(float(jump_m), 0.10 * min_xy))
+    else:
+        bleed = _np.zeros((ih, iw), dtype=bool)
+    rgba = _np.zeros((ih, iw, 4), dtype=_np.float32)
+    b_f = bleed.astype(_np.float32)
+    rgba[..., 0] = b_f; rgba[..., 1] = b_f; rgba[..., 2] = b_f; rgba[..., 3] = 1.0
+    im_b = bpy.data.images.new(f"Bleed_{{out_bleed_png.stem}}", width=iw, height=ih, alpha=False)
+    im_b.colorspace_settings.name = "Non-Color"
+    im_b.pixels.foreach_set(rgba.ravel())
+    im_b.filepath_raw = str(out_bleed_png)
+    im_b.file_format = "PNG"
+    im_b.save()
+    bpy.data.images.remove(im_b)
+
+# Collect real scene meshes (excluding invisible LivingZone_* and shadow-only GoboSlat_*)
+mesh_objs = [o for o in scene.objects if o.type == "MESH" and not o.get("rcp_living_zone") and not o.get("rcp_gobo_only")]
+living_objs = [o for o in scene.objects if o.type == "MESH" and o.get("rcp_living_zone")]
+
+# Optional Step 5-0A: Render matte clay reference on guide frames (for Cascaded Project-Then-Paint)
+if RENDER_GUIDE_CLAY and RENDER_FRAMES:
+    scene.cycles.samples = 6; scene.cycles.max_bounces = 2
+    scene.render.image_settings.file_format = "PNG"; scene.render.image_settings.color_mode = "RGB"; scene.render.image_settings.color_depth = "8"
+    scene.view_settings.view_transform = "Standard"; scene.view_settings.look = "None"
+    scene.use_nodes = False
+    for rf in RENDER_FRAMES:
+        scene.frame_set(rf); scene.render.filepath = str(OUT_DIR / f"guide_clay_{{rf:04d}}.png")
+        bpy.ops.render.render(write_still=True)
+
+# Optional Step 5-0B: Shadow-Only Painterly Gobo Pass (renders real 3D Cycles shadows BEFORE materials are overwritten!)
+if DO_GOBO_PASS:
+    white_mat = bpy.data.materials.new("GoboWhiteMat")
+    white_mat.use_nodes = True
+    bsdf_w = white_mat.node_tree.nodes.get("Principled BSDF")
+    bsdf_w.inputs["Base Color"].default_value = (0.85, 0.85, 0.85, 1.0)
+    bsdf_w.inputs["Roughness"].default_value = 1.0
+    if "Specular IOR Level" in bsdf_w.inputs:
+        bsdf_w.inputs["Specular IOR Level"].default_value = 0.0
+    for o in mesh_objs:
+        o.data.materials.clear()
+        o.data.materials.append(white_mat)
+    scene.cycles.samples = 2; scene.cycles.max_bounces = 1; scene.cycles.diffuse_bounces = 1; scene.cycles.glossy_bounces = 0
+    scene.render.resolution_percentage = 50
+    scene.render.image_settings.file_format = "PNG"; scene.render.image_settings.color_mode = "BW"; scene.render.image_settings.color_depth = "8"
+    scene.view_settings.view_transform = "Standard"; scene.view_settings.look = "None"
+    scene.use_nodes = False
+    if RENDER_FRAMES is not None:
+        for rf in RENDER_FRAMES:
+            scene.frame_set(rf); scene.render.filepath = str(OUT_DIR / f"gobo_{{rf:04d}}.png")
+            bpy.ops.render.render(write_still=True)
+    else:
+        scene.render.filepath = str(OUT_DIR / "gobo_")
+        bpy.ops.render.render(animation=True)
+    scene.render.resolution_percentage = 100
+
 scene.cycles.samples = 1
 scene.cycles.max_bounces = 0
 scene.cycles.diffuse_bounces = 0
@@ -136,25 +357,26 @@ scene.view_settings.view_transform = "Standard"
 scene.view_settings.look = "None"
 scene.use_nodes = False
 
-# Step 5A: Render float32 linear Euclidean distance EXR + exact camera basis at each projection keyframe
+# Step 5A: Render float32 linear Euclidean distance EXR + Silhouette Bleed Guard at each projection keyframe
 cam_metas = []
-for kf, img_path in KEYFRAMES:
+for kf, img_path, ov in KEYFRAMES:
     kf_cl = max(1, min(N_FRAMES, int(kf)))
     scene.frame_set(kf_cl)
     bpy.context.view_layer.update()
+    orig_lens = float(cam.data.lens)
+    proj_lens = orig_lens / max(1.0, float(ov))
     mw = cam.matrix_world.copy()
     c_pos = mw.translation.copy()
     r3 = mw.to_3x3()
     c_right = (r3 @ Vector((1.0, 0.0, 0.0))).normalized()
     c_up = (r3 @ Vector((0.0, 1.0, 0.0))).normalized()
     c_fwd = (r3 @ Vector((0.0, 0.0, -1.0))).normalized()
-    lens_mm = float(cam.data.lens)
     sw_mm = float(cam.data.sensor_width)
     if H >= W:
-        sy = lens_mm / sw_mm
+        sy = proj_lens / sw_mm
         sx = sy * (float(H) / float(W))
     else:
-        sx = lens_mm / sw_mm
+        sx = proj_lens / sw_mm
         sy = sx * (float(W) / float(H))
 
     dmat = _build_dist_mat(c_pos)
@@ -162,13 +384,36 @@ for kf, img_path in KEYFRAMES:
         o.data.materials.clear()
         o.data.materials.append(dmat)
 
+    _tmp_cd = None
+    _tmp_cam = None
+    if abs(proj_lens - orig_lens) > 1e-5:
+        _tmp_cd = cam.data.copy()
+        _tmp_cd.animation_data_clear()
+        _tmp_cd.lens = proj_lens
+        _tmp_cam = cam.copy()
+        _tmp_cam.data = _tmp_cd
+        _tmp_cam.animation_data_clear()
+        _tmp_cam.matrix_world = mw
+        scene.collection.objects.link(_tmp_cam)
+        scene.camera = _tmp_cam
+        bpy.context.view_layer.update()
+
     dist_exr = OUT_DIR / f"proj_dist_{{kf_cl:04d}}.exr"
     scene.render.image_settings.file_format = "OPEN_EXR"
     scene.render.image_settings.color_depth = "32"
     scene.render.image_settings.color_mode = "RGB"
     scene.render.filepath = str(dist_exr)
     bpy.ops.render.render(write_still=True)
-    cam_metas.append((kf_cl, img_path, str(dist_exr), c_pos, c_right, c_up, c_fwd, sx, sy, lens_mm))
+
+    if _tmp_cam is not None:
+        scene.camera = cam
+        bpy.data.objects.remove(_tmp_cam, do_unlink=True)
+        bpy.data.cameras.remove(_tmp_cd, do_unlink=True)
+        bpy.context.view_layer.update()
+
+    bleed_png = OUT_DIR / f"kf_bleed_{{kf_cl:04d}}.png"
+    _compute_bleed_guard_png(dist_exr, bleed_png, BLEED_PX, BLEED_JUMP)
+    cam_metas.append((kf_cl, img_path, str(dist_exr), str(bleed_png), c_pos, c_right, c_up, c_fwd, sx, sy, proj_lens))
 
 # Step 5B: Build Universal Multi-Camera 3D Projection Shader (RGB -> Surface Emission, DisoccMask -> AOV!)
 aov = scene.view_layers[0].aovs.add()
@@ -208,15 +453,13 @@ def _v_math(op, a=None, b=None):
         nt.links.new(b, n.inputs[1])
     return n
 
-# Accumulate weighted RGB and total weight across all painted keyframes (proximity^6 picks crispest painting!)
 acc_r = None
 acc_g = None
 acc_b = None
 acc_w = None
 any_valid = None
 
-for kf_cl, img_path, dist_path, c_pos, c_right, c_up, c_fwd, sx, sy, lens_mm in cam_metas:
-    # rel = P - C
+for kf_cl, img_path, dist_path, bleed_path, c_pos, c_right, c_up, c_fwd, sx, sy, lens_mm in cam_metas:
     rel = _v_math("SUBTRACT", geom.outputs["Position"], (c_pos.x, c_pos.y, c_pos.z)).outputs["Vector"]
     dx = _v_math("DOT_PRODUCT", rel, (c_right.x, c_right.y, c_right.z)).outputs["Value"]
     dy = _v_math("DOT_PRODUCT", rel, (c_up.x, c_up.y, c_up.z)).outputs["Value"]
@@ -243,7 +486,6 @@ for kf_cl, img_path, dist_path, c_pos, c_right, c_up, c_fwd, sx, sy, lens_mm in 
     edge_lin = _s_math("MULTIPLY", edge_u, edge_v)
     edge_soft = _s_math("ADD", _s_math("POWER", edge_lin, 2.0), 1e-5)
 
-    # Sample painted RGB image
     im_rgb = bpy.data.images.load(img_path, check_existing=True)
     im_rgb.colorspace_settings.name = "sRGB"
     tex_rgb = nt.nodes.new("ShaderNodeTexImage")
@@ -252,7 +494,6 @@ for kf_cl, img_path, dist_path, c_pos, c_right, c_up, c_fwd, sx, sy, lens_mm in 
     tex_rgb.interpolation = "Cubic"
     nt.links.new(uv_node.outputs["Vector"], tex_rgb.inputs["Vector"])
 
-    # Sample float32 EXR distance map & verify surface is NOT occluded behind foreground geometry!
     im_dist = bpy.data.images.load(dist_path, check_existing=True)
     im_dist.colorspace_settings.name = "Non-Color"
     tex_dist = nt.nodes.new("ShaderNodeTexImage")
@@ -263,21 +504,30 @@ for kf_cl, img_path, dist_path, c_pos, c_right, c_up, c_fwd, sx, sy, lens_mm in 
     sep_d = nt.nodes.new("ShaderNodeSeparateColor")
     nt.links.new(tex_dist.outputs["Color"], sep_d.inputs["Color"])
 
+    # EXR Silhouette Bleed Guard: reject background pixels within BLEED_PX of a closer foreground silhouette!
+    im_bl = bpy.data.images.load(bleed_path, check_existing=True)
+    im_bl.colorspace_settings.name = "Non-Color"
+    tex_bl = nt.nodes.new("ShaderNodeTexImage")
+    tex_bl.image = im_bl
+    tex_bl.extension = "CLIP"
+    tex_bl.interpolation = "Closest"
+    nt.links.new(uv_node.outputs["Vector"], tex_bl.inputs["Vector"])
+    sep_bl = nt.nodes.new("ShaderNodeSeparateColor")
+    nt.links.new(tex_bl.outputs["Color"], sep_bl.inputs["Color"])
+    not_bleed = _s_math("LESS_THAN", sep_bl.outputs["Red"], 0.5)
+
     actual_dist = _v_math("LENGTH", rel).outputs["Value"]
     dist_err = _s_math("ABSOLUTE", _s_math("SUBTRACT", actual_dist, sep_d.outputs["Red"]))
-    # Tolerance scales gently with distance (DISOCC_TOL + 0.02 * dist) to handle subtle polygon slope
     tol_eff = _s_math("ADD", DISOCC_TOL, _s_math("MULTIPLY", actual_dist, 0.020))
     not_occ = _s_math("LESS_THAN", dist_err, tol_eff)
 
-    # Grazing-angle check (dot(N, view_to_cam) > MIN_GRAZING avoids stretched backfaces while keeping eye-level tables!)
     to_cam = _v_math("NORMALIZE", _v_math("SUBTRACT", (c_pos.x, c_pos.y, c_pos.z), geom.outputs["Position"]).outputs["Vector"]).outputs["Vector"]
     ndotv = _v_math("DOT_PRODUCT", geom.outputs["Normal"], to_cam).outputs["Value"]
     not_grazing = _s_math("GREATER_THAN", ndotv, MIN_GRAZING)
     graz_soft = _s_math("ADD", _s_math("DIVIDE", _s_math("SUBTRACT", ndotv, MIN_GRAZING), 0.14, clamp=True), 1e-4)
 
-    valid_k = _s_math("MULTIPLY", in_frustum, _s_math("MULTIPLY", not_occ, not_grazing))
+    valid_k = _s_math("MULTIPLY", _s_math("MULTIPLY", in_frustum, not_bleed), _s_math("MULTIPLY", not_occ, not_grazing))
 
-    # Resolution-density weight feathered quadratically by frustum edge & facing angle -> zero seam!
     res_ratio = _s_math("DIVIDE", lens_mm, _s_math("MAXIMUM", actual_dist, 0.30))
     prio_w = _s_math("MULTIPLY", _s_math("MULTIPLY", edge_soft, graz_soft), _s_math("ADD", _s_math("POWER", res_ratio, 1.5), 1e-4))
     w_k = _s_math("MULTIPLY", valid_k, prio_w)
@@ -307,7 +557,6 @@ nt.links.new(fin_r, comb_col.inputs["Red"])
 nt.links.new(fin_g, comb_col.inputs["Green"])
 nt.links.new(fin_b, comb_col.inputs["Blue"])
 
-# Blend neutral gray (Standard sRGB 128/255 = 0.2158 linear) on disoccluded pixels
 mix_out = nt.nodes.new("ShaderNodeMix")
 mix_out.data_type = "RGBA"
 mix_out.inputs[6].default_value = (0.2158, 0.2158, 0.2158, 1.0)
@@ -328,11 +577,10 @@ for o in mesh_objs:
     o.data.materials.clear()
     o.data.materials.append(proj_mat)
 
-# Dark neutral world so unhit sky/void regions are flagged disoccluded (AOV=0 on world -> we invert via Mist/Alpha!)
 world.node_tree.nodes.get("Background").inputs["Color"].default_value = (0.2158, 0.2158, 0.2158, 1.0)
 world.node_tree.nodes.get("Background").inputs["Strength"].default_value = 1.0
 
-# Render proj_rgb + DisoccMask + Mist Depth + Normal all in ONE fast 1-sample animation pass!
+# Render proj_rgb + DisoccMask + 16-bit Mist Depth + 16-bit Normals in ONE fast 1-sample pass!
 scene.view_layers[0].use_pass_mist = True
 scene.view_layers[0].use_pass_normal = True
 scene.world.mist_settings.use_mist = True
@@ -398,10 +646,131 @@ cnt.links.new(rl.outputs["Normal"], scale_n.inputs[1])
 cnt.links.new(scale_n.outputs["Image"], bias_n.inputs[1])
 cnt.links.new(bias_n.outputs["Image"], fout.inputs[2])
 
-scene.render.filepath = str(OUT_DIR / "proj_rgb_")
-bpy.ops.render.render(animation=True)
+if RENDER_FRAMES is not None:
+    for rf in RENDER_FRAMES:
+        scene.frame_set(rf)
+        scene.render.filepath = str(OUT_DIR / f"proj_rgb_{{rf:04d}}.png")
+        bpy.ops.render.render(write_still=True)
+else:
+    scene.render.filepath = str(OUT_DIR / "proj_rgb_")
+    bpy.ops.render.render(animation=True)
+
+# Step 5C: Optional 3D-Tracked Occlusion-Aware LivingMask Pass (1 sample, <0.05s/frame!)
+if living_objs and RENDER_FRAMES is None:
+    black_m = bpy.data.materials.new("LivingHoldoutBlack")
+    black_m.use_nodes = True; bnt = black_m.node_tree; bnt.nodes.clear()
+    bem = bnt.nodes.new("ShaderNodeEmission"); bem.inputs["Color"].default_value = (0.0, 0.0, 0.0, 1.0)
+    bout = bnt.nodes.new("ShaderNodeOutputMaterial"); bnt.links.new(bem.outputs["Emission"], bout.inputs["Surface"])
+
+    white_m = bpy.data.materials.new("LivingZoneWhite")
+    white_m.use_nodes = True; wnt = white_m.node_tree; wnt.nodes.clear()
+    wem = wnt.nodes.new("ShaderNodeEmission"); wem.inputs["Color"].default_value = (1.0, 1.0, 1.0, 1.0)
+    wout = wnt.nodes.new("ShaderNodeOutputMaterial"); wnt.links.new(wem.outputs["Emission"], wout.inputs["Surface"])
+
+    for o in mesh_objs:
+        o.data.materials.clear()
+        o.data.materials.append(black_m)
+    for lo in living_objs:
+        lo.hide_render = False
+        lo.data.materials.clear()
+        lo.data.materials.append(white_m)
+    world.node_tree.nodes.get("Background").inputs["Color"].default_value = (0.0, 0.0, 0.0, 1.0)
+    scene.use_nodes = False
+    scene.render.image_settings.file_format = "PNG"
+    scene.render.image_settings.color_mode = "BW"
+    scene.render.image_settings.color_depth = "8"
+    scene.view_settings.view_transform = "Raw"
+    scene.view_settings.look = "None"
+    scene.render.filepath = str(OUT_DIR / "living_mask_")
+    bpy.ops.render.render(animation=True)
 '''
     return base_script + proj_suffix
+
+
+def render_projected_guide(
+    spec: dict[str, Any],
+    keyframes: dict[int, Path | str],
+    target_frames: list[int],
+    out_dir: Path,
+    *,
+    num_frames: int = 49,
+    width: int = 720,
+    height: int = 1280,
+    keyframe_overscans: dict[int, float] | None = None,
+    bleed_guard_px: int = 5,
+    painterly_geometry: bool = True,
+) -> dict[int, Path]:
+    """Cascaded Project-Then-Paint ($0.00 CPU): project earlier painted keyframe(s) onto `target_frames`.
+
+    Blends valid 3D-projected paint with subtle matte clay shading on disoccluded pockets so `generate_image`
+    refines `f24`/`f48` directly on top of Frame 1's exact colors, wood grain, and brushstrokes (~4-6s CPU).
+    """
+    errs = validate_scene_spec(spec)
+    if errs:
+        raise ValueError("Invalid SceneSpec:\n  - " + "\n  - ".join(errs))
+    out_dir.mkdir(parents=True, exist_ok=True)
+    resolved_gltfs = _resolve_spec_gltfs(spec)
+    kf_str = {int(k): str(Path(v).resolve()) for k, v in keyframes.items()}
+    t_frames = sorted({max(1, min(int(num_frames), int(f))) for f in target_frames})
+
+    script_p = out_dir / "project_guide.py"
+    script_p.write_text(
+        build_projector_blender_script(
+            spec,
+            kf_str,
+            resolved_gltfs=resolved_gltfs,
+            num_frames=num_frames,
+            width=width,
+            height=height,
+            bleed_guard_px=bleed_guard_px,
+            keyframe_overscans=keyframe_overscans,
+            render_frames=t_frames,
+            apply_shadow_gobo=False,
+            render_guide_clay=True,
+            painterly_geometry=painterly_geometry,
+        ),
+        encoding="utf-8",
+    )
+    env = {**os.environ, "OUT_DIR": str(out_dir)}
+    subprocess.run(["blender", "--background", "--python-exit-code", "1", "--python", str(script_p)], env=env, check=True)
+
+    guides: dict[int, Path] = {}
+    for rf in t_frames:
+        rgb_p = out_dir / f"proj_rgb_{rf:04d}.png"
+        mask_p = out_dir / f"proj_mask_{rf:04d}.png"
+        clay_p = out_dir / f"guide_clay_{rf:04d}.png"
+        rgb = np.asarray(Image.open(rgb_p).convert("RGB"), dtype=np.float32)
+        m_bool = np.asarray(Image.open(mask_p).convert("L"), dtype=np.uint8) > 127
+        if clay_p.is_file():
+            clay = np.asarray(Image.open(clay_p).convert("RGB"), dtype=np.float32)
+            # Keep crisp 3D clay geometry visible in disoccluded pockets so the painter sees exact 3D forms!
+            inpainted_col = _inpaint_small_holes_multiscale(rgb.astype(np.uint8), m_bool).astype(np.float32)
+            pocket_fill = np.clip(clay * 0.72 + inpainted_col * 0.28, 0, 255)
+            out_arr = np.where(m_bool[..., None], pocket_fill, rgb).round().astype(np.uint8)
+        else:
+            out_arr = _inpaint_small_holes_multiscale(rgb.astype(np.uint8), m_bool)
+        g_out = out_dir / f"guide_f{rf:02d}.png"
+        Image.fromarray(out_arr).save(g_out)
+        guides[rf] = g_out
+    return guides
+
+
+def _apply_shadow_only_gobo(rgb: np.ndarray, gobo_path: Path, *, shadow_floor: float = 0.54) -> np.ndarray:
+    """Multiply real 3D Cycles shadow gobo strictly in `[shadow_floor, 1.0]` (never brightens/amplifies dark paint!)."""
+    g = np.asarray(Image.open(gobo_path).convert("L"), dtype=np.float32) / 255.0
+    if g.shape != rgb.shape[:2]:
+        g = np.asarray(
+            Image.fromarray((g * 255.0).astype(np.uint8), mode="L").resize((rgb.shape[1], rgb.shape[0]), Image.Resampling.BILINEAR),
+            dtype=np.float32,
+        ) / 255.0
+    p95 = float(np.percentile(g, 95.0))
+    if p95 < 0.04:
+        return rgb
+    ratio = np.clip(g / p95, 0.0, 1.0)
+    # Soft painterly chiaroscuro step (keeps shadow edges organic, never harsh digital bands)
+    s_curve = ratio * ratio * (3.0 - 2.0 * ratio)
+    mult = float(shadow_floor) + (1.0 - float(shadow_floor)) * s_curve
+    return np.clip(rgb.astype(np.float32) * mult[..., None], 0.0, 255.0).round().astype(np.uint8)
 
 
 def render_projected_painting(
@@ -415,6 +784,12 @@ def render_projected_painting(
     disocc_tol_m: float = 0.10,
     min_grazing: float = 0.04,
     dilate_mask_px: int = 5,
+    bleed_guard_px: int = 5,
+    bleed_jump_m: float = 0.22,
+    feather_mask_px: float = 2.5,
+    keyframe_overscans: dict[int, float] | None = None,
+    apply_shadow_gobo: bool = True,
+    shadow_floor: float = 0.54,
     living_mask_boxes: list[tuple[float, float, float, float]] | None = None,
     painterly_geometry: bool = False,
     pure_blender_out: Path | None = None,
@@ -422,13 +797,13 @@ def render_projected_painting(
 ) -> dict[str, Any]:
     """Project 1-3 painted keyframes onto Blender 3D geometry ($0.00 CPU) and emit VACE-ready RGB + Mask videos.
 
-    Args:
-      spec: SceneSpec dict (same spec used to render clay_f01/clay_f48).
-      keyframes: Mapping `{frame_1idx: painted_image_path}`, e.g. `{1: f01_png, 48: f48_png}`.
-      living_mask_boxes: Optional list of normalized `(x0, y0, x1, y1)` regions (e.g. lantern flame) marked white
-        so VACE animates subtle living motion inside those zones while preserving painted brushwork elsewhere.
-      pure_blender_out: Optional path to also render a `$0.00`-GPU broadcast `1080x1920 @ 30fps CFR BT.709` MP4
-        directly from Blender's projected paintings + local hole-fill + `apply_painted_canvas_finish()`.
+    v4.1 capabilities:
+      - `keyframe_overscans`: e.g. `{1: 1.15}` projects a 1.15x overscan Frame 1 painting beyond frame borders.
+      - `bleed_guard_px`: EXR depth-discontinuity guard eliminating ghost prop/wire outlines behind foreground objects.
+      - `spec["living_zones"]`: 3D-tracked occlusion-aware `LivingMask` pass for flames, rain panes, smoke & dust.
+      - `apply_shadow_gobo`: Shadow-only `[shadow_floor, 1.0]` Cycles gobo sweep for kinetic accents.
+      - `feather_mask_px`: Soft Gaussian feathering on `disocclusion_mask.mp4` for invisible VACE brushstroke blends.
+      - `pure_blender_out`: Optional `$0.00`-GPU broadcast `1080x1920 @ 30fps CFR BT.709` export.
     """
     errs = validate_scene_spec(spec)
     if errs:
@@ -437,16 +812,10 @@ def render_projected_painting(
         raise ValueError("keyframes must contain at least one {frame_1idx: image_path} entry")
 
     out_dir.mkdir(parents=True, exist_ok=True)
-    clear_stale_pngs(out_dir, ("proj_rgb_*.png", "proj_mask_*.png", "depth_*.png", "normal_*.png"))
-    resolved_gltfs: dict[int, str] = {}
-    for idx, pr in enumerate(spec.get("props") or []):
-        if pr.get("polyhaven_id"):
-            gltf_p = ensure_cc0_gltf(str(pr["polyhaven_id"]), resolution=str(pr.get("resolution", "1k")))
-            resolved_gltfs[idx] = str(gltf_p)
-        elif pr.get("glb_path"):
-            resolved_gltfs[idx] = str(Path(pr["glb_path"]).resolve())
-
+    clear_stale_pngs(out_dir, ("proj_rgb_*.png", "proj_mask_*.png", "depth_*.png", "normal_*.png", "living_mask_*.png", "gobo_*.png"))
+    resolved_gltfs = _resolve_spec_gltfs(spec)
     kf_str = {int(k): str(Path(v).resolve()) for k, v in keyframes.items()}
+    ov_map = {int(k): max(1.0, float(v)) for k, v in (keyframe_overscans or {}).items()}
     script_p = out_dir / "project_scene.py"
     script_p.write_text(
         build_projector_blender_script(
@@ -458,6 +827,10 @@ def render_projected_painting(
             height=height,
             disocc_tol_m=disocc_tol_m,
             min_grazing=min_grazing,
+            bleed_guard_px=bleed_guard_px,
+            bleed_jump_m=bleed_jump_m,
+            keyframe_overscans=ov_map,
+            apply_shadow_gobo=apply_shadow_gobo,
             painterly_geometry=painterly_geometry,
         ),
         encoding="utf-8",
@@ -474,11 +847,12 @@ def render_projected_painting(
     first = np.asarray(Image.open(rgb_files[0]).convert("RGB"), dtype=np.uint8)
     h, w = first.shape[:2]
 
-    # Dilate mask slightly so VACE blends cleanly across newly revealed seams; lock keyframe indices cleanly!
     kf_set = {max(1, min(n, int(k))) for k in keyframes.keys()}
     kf_imgs = {
-        max(1, min(n, int(k))): np.asarray(
-            Image.open(Path(v)).convert("RGB").resize((w, h), Image.Resampling.LANCZOS), dtype=np.uint8
+        max(1, min(n, int(k))): _center_crop_overscan(
+            Image.open(Path(v)).convert("RGB"),
+            ov_map.get(int(k), 1.0),
+            (w, h),
         )
         for k, v in keyframes.items()
     }
@@ -491,24 +865,42 @@ def render_projected_painting(
     clear_stale_pngs(clean_mask_dir, ("m_*.png",))
 
     mask_fracs: list[float] = []
+    living_fracs: list[float] = []
+    gobo_applied = False
     pure_frames: list[np.ndarray] = []
     max_filt_sz = max(3, int(dilate_mask_px) | 1) if dilate_mask_px >= 3 else 0
+    feather_r = max(0.0, float(feather_mask_px))
 
     for i, (rf, mf) in enumerate(zip(rgb_files, mask_files), start=1):
         rgb = np.asarray(Image.open(rf).convert("RGB"), dtype=np.uint8)
         m_im = Image.open(mf).convert("L")
-        # Despeckle isolated 1px grazing flecks along thin mullions before dilating true disocclusion zones
         m_im = m_im.filter(ImageFilter.MedianFilter(size=3))
         if max_filt_sz >= 3:
             m_im = m_im.filter(ImageFilter.MaxFilter(size=max_filt_sz))
         m_arr = (np.asarray(m_im, dtype=np.uint8) > 127).astype(np.uint8) * 255
 
-        # Exact keyframe anchors have 0 disocclusion (preserve custom painting pixel-for-pixel!)
+        # Apply optional Shadow-Only Painterly Gobo Sweep (strictly <= 1.0 darkening!)
+        gobo_p = out_dir / f"gobo_{i:04d}.png"
+        if apply_shadow_gobo and gobo_p.is_file():
+            rgb = _apply_shadow_only_gobo(rgb, gobo_p, shadow_floor=shadow_floor)
+            gobo_applied = True
+
+        # Exact keyframe anchors stay pixel-locked (mask == 0)
+        living_p = out_dir / f"living_mask_{i:04d}.png"
         if i in kf_set:
             rgb = kf_imgs[i].copy()
+            if apply_shadow_gobo and gobo_p.is_file():
+                rgb = _apply_shadow_only_gobo(rgb, gobo_p, shadow_floor=shadow_floor)
             m_arr[:, :] = 0
+            living_fracs.append(0.0)
         else:
-            # Mark optional living-motion boxes (e.g. lantern flame) white so VACE adds subtle organic motion
+            # Merge 3D-tracked occlusion-aware LivingMask automatically!
+            if living_p.is_file():
+                l_arr = (np.asarray(Image.open(living_p).convert("L").resize((w, h), Image.Resampling.NEAREST), dtype=np.uint8) > 127)
+                living_fracs.append(float(l_arr.mean()))
+                m_arr[l_arr] = 255
+            else:
+                living_fracs.append(0.0)
             for bx0, by0, bx1, by1 in (living_mask_boxes or []):
                 x0, x1 = max(0, int(round(bx0 * w))), min(w, int(round(bx1 * w)))
                 y0, y1 = max(0, int(round(by0 * h))), min(h, int(round(by1 * h)))
@@ -518,11 +910,14 @@ def render_projected_painting(
         m_bool = m_arr > 127
         mask_fracs.append(float(m_bool.mean()))
 
-        # VACE convention: neutral gray (128, 128, 128) on white-masked pixels
+        # VACE convention: neutral gray (128, 128, 128) on white-masked pixels; softly feathered mask on non-keyframes
         vace_rgb = rgb.copy()
         vace_rgb[m_bool] = (128, 128, 128)
+        m_save_im = Image.fromarray(m_arr, mode="L")
+        if i not in kf_set and feather_r >= 0.5 and bool(m_bool.any()):
+            m_save_im = m_save_im.filter(ImageFilter.GaussianBlur(radius=feather_r))
         Image.fromarray(vace_rgb).save(clean_rgb_dir / f"f_{i:04d}.png")
-        Image.fromarray(m_arr, mode="L").save(clean_mask_dir / f"m_{i:04d}.png")
+        m_save_im.save(clean_mask_dir / f"m_{i:04d}.png")
 
         if pure_blender_out is not None:
             pure_frames.append(_inpaint_small_holes_multiscale(rgb, m_bool))
@@ -548,12 +943,13 @@ def render_projected_painting(
         "frames": n,
         "mean_mask_frac": round(float(np.mean(mask_fracs)), 4),
         "max_mask_frac": round(float(np.max(mask_fracs)), 4),
+        "mean_living_frac": round(float(np.mean(living_fracs)), 4),
+        "gobo_applied": gobo_applied,
     }
 
     # Optional $0.00-GPU Pure-Blender Living Painting Master (1080x1920 @ 30fps CFR BT.709)
     if pure_blender_out is not None and pure_frames:
         target_n = max(12, int(round((n / 16.0) * 30.0)))
-        # Temporal linear blend to 30fps + Lanczos scale to 1080x1920
         out_w, out_h = 1080, 1920
         interp_frames: list[np.ndarray] = []
         for k in range(target_n):

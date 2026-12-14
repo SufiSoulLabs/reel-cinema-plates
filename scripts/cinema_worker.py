@@ -451,8 +451,12 @@ def shot_sha256(shot: dict[str, Any], asset_hashes: list[str]) -> str:
         "frames": int(shot.get("frames", default_frames_for_mode(mode))),
         "out_frames": shot.get("out_frames"),
         "seed": int(shot.get("seed", 42)),
+        "keyframe_overscans": shot.get("keyframe_overscans"),
+        "bleed_guard_px": shot.get("bleed_guard_px", 5),
+        "feather_mask_px": shot.get("feather_mask_px", 2.5),
+        "apply_shadow_gobo": bool(shot.get("apply_shadow_gobo", True)),
         "asset_hashes": asset_hashes,
-        "pipeline_ver": "rcp-v4.0.1-16bit-painted-finish",
+        "pipeline_ver": "rcp-v4.1-alive-3d-painting",
     }
     return hashlib.sha256(json.dumps(payload, sort_keys=True).encode("utf-8")).hexdigest()
 
@@ -476,18 +480,22 @@ class CinemaH100Worker:
 
     @modal.enter(snap=True)
     def _snapshot_imports(self) -> None:
-        """Pre-import heavy Python/PyTorch/Diffusers/Spandrel runtime BEFORE Modal takes the CPU memory snapshot."""
+        """Pre-import heavy CUDA-safe Python/PyTorch runtime BEFORE Modal takes the CPU memory snapshot."""
         import imageio.v3  # noqa: F401
         import numpy  # noqa: F401
-        import spandrel  # noqa: F401
         import torch  # noqa: F401
         import torch.nn.functional  # noqa: F401
-        from diffusers import AutoencoderKLWan, WanImageToVideoPipeline, WanVACEPipeline  # noqa: F401
-        from diffusers.schedulers.scheduling_unipc_multistep import UniPCMultistepScheduler  # noqa: F401
         from huggingface_hub import hf_hub_download  # noqa: F401
         from PIL import Image, ImageOps  # noqa: F401
 
         self._snapshotted = True
+
+    @modal.enter(snap=False)
+    def _post_snapshot_gpu_imports(self) -> None:
+        """Import CUDA-probing libraries (diffusers/spandrel) only after restoring onto the live H100 GPU."""
+        import spandrel  # noqa: F401
+        from diffusers import AutoencoderKLWan, WanImageToVideoPipeline, WanVACEPipeline  # noqa: F401
+        from diffusers.schedulers.scheduling_unipc_multistep import UniPCMultistepScheduler  # noqa: F401
 
     @modal.method()
     def render_batch(self, jobs: list[dict[str, Any]]) -> dict[str, Any]:
@@ -1318,7 +1326,8 @@ def _dispatch_modal_batch(
         )
         print(f"[cache] deployed cpu pre-warm: {warm_info}", flush=True)
         return worker_cls().render_batch.remote(pending)
-    except Exception:
+    except Exception as exc:
+        print(f"[modal] deployed CinemaH100Worker fallback ({exc}); running ephemeral app...", flush=True)
         with modal.enable_output(), app.run():
             warm_info = warm_model_cache_cpu.remote(
                 modes_needed, upscalers=upscalers_needed, use_reward_lora=use_reward, use_wan22_refine=use_refine,
@@ -1422,6 +1431,10 @@ def generate_plates(manifest_path: Path, out_dir: Path) -> dict[str, Any]:
                     assert kp is not None and kp.is_file(), f"Missing keyframe image {kf_k}: {kp}"
                     idx0 = resolve_keyframe_indices([kf_k], job["frames"])[0]
                     kf_map[idx0 + 1] = kp  # Blender frames are 1-based
+                ov_map: dict[int, float] = {}
+                for ok, ov in (s.get("keyframe_overscans") or {}).items():
+                    idx0 = resolve_keyframe_indices([ok], job["frames"])[0]
+                    ov_map[idx0 + 1] = float(ov)
                 proj_res = render_projected_painting(
                     s["scene_spec"],
                     kf_map,
@@ -1429,6 +1442,10 @@ def generate_plates(manifest_path: Path, out_dir: Path) -> dict[str, Any]:
                     num_frames=job["frames"],
                     width=720 if job["native_720p"] else 480,
                     height=1280 if job["native_720p"] else 832,
+                    bleed_guard_px=int(s.get("bleed_guard_px", 5)),
+                    feather_mask_px=float(s.get("feather_mask_px", 2.5)),
+                    keyframe_overscans=ov_map or None,
+                    apply_shadow_gobo=bool(s.get("apply_shadow_gobo", True)),
                     living_mask_boxes=s.get("living_mask_boxes"),
                     painterly_geometry=(look == "noir_painted"),
                 )
