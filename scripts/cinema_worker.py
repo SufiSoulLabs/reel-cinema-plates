@@ -1,14 +1,16 @@
 #!/usr/bin/env python3
-"""Standalone Modal H100 Broadcast Cinema Plate Studio v2.0 (1080x1920 @ 30fps CFR BT.709).
+"""Standalone Modal H100 Broadcast Cinema Plate Studio v3.4 (1080x1920 @ 30fps CFR BT.709).
 
-Supports 4 SPDX-clean (Apache-2.0 / MIT / BSD-3-Clause) shot engines in ONE warm H100 boot:
-  1. `i2v_a14b` (Flagship I2V): Wan2.2-I2V-A14B (27B MoE) + LightX2V 4-step high/low LoRAs (~$0.05/shot batched)
-  2. `vace_depth`: Headless Blender 3D camera rig + Dual Hero Refs -> Wan2.1-VACE-14B + LightX2V 6-step (~$0.05/shot)
-  3. `vace_matchcut`: First+Last frame locked seamless match-cut swoop -> Wan2.1-VACE-14B + LightX2V 6-step (~$0.07/shot)
-  4. `i2v` (Lightweight I2V): Wan2.2-TI2V-5B 20-step native 704x1280 @ 24fps (~$0.07/shot)
+Supports 5 SPDX-clean (Apache-2.0 / MIT / BSD-3-Clause / CC0-1.0) shot engines in ONE warm H100 boot:
+  1. `i2v_a14b` (Flagship I2V): Wan2.2-I2V-A14B (27B MoE) + LightX2V 4-step + HPS2.1/MPS Reward LoRAs + PainterI2V
+  2. `vace_depth`: Universal Composable Blender Scene Engine (`scene_spec`) OR Preset Rig + Frame-0 Pixel-Lock
+                   -> Wan2.1-VACE-14B + LightX2V 6-step -> Zero-Weight Wan2.2 Low-Noise Expert 2-step SDEdit Refiner
+  3. `vace_3d_photo`: Single-Photo-to-3D Impossible Camera (`photo_rig`) -> Wan2.1-VACE-14B inpaint -> Wan2.2 Refiner
+  4. `vace_matchcut`: First+Last frame locked seamless match-cut swoop -> Wan2.1-VACE-14B + LightX2V 6-step
+  5. `i2v` (Lightweight I2V): Wan2.2-TI2V-5B 20-step native 704x1280 @ 24fps
 
-All shots finish inside the container via MIT RIFE v4.26 arbitrary-timestep 30fps + BSD RealESRGAN_x2plus 1080x1920.
-SHA-256 cached locally in `<out_dir>/cinema_manifest.json` ($0.00 on cache HIT).
+All hero shots finish inside the container via MIT RIFE v4.26 arbitrary-timestep 30fps + Apache-2.0 FlashVSR+ 1-step RY-DMD
+(native Triton block-sparse) or BSD RealESRGAN_x2plus 1080x1920. SHA-256 cached locally in `<out_dir>/cinema_manifest.json`.
 """
 from __future__ import annotations
 
@@ -35,6 +37,13 @@ ALLOWED_RIGS = frozenset({
     "vertigo_dolly_zoom",
     "cinebot_plunge",
 })
+ALLOWED_PHOTO_RIGS = frozenset({
+    "dolly_push_3d",
+    "parallax_orbit_35",
+    "vertigo_warp_3d",
+    "crane_plunge_3d",
+    "whip_surge_3d",
+})
 
 APP_NAME = "reel-cinema-plates-worker"
 VOLUME_NAME = "blender-vace-model-cache"
@@ -60,7 +69,7 @@ FLASHVSR_PLUS_FILES = (
 RIFE_ZIP_URL = "https://huggingface.co/hzwer/RIFE/resolve/main/RIFEv4.26_0921.zip"
 ESRGAN_URL = "https://github.com/xinntao/Real-ESRGAN/releases/download/v0.2.1/RealESRGAN_x2plus.pth"
 
-ALLOWED_MODES = frozenset({"i2v_a14b", "i2v", "vace_depth", "vace_matchcut"})
+ALLOWED_MODES = frozenset({"i2v_a14b", "i2v", "vace_depth", "vace_matchcut", "vace_3d_photo"})
 ALLOWED_ROLES = frozenset({"framed_plate", "hero_full"})
 ALLOWED_UPSCALERS = frozenset({"flashvsr_plus", "esrgan"})
 DEFAULT_STYLE_SUFFIX = (
@@ -115,6 +124,7 @@ def warm_model_cache_cpu(
     modes: list[str],
     upscalers: list[str] | None = None,
     use_reward_lora: bool = False,
+    use_wan22_refine: bool = False,
 ) -> dict[str, Any]:
     """Download/cache missing HF weights on cheap CPU (~$0.0001/s) using HF Xet before booting H100!"""
     from huggingface_hub import hf_hub_download, snapshot_download
@@ -122,14 +132,16 @@ def warm_model_cache_cpu(
     t0 = time.perf_counter()
     model_cache.reload()
     before = sum(1 for _ in Path(CACHE_MOUNT).rglob("*") if _.is_file()) if Path(CACHE_MOUNT).exists() else 0
-    if "i2v_a14b" in modes:
+    if "i2v_a14b" in modes or use_wan22_refine:
         snapshot_download(repo_id=WAN22_A14B_ID)
-        hf_hub_download(repo_id=LIGHTX2V_A14B_REPO, filename=LIGHTX2V_A14B_HIGH)
         hf_hub_download(repo_id=LIGHTX2V_A14B_REPO, filename=LIGHTX2V_A14B_LOW)
-        if use_reward_lora:
-            hf_hub_download(repo_id=REWARD_LORA_REPO, filename=REWARD_LORA_HIGH)
+        if "i2v_a14b" in modes:
+            hf_hub_download(repo_id=LIGHTX2V_A14B_REPO, filename=LIGHTX2V_A14B_HIGH)
+        if use_reward_lora or use_wan22_refine:
             hf_hub_download(repo_id=REWARD_LORA_REPO, filename=REWARD_LORA_LOW)
-    if any(m in modes for m in ("vace_depth", "vace_matchcut")):
+            if "i2v_a14b" in modes and use_reward_lora:
+                hf_hub_download(repo_id=REWARD_LORA_REPO, filename=REWARD_LORA_HIGH)
+    if any(m in modes for m in ("vace_depth", "vace_matchcut", "vace_3d_photo")):
         snapshot_download(repo_id=VACE_MODEL_ID)
         hf_hub_download(repo_id=LIGHTX2V_VACE_REPO, filename=LIGHTX2V_VACE_FILE)
     if "i2v" in modes:
@@ -146,7 +158,7 @@ def warm_model_cache_cpu(
 def default_frames_for_mode(mode: str) -> int:
     if mode == "vace_matchcut":
         return 33
-    if mode == "vace_depth":
+    if mode in ("vace_depth", "vace_3d_photo"):
         return 65
     if mode == "i2v_a14b":
         return 81  # 5.0s @ 16fps native
@@ -175,17 +187,21 @@ def resolve_steps(shot: dict[str, Any]) -> int:
         return max(4, min(20, int(shot["steps"])))
     if mode == "i2v_a14b":
         return 4
-    if mode in ("vace_depth", "vace_matchcut"):
+    if mode in ("vace_depth", "vace_matchcut", "vace_3d_photo"):
         return 6
     return 20
 
 
 def resolve_conditioning_scale(shot: dict[str, Any]) -> float:
-    """Resolve VACE depth/control conditioning scale (0.85 default on vace_depth kills 3D blockout stiffness)."""
+    """Resolve VACE depth/control conditioning scale (0.85 on vace_depth, 0.92 on vace_3d_photo)."""
     mode = str(shot.get("mode") or "i2v_a14b").strip()
     if shot.get("conditioning_scale") is not None:
         return float(shot["conditioning_scale"])
-    return 0.85 if mode == "vace_depth" else 1.0
+    if mode == "vace_depth":
+        return 0.85
+    if mode == "vace_3d_photo":
+        return 0.92
+    return 1.0
 
 
 def resolve_nag_scale(shot: dict[str, Any]) -> float:
@@ -193,7 +209,7 @@ def resolve_nag_scale(shot: dict[str, Any]) -> float:
     mode = str(shot.get("mode") or "i2v_a14b").strip()
     if shot.get("nag_scale") is not None:
         return float(shot["nag_scale"])
-    return 4.0 if mode in ("vace_depth", "vace_matchcut", "i2v_a14b") else 0.0
+    return 4.0 if mode in ("vace_depth", "vace_matchcut", "vace_3d_photo", "i2v_a14b") else 0.0
 
 
 def resolve_upscaler(shot: dict[str, Any]) -> str:
@@ -202,7 +218,7 @@ def resolve_upscaler(shot: dict[str, Any]) -> str:
         return str(shot["upscaler"]).strip()
     mode = str(shot.get("mode") or "i2v_a14b").strip()
     role = str(shot.get("role") or "framed_plate").strip()
-    if mode in ("vace_depth", "vace_matchcut") or role == "hero_full":
+    if mode in ("vace_depth", "vace_matchcut", "vace_3d_photo") or role == "hero_full":
         return "flashvsr_plus"
     return "esrgan"
 
@@ -221,6 +237,22 @@ def resolve_reward_lora_weight(shot: dict[str, Any]) -> float:
     if shot.get("reward_lora_weight") is not None:
         return float(shot["reward_lora_weight"])
     return 0.35 if mode == "i2v_a14b" else 0.0
+
+
+def resolve_refine_wan22(shot: dict[str, Any]) -> bool:
+    """Resolve zero-weight Wan2.2 Low-Noise Expert (transformer_2 + MPS LoRA) 2-step SDEdit refiner for VACE shots."""
+    if "refine_wan22" in shot and shot["refine_wan22"] is not None:
+        return bool(shot["refine_wan22"])
+    mode = str(shot.get("mode") or "i2v_a14b").strip()
+    role = str(shot.get("role") or "framed_plate").strip()
+    return mode in ("vace_depth", "vace_3d_photo") and role == "hero_full"
+
+
+def resolve_refine_strength(shot: dict[str, Any]) -> float:
+    """Resolve flow-matching starting sigma for the Wan2.2 Low-Noise 2-step refiner (0.28 preserves 3D geometry)."""
+    if shot.get("refine_strength") is not None:
+        return float(shot["refine_strength"])
+    return 0.28
 
 
 def validate_shots(shots: list[dict[str, Any]]) -> list[str]:
@@ -261,13 +293,28 @@ def validate_shots(shots: list[dict[str, Any]]) -> list[str]:
         rw = s.get("reward_lora_weight")
         if rw is not None and (not isinstance(rw, (int, float)) or not (0.0 <= float(rw) <= 1.0)):
             errors.append(f"shots[{i}] ({key}): reward_lora_weight must be in [0.0, 1.0], got {rw!r}")
+        rs = s.get("refine_strength")
+        if rs is not None and (not isinstance(rs, (int, float)) or not (0.12 <= float(rs) <= 0.50)):
+            errors.append(f"shots[{i}] ({key}): refine_strength must be in [0.12, 0.50], got {rs!r}")
         if not str(s.get("prompt") or "").strip():
             errors.append(f"shots[{i}] ({key}): non-empty prompt required")
         rig = s.get("rig")
         if rig and rig not in ALLOWED_RIGS:
             errors.append(f"shots[{i}] ({key}): unknown rig {rig!r}; allowed={sorted(ALLOWED_RIGS)}")
-        if mode == "vace_depth" and not (rig or s.get("depth_mp4")):
-            errors.append(f"shots[{i}] ({key}): mode='vace_depth' requires 'rig' or 'depth_mp4'")
+        photo_rig = s.get("photo_rig")
+        if photo_rig and photo_rig not in ALLOWED_PHOTO_RIGS:
+            errors.append(f"shots[{i}] ({key}): unknown photo_rig {photo_rig!r}; allowed={sorted(ALLOWED_PHOTO_RIGS)}")
+        if s.get("scene_spec") is not None:
+            root = Path(__file__).resolve().parent.parent
+            if str(root) not in sys.path:
+                sys.path.insert(0, str(root))
+            from scripts.scene_composer import validate_scene_spec
+            for se in validate_scene_spec(s["scene_spec"]):
+                errors.append(f"shots[{i}] ({key}): scene_spec: {se}")
+        if mode == "vace_depth" and not (rig or s.get("scene_spec") or s.get("depth_mp4")):
+            errors.append(f"shots[{i}] ({key}): mode='vace_depth' requires 'rig', 'scene_spec', or 'depth_mp4'")
+        if mode == "vace_3d_photo" and not s.get("hero_image"):
+            errors.append(f"shots[{i}] ({key}): mode='vace_3d_photo' requires 'hero_image'")
         if mode == "vace_matchcut" and not (s.get("frame_start") and s.get("frame_end")):
             errors.append(f"shots[{i}] ({key}): mode='vace_matchcut' requires 'frame_start' and 'frame_end'")
         if mode in ("i2v", "i2v_a14b") and not s.get("hero_image"):
@@ -284,6 +331,8 @@ def shot_sha256(shot: dict[str, Any], asset_hashes: list[str]) -> str:
         "prompt": str(shot["prompt"]).strip(),
         "style_suffix": shot.get("style_suffix", DEFAULT_STYLE_SUFFIX),
         "rig": shot.get("rig"),
+        "photo_rig": shot.get("photo_rig"),
+        "scene_spec": shot.get("scene_spec"),
         "native_720p": resolve_native_720p(shot),
         "steps": resolve_steps(shot),
         "conditioning_scale": resolve_conditioning_scale(shot),
@@ -291,12 +340,14 @@ def shot_sha256(shot: dict[str, Any], asset_hashes: list[str]) -> str:
         "upscaler": resolve_upscaler(shot),
         "motion_amplitude": resolve_motion_amplitude(shot),
         "reward_lora_weight": resolve_reward_lora_weight(shot),
+        "refine_wan22": resolve_refine_wan22(shot),
+        "refine_strength": resolve_refine_strength(shot),
         "isolate_ref_bg": bool(shot.get("isolate_ref_bg", False)),
         "frames": int(shot.get("frames", default_frames_for_mode(mode))),
         "out_frames": shot.get("out_frames"),
         "seed": int(shot.get("seed", 42)),
         "asset_hashes": asset_hashes,
-        "pipeline_ver": "rcp-v3.3-flashvsrplus-reward-painter-nag-reshot",
+        "pipeline_ver": "rcp-v3.4-universal-photo3d-wan22refine-flashvsrplus",
     }
     return hashlib.sha256(json.dumps(payload, sort_keys=True).encode("utf-8")).hexdigest()
 
@@ -436,7 +487,7 @@ def render_batch_h100(jobs: list[dict[str, Any]]) -> dict[str, Any]:
 
     raw_clips: dict[str, tuple[list[np.ndarray], float, int | None, bool, str]] = {}
     timings: dict[str, float] = {}
-    vace_jobs = [j for j in jobs if j["mode"] in ("vace_depth", "vace_matchcut")]
+    vace_jobs = [j for j in jobs if j["mode"] in ("vace_depth", "vace_matchcut", "vace_3d_photo")]
     a14b_jobs = [j for j in jobs if j["mode"] == "i2v_a14b"]
     i2v5b_jobs = [j for j in jobs if j["mode"] == "i2v"]
 
@@ -575,7 +626,7 @@ def render_batch_h100(jobs: list[dict[str, Any]]) -> dict[str, Any]:
             for j in vace_jobs:
                 tg = time.perf_counter()
                 w, h = (720, 1280) if j.get("native_720p") else (480, 832)
-                c_scale = float(j.get("conditioning_scale", 0.85 if j["mode"] == "vace_depth" else 1.0))
+                c_scale = float(j.get("conditioning_scale", 0.92 if j["mode"] == "vace_3d_photo" else (0.85 if j["mode"] == "vace_depth" else 1.0)))
                 n_steps = int(j.get("steps") or 6)
                 upscaler = str(j.get("upscaler") or "flashvsr_plus")
                 for p in nag_procs:
@@ -595,6 +646,26 @@ def render_batch_h100(jobs: list[dict[str, Any]]) -> dict[str, Any]:
                         generator=torch.Generator(device="cuda").manual_seed(int(j["seed"])),
                     ).frames[0]
                     raw_clips[j["key"]] = (_to_u8(out), 16.0, int(j.get("out_frames") or 41), True, upscaler)
+                elif j["mode"] == "vace_3d_photo":
+                    wp = tmp / f"{j['key']}_warped.mp4"
+                    mp = tmp / f"{j['key']}_mask.mp4"
+                    wp.write_bytes(j["warped_bytes"])
+                    mp.write_bytes(j["mask_bytes"])
+                    src_w = [Image.fromarray(f).convert("RGB") for f in iio.imiter(str(wp), plugin="FFMPEG")]
+                    src_m = [Image.fromarray(f).convert("L") for f in iio.imiter(str(mp), plugin="FFMPEG")]
+                    n_f = ((min(len(src_w), len(src_m), int(j["frames"])) - 1) // 4) * 4 + 1
+                    idxs = [int(round(i * (len(src_w) - 1) / max(1, n_f - 1))) for i in range(n_f)]
+                    w_frames = [src_w[i].resize((w, h), Image.Resampling.LANCZOS) for i in idxs]
+                    m_frames = [src_m[i].resize((w, h), Image.Resampling.NEAREST) for i in idxs]
+                    hero_ref = ImageOps.fit(Image.open(io.BytesIO(j["hero_bytes"])).convert("RGB"), (w, h), method=Image.Resampling.LANCZOS)
+                    out = pipe(
+                        video=w_frames, mask=m_frames, reference_images=[hero_ref],
+                        prompt=j["prompt"], negative_prompt=DEFAULT_NEG,
+                        height=h, width=w, num_frames=len(w_frames), num_inference_steps=n_steps,
+                        guidance_scale=1.0, conditioning_scale=c_scale,
+                        generator=torch.Generator(device="cuda").manual_seed(int(j["seed"])),
+                    ).frames[0]
+                    raw_clips[j["key"]] = (_to_u8(out), 16.0, j.get("out_frames"), False, upscaler)
                 else:
                     dp = tmp / f"{j['key']}_depth.mp4"
                     dp.write_bytes(j["depth_bytes"])
@@ -602,7 +673,13 @@ def render_batch_h100(jobs: list[dict[str, Any]]) -> dict[str, Any]:
                     n_f = ((min(len(src_f), int(j["frames"])) - 1) // 4) * 4 + 1
                     idxs = [int(round(i * (len(src_f) - 1) / max(1, n_f - 1))) for i in range(n_f)]
                     frames = [src_f[i].resize((w, h), Image.Resampling.LANCZOS) for i in idxs]
-                    refs = [ImageOps.fit(Image.open(io.BytesIO(b)).convert("RGB"), (w, h), method=Image.Resampling.LANCZOS) for b in (j.get("ref_bytes") or [])]
+                    refs: list[Image.Image] = []
+                    if j.get("frame0_bytes"):
+                        refs.append(ImageOps.fit(Image.open(io.BytesIO(j["frame0_bytes"])).convert("RGB"), (w, h), method=Image.Resampling.LANCZOS))
+                    refs.extend(
+                        ImageOps.fit(Image.open(io.BytesIO(b)).convert("RGB"), (w, h), method=Image.Resampling.LANCZOS)
+                        for b in (j.get("ref_bytes") or [])
+                    )
                     kw = dict(
                         video=frames, mask=None, prompt=j["prompt"], negative_prompt=DEFAULT_NEG,
                         height=h, width=w, num_frames=len(frames), num_inference_steps=n_steps,
@@ -614,10 +691,128 @@ def render_batch_h100(jobs: list[dict[str, Any]]) -> dict[str, Any]:
                     raw_clips[j["key"]] = (_to_u8(pipe(**kw).frames[0]), 16.0, j.get("out_frames"), False, upscaler)
                 dt = round(time.perf_counter() - tg, 1)
                 timings[f"gen_{j['key']}_s"] = dt
-                print(f"[vace] {j['key']} ({w}x{h} {n_steps}st cs={c_scale} nag={j.get('nag_scale', 4.0)} up={upscaler}) generated in {dt}s")
+                print(f"[vace] {j['key']} ({j['mode']} {w}x{h} {n_steps}st cs={c_scale} nag={j.get('nag_scale', 4.0)} up={upscaler}) generated in {dt}s")
             del pipe, vae
             gc.collect()
             torch.cuda.empty_cache()
+
+            # 2B) Zero-Weight Wan2.2-I2V-A14B Low-Noise Expert (transformer_2 + MPS LoRA) 2-Step SDEdit Refiner
+            refine_jobs = [j for j in vace_jobs if j.get("refine_wan22") and j["key"] in raw_clips]
+            if refine_jobs:
+                tr_load = time.perf_counter()
+                try:
+                    vae_r = AutoencoderKLWan.from_pretrained(WAN22_A14B_ID, subfolder="vae", torch_dtype=torch.float32)
+                    pipe_r = WanImageToVideoPipeline.from_pretrained(
+                        WAN22_A14B_ID, transformer=None, vae=vae_r, torch_dtype=torch.bfloat16,
+                    )
+                    # Alias transformer -> transformer_2 so diffusers LoRA loader & _install_nag operate on the single 14B low-noise expert without loading transformer_1
+                    pipe_r.transformer = pipe_r.transformer_2
+                    lo_p = hf_hub_download(repo_id=LIGHTX2V_A14B_REPO, filename=LIGHTX2V_A14B_LOW)
+                    pipe_r.load_lora_weights(lo_p, adapter_name="low")
+                    try:
+                        rlo_p = hf_hub_download(repo_id=REWARD_LORA_REPO, filename=REWARD_LORA_LOW)
+                        pipe_r.load_lora_weights(rlo_p, adapter_name="reward_lo")
+                        pipe_r.set_adapters(["low", "reward_lo"], adapter_weights=[1.0, 0.35])
+                        has_mps = True
+                    except Exception as r_exc:
+                        print(f"[wan22_refine] MPS reward LoRA skipped ({r_exc})")
+                        pipe_r.set_adapters(["low"], adapter_weights=[1.0])
+                        has_mps = False
+                    if hasattr(pipe_r.vae, "enable_tiling"):
+                        pipe_r.vae.enable_tiling()
+                    pipe_r.to("cuda")
+                    pipe_r.transformer_2 = None  # prevent double-attaching NAG or double-moving same module
+                    nag_r = _install_nag(pipe_r, DEFAULT_NEG)
+                    pipe_r.transformer_2 = pipe_r.transformer
+                    timings["wan22_refine_load_s"] = round(time.perf_counter() - tr_load, 1)
+                    print(f"[wan22_refine] loaded Low-Noise Expert transformer_2 (mps={has_mps}) in {timings['wan22_refine_load_s']}s")
+
+                    lat_mean = torch.tensor(vae_r.config.latents_mean, device="cuda", dtype=torch.float32).view(1, vae_r.config.z_dim, 1, 1, 1)
+                    lat_std = 1.0 / torch.tensor(vae_r.config.latents_std, device="cuda", dtype=torch.float32).view(1, vae_r.config.z_dim, 1, 1, 1)
+
+                    with torch.no_grad():
+                        for j in refine_jobs:
+                            t_rf = time.perf_counter()
+                            key = j["key"]
+                            frs, sfps, custom_out_f, ease_s, upscaler = raw_clips[key]
+                            h, w = frs[0].shape[0], frs[0].shape[1]
+                            n_f = len(frs)
+                            sigma_0 = max(0.12, min(0.50, float(j.get("refine_strength", 0.28))))
+                            for p in nag_r:
+                                p.nag_scale = float(j.get("nag_scale", 4.0))
+
+                            # Encode VACE video frames into shared 16-ch Wan VAE latent space
+                            vid_t = (
+                                torch.from_numpy(np.stack(frs, axis=0))
+                                .permute(3, 0, 1, 2)
+                                .unsqueeze(0)
+                                .to(device="cuda", dtype=torch.float32)
+                                / 127.5
+                                - 1.0
+                            )
+                            z0 = (vae_r.encode(vid_t).latent_dist.mode().float() - lat_mean) * lat_std
+
+                            # Anchor Frame-0 with Clay-to-Photoreal frame0_bytes / hero_bytes if supplied, else VACE frame 0
+                            anchor_b = j.get("frame0_bytes") or j.get("hero_bytes")
+                            anchor_img = (
+                                ImageOps.fit(Image.open(io.BytesIO(anchor_b)).convert("RGB"), (w, h), method=Image.Resampling.LANCZOS)
+                                if anchor_b
+                                else Image.fromarray(frs[0]).convert("RGB")
+                            )
+                            img_t = pipe_r.video_processor.preprocess(anchor_img, height=h, width=w).to(device="cuda", dtype=torch.float32)
+                            gen = torch.Generator(device="cuda").manual_seed(int(j["seed"]) + 1009)
+                            _, cond_t = pipe_r.prepare_latents(
+                                image=img_t, batch_size=1, num_channels_latents=vae_r.config.z_dim,
+                                height=h, width=w, num_frames=n_f, dtype=torch.float32, device="cuda", generator=gen,
+                            )
+                            prompt_embeds = pipe_r.encode_prompt(
+                                prompt=j["prompt"], do_classifier_free_guidance=False,
+                                num_videos_per_prompt=1, max_sequence_length=512,
+                                device="cuda", dtype=torch.bfloat16,
+                            )[0]
+
+                            # 2-step flow-matching SDEdit strictly inside transformer_2's low-noise regime
+                            eps = torch.randn(z0.shape, generator=gen, device="cuda", dtype=torch.float32)
+                            sigmas = [sigma_0, sigma_0 * 0.45, 0.0]
+                            z = (1.0 - sigmas[0]) * z0 + sigmas[0] * eps
+                            for s_cur, s_nxt in zip(sigmas[:-1], sigmas[1:]):
+                                t_val = torch.tensor([s_cur * 1000.0], device="cuda", dtype=torch.float32)
+                                model_in = torch.cat([z, cond_t], dim=1).to(dtype=torch.bfloat16)
+                                v_pred = pipe_r.transformer_2(
+                                    hidden_states=model_in,
+                                    timestep=t_val,
+                                    encoder_hidden_states=prompt_embeds,
+                                    return_dict=False,
+                                )[0].float()
+                                z = z + (s_nxt - s_cur) * v_pred
+
+                            z_dec = (z / lat_std) + lat_mean
+                            vid_out = vae_r.decode(z_dec.to(dtype=vae_r.dtype), return_dict=False)[0]
+                            vid_u8 = (
+                                ((vid_out[0].float().clamp(-1.0, 1.0) + 1.0) * 127.5)
+                                .round()
+                                .byte()
+                                .permute(1, 2, 3, 0)
+                                .cpu()
+                                .numpy()
+                            )
+                            refined_frs = [vid_u8[k] for k in range(vid_u8.shape[0])]
+                            raw_clips[key] = (refined_frs, sfps, custom_out_f, ease_s, upscaler)
+                            dt_rf = round(time.perf_counter() - t_rf, 1)
+                            timings[f"refine_{key}_s"] = dt_rf
+                            timings[f"refined_{key}"] = 1.0
+                            print(f"[wan22_refine] {key} refined {len(refined_frs)}f (sigma={sigma_0:.2f}, 2-step transformer_2+MPS) in {dt_rf}s")
+                            del vid_t, z0, cond_t, prompt_embeds, eps, z, z_dec, vid_out
+                            torch.cuda.empty_cache()
+
+                    del pipe_r, vae_r
+                    gc.collect()
+                    torch.cuda.empty_cache()
+                except Exception as exc:
+                    print(f"[wan22_refine] skipped gracefully ({exc})")
+                    timings["wan22_refine_error"] = 1.0
+                    gc.collect()
+                    torch.cuda.empty_cache()
 
         # 3) Lightweight Wan2.2-TI2V-5B fallback (20 steps @ 704x1280 24fps)
         if i2v5b_jobs:
@@ -828,7 +1023,8 @@ def generate_plates(manifest_path: Path, out_dir: Path) -> dict[str, Any]:
         paths = [
             p for p in [
                 _resolve(s.get("hero_image")), _resolve(s.get("last_image")),
-                _resolve(s.get("frame_start")), _resolve(s.get("frame_end")), _resolve(s.get("depth_mp4")),
+                _resolve(s.get("frame_start")), _resolve(s.get("frame_end")),
+                _resolve(s.get("depth_mp4")), _resolve(s.get("frame0_image")),
             ]
             if p
         ]
@@ -852,6 +1048,8 @@ def generate_plates(manifest_path: Path, out_dir: Path) -> dict[str, Any]:
             "upscaler": resolve_upscaler(s),
             "motion_amplitude": resolve_motion_amplitude(s),
             "reward_lora_weight": resolve_reward_lora_weight(s),
+            "refine_wan22": resolve_refine_wan22(s),
+            "refine_strength": resolve_refine_strength(s),
             "frames": int(s.get("frames", default_frames_for_mode(mode))),
             "out_frames": s.get("out_frames"),
             "seed": int(s.get("seed", 42)),
@@ -868,15 +1066,41 @@ def generate_plates(manifest_path: Path, out_dir: Path) -> dict[str, Any]:
             assert fa and fa.is_file() and fb and fb.is_file(), f"Missing matchcut frames: {fa}, {fb}"
             job["frame_start_bytes"] = fa.read_bytes()
             job["frame_end_bytes"] = fb.read_bytes()
+        elif mode == "vace_3d_photo":
+            root = Path(__file__).resolve().parent.parent
+            if str(root) not in sys.path:
+                sys.path.insert(0, str(root))
+            hp = _resolve(s["hero_image"])
+            assert hp is not None and hp.is_file(), f"Missing hero_image for vace_3d_photo: {hp}"
+            from scripts.photo_3d_cam import render_photo_3d_trajectory
+            p_res = render_photo_3d_trajectory(
+                hp,
+                out_dir / f"_photo3d_{key}",
+                preset=str(s.get("photo_rig") or "dolly_push_3d"),
+                num_frames=job["frames"],
+                width=720 if job["native_720p"] else 480,
+                height=1280 if job["native_720p"] else 832,
+            )
+            job["warped_bytes"] = Path(p_res["warped_mp4"]).read_bytes()
+            job["mask_bytes"] = Path(p_res["mask_mp4"]).read_bytes()
+            job["hero_bytes"] = hp.read_bytes()
         else:
             root = Path(__file__).resolve().parent.parent
             if str(root) not in sys.path:
                 sys.path.insert(0, str(root))
             dp = _resolve(s.get("depth_mp4"))
             if dp is None:
-                from scripts.blender_rigs import render_blender_rig_depth
-                dp = render_blender_rig_depth(str(s["rig"]), out_dir / f"_rig_{key}", num_frames=job["frames"])
+                if s.get("scene_spec") is not None:
+                    from scripts.scene_composer import render_composed_scene
+                    c_res = render_composed_scene(s["scene_spec"], out_dir / f"_rig_{key}", num_frames=job["frames"])
+                    dp = Path(c_res["depth_mp4"])
+                else:
+                    from scripts.blender_rigs import render_blender_rig_depth
+                    dp = render_blender_rig_depth(str(s["rig"]), out_dir / f"_rig_{key}", num_frames=job["frames"])
             job["depth_bytes"] = dp.read_bytes()
+            f0p = _resolve(s.get("frame0_image"))
+            if f0p and f0p.is_file():
+                job["frame0_bytes"] = f0p.read_bytes()
             ref_bytes: list[bytes] = []
             for idx, p in enumerate(p for p in ref_paths if p.is_file()):
                 if idx == 0 and bool(s.get("isolate_ref_bg", False)):
@@ -894,8 +1118,11 @@ def generate_plates(manifest_path: Path, out_dir: Path) -> dict[str, Any]:
     modes_needed = sorted({str(j["mode"]) for j in pending})
     upscalers_needed = sorted({str(j["upscaler"]) for j in pending})
     use_reward = any(float(j.get("reward_lora_weight", 0.0)) > 0.0 for j in pending)
+    use_refine = any(bool(j.get("refine_wan22", False)) for j in pending)
     with modal.enable_output(), app.run():
-        warm_info = warm_model_cache_cpu.remote(modes_needed, upscalers=upscalers_needed, use_reward_lora=use_reward)
+        warm_info = warm_model_cache_cpu.remote(
+            modes_needed, upscalers=upscalers_needed, use_reward_lora=use_reward, use_wan22_refine=use_refine,
+        )
         print(f"[cache] cpu pre-warm: {warm_info}", flush=True)
         res = render_batch_h100.remote(pending)
 

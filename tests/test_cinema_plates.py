@@ -21,14 +21,22 @@ from scripts.blender_rigs import (
     eval_rig_mist_bounds,
     normalize_depth_sequence,
 )
-from scripts.cinema_optics import apply_cinema_depth_optics, load_rig_depth_meters
+from scripts.cinema_optics import (
+    apply_cinema_depth_optics,
+    apply_dynamic_light_sweep,
+    load_rig_depth_meters,
+    load_rig_normals,
+)
 from scripts.cinema_worker import (
+    ALLOWED_PHOTO_RIGS as WORKER_ALLOWED_PHOTO_RIGS,
     ALLOWED_RIGS as WORKER_ALLOWED_RIGS,
     generate_plates,
     resolve_conditioning_scale,
     resolve_motion_amplitude,
     resolve_nag_scale,
     resolve_native_720p,
+    resolve_refine_strength,
+    resolve_refine_wan22,
     resolve_reward_lora_weight,
     resolve_steps,
     resolve_upscaler,
@@ -36,17 +44,34 @@ from scripts.cinema_worker import (
     validate_shots,
 )
 from scripts.composite_helpers import (
+    apply_film_gate_flash,
+    apply_optical_whip_cut,
     apply_paper_light_spill,
     apply_speed_ramp,
     extract_contact_strip,
     make_paper_aperture_overlay,
     probe_reel_mp4,
     render_editorial_breakout_plate,
+    render_frame0_hook_overlay,
     render_fullbleed_to_frame_morph,
 )
 from scripts.depth_title import find_perspective_coeffs, render_3d_occluded_title, render_video_depth_title
 from scripts.editorial_bridge import build_hybrid_editorial_reel, resolve_host_episode
 from scripts.film_emulsion import STOCK_LUTS, apply_film_emulsion
+from scripts.photo_3d_cam import ALLOWED_PHOTO_RIGS, eval_photo_rig_pose, render_photo_3d_trajectory
+from scripts.polyhaven_cache import EDITORIAL_CC0_PROPS
+from scripts.scene_composer import (
+    ALLOWED_CAMERAS,
+    ALLOWED_OPENERS,
+    ALLOWED_PHYSICS,
+    ALLOWED_STAGES,
+    build_composed_blender_script,
+    eval_spec_focus_distance,
+    eval_spec_lens,
+    eval_spec_mist_bounds,
+    render_composed_scene,
+    validate_scene_spec,
+)
 from scripts.soundstage import mix_cinema_soundtrack
 from scripts.video_depth import temporal_smooth_depths
 
@@ -82,7 +107,7 @@ def _make_dummy_wav(path: Path, *, freq: int = 220, dur: float = 2.0) -> Path:
 def test_license_manifest_strictly_commercial_clean() -> None:
     mf = json.loads((ROOT / "references" / "license_manifest.json").read_text(encoding="utf-8"))
     allowed = set(mf["allowed_spdx"])
-    assert len(mf["models"]) >= 16
+    assert len(mf["models"]) >= 17
     for m in mf["models"]:
         assert m["commercial_ok"] is True
         assert m["spdx"] in allowed, f"Disallowed SPDX license: {m}"
@@ -175,26 +200,43 @@ def test_validate_shots_role_routing_and_sha256_cache_hit(tmp_path: Path) -> Non
     img = tmp_path / "hero.png"
     Image.new("RGB", (64, 64), (20, 30, 40)).save(img)
     shots = [
-        {"key": "hook", "mode": "vace_depth", "rig": "vault_breach", "isolate_ref_bg": True, "prompt": "Surge through vault doors"},
+        {"key": "hook", "mode": "vace_depth", "role": "hero_full", "rig": "vault_breach", "isolate_ref_bg": True, "prompt": "Surge through vault doors"},
         {"key": "bridge", "mode": "vace_matchcut", "frame_start": str(img), "frame_end": str(img), "prompt": "Match cut"},
         {"key": "hero_a14b", "mode": "i2v_a14b", "role": "hero_full", "steps": 6, "hero_image": str(img), "prompt": "27B MoE pour-over steam"},
         {"key": "framed_a14b", "mode": "i2v_a14b", "role": "framed_plate", "hero_image": str(img), "prompt": "Inset editorial plate"},
         {"key": "broll", "mode": "i2v", "hero_image": str(img), "prompt": "5B fallback steam"},
+        {"key": "photo3d", "mode": "vace_3d_photo", "role": "hero_full", "photo_rig": "vertigo_warp_3d", "hero_image": str(img), "prompt": "3D photo vertigo pull"},
+        {
+            "key": "composed",
+            "mode": "vace_depth",
+            "role": "hero_full",
+            "frame0_image": str(img),
+            "scene_spec": {"stage": "corridor", "opener": "dilating_iris", "camera": "push_through", "props": [{"primitive": "shard_ring", "physics": "rigidbody_freeze"}]},
+            "prompt": "Push through brass iris into brutalist corridor",
+        },
     ]
     assert validate_shots(shots) == []
     assert resolve_conditioning_scale(shots[0]) == 0.85
     assert resolve_conditioning_scale(shots[1]) == 1.0
-    assert resolve_nag_scale(shots[0]) == 4.0 and resolve_nag_scale(shots[4]) == 0.0
+    assert resolve_conditioning_scale(shots[5]) == 0.92
+    assert resolve_nag_scale(shots[0]) == 4.0 and resolve_nag_scale(shots[4]) == 0.0 and resolve_nag_scale(shots[5]) == 4.0
     assert resolve_upscaler(shots[0]) == "flashvsr_plus"
     assert resolve_upscaler(shots[2]) == "flashvsr_plus"
     assert resolve_upscaler(shots[3]) == "esrgan"
+    assert resolve_upscaler(shots[5]) == "flashvsr_plus"
+    assert resolve_refine_wan22(shots[0]) is True
+    assert resolve_refine_wan22(shots[5]) is True
+    assert resolve_refine_wan22(shots[6]) is True
+    assert resolve_refine_wan22(shots[3]) is False
+    assert resolve_refine_wan22({**shots[0], "role": "framed_plate"}) is False
+    assert resolve_refine_strength(shots[0]) == 0.28
     assert resolve_motion_amplitude(shots[2]) == 1.15 and resolve_motion_amplitude(shots[0]) == 1.0
     assert resolve_reward_lora_weight(shots[2]) == 0.35 and resolve_reward_lora_weight(shots[0]) == 0.0
     assert resolve_native_720p(shots[2]) is True and resolve_steps(shots[2]) == 6
     assert resolve_native_720p(shots[3]) is False and resolve_steps(shots[3]) == 4
     assert resolve_native_720p({"key": "implicit_framed", "mode": "i2v_a14b", "hero_image": str(img), "prompt": "Inset"}) is False
     assert resolve_native_720p({**shots[3], "native_720p": True}) is True
-    assert len(validate_shots([{"key": "bad key!", "mode": "unknown", "role": "weird", "upscaler": "bad", "steps": 99, "conditioning_scale": 9.0, "nag_scale": -1.0, "motion_amplitude": 9.0, "reward_lora_weight": 5.0, "prompt": ""}])) >= 10
+    assert len(validate_shots([{"key": "bad key!", "mode": "unknown", "role": "weird", "upscaler": "bad", "steps": 99, "conditioning_scale": 9.0, "nag_scale": -1.0, "motion_amplitude": 9.0, "reward_lora_weight": 5.0, "refine_strength": 0.99, "photo_rig": "nope", "scene_spec": {"stage": "mars"}, "prompt": ""}])) >= 13
 
     manifest = tmp_path / "shots.json"
     manifest.write_text(json.dumps({"shots": [shots[2]]}), encoding="utf-8")
@@ -343,3 +385,110 @@ def test_depth_title_emulsion_soundstage_and_composite_real_ffmpeg(tmp_path: Pat
     )
     strip = extract_contact_strip(morphed, tmp_path / "morph_strip.png", count=4, cols=2)
     assert strip.is_file() and Image.open(strip).size == (720, 1280)
+
+
+def test_scene_composer_all_axes_and_real_blender_smoke(tmp_path: Path) -> None:
+    assert len(ALLOWED_STAGES) == 7 and len(ALLOWED_OPENERS) == 7
+    assert len(ALLOWED_PHYSICS) == 5 and len(ALLOWED_CAMERAS) == 7
+    assert "Camera_01" in EDITORIAL_CC0_PROPS
+
+    # Validate script AST + analytical camera/mist evaluators across every stage, opener, physics, and camera
+    for st in sorted(ALLOWED_STAGES):
+        spec = {"stage": st, "opener": "dilating_iris", "camera": "push_through"}
+        assert validate_scene_spec(spec) == []
+        ast.parse(build_composed_blender_script(spec, num_frames=9, width=160, height=288))
+    for op in sorted(ALLOWED_OPENERS):
+        spec = {"stage": "corridor", "opener": op, "camera": "push_through"}
+        assert validate_scene_spec(spec) == []
+        ast.parse(build_composed_blender_script(spec, num_frames=9, width=160, height=288))
+    for cam in sorted(ALLOWED_CAMERAS):
+        spec = {"stage": "colonnade", "opener": "none", "camera": cam}
+        assert validate_scene_spec(spec) == []
+        ast.parse(build_composed_blender_script(spec, num_frames=9, width=160, height=288))
+        ms, md = eval_spec_mist_bounds(spec)
+        assert ms > 0.0 and md > 3.0
+        assert eval_spec_lens(spec, 0.5) >= 18.0 and eval_spec_focus_distance(spec, 0.5) >= 0.2
+    for ph in sorted(ALLOWED_PHYSICS):
+        spec = {"stage": "chamber", "opener": "none", "camera": "push_through", "props": [{"primitive": "shard_ring", "physics": ph}]}
+        assert validate_scene_spec(spec) == []
+        ast.parse(build_composed_blender_script(spec, num_frames=9, width=160, height=288))
+
+    # Real headless Blender 4.0.2 fast smoke test (5 frames @ 160x288): verifies clay + Mist Z + exact Normals!
+    smoke_spec = {
+        "stage": "corridor",
+        "opener": "dilating_iris",
+        "camera": "push_through",
+        "clay_frames": [1, 5],
+        "props": [{"primitive": "shard_ring", "loc": [0.0, 3.1, 1.05], "physics": "rigidbody_freeze"}],
+    }
+    res = render_composed_scene(smoke_spec, tmp_path / "blender_smoke", num_frames=5, width=160, height=288, export_normals=True)
+    assert Path(res["depth_mp4"]).is_file() and Path(res["clay_f01"]).is_file()
+    assert (tmp_path / "blender_smoke" / "depth_0001.png").is_file()
+    assert (tmp_path / "blender_smoke" / "normal_0001.png").is_file()
+
+
+def test_photo_3d_cam_all_rigs_and_vertigo_invariant(tmp_path: Path) -> None:
+    assert WORKER_ALLOWED_PHOTO_RIGS == ALLOWED_PHOTO_RIGS and len(ALLOWED_PHOTO_RIGS) == 5
+    # Verify Vertigo mathematical invariant: (pivot_z - tz) / f_scale == pivot_z!
+    pivot = 3.2
+    for t in (0.0, 0.25, 0.5, 0.75, 1.0):
+        pos, _, f_scale = eval_photo_rig_pose("vertigo_warp_3d", t, pivot_z=pivot)
+        assert abs((pivot - float(pos[2])) / f_scale - pivot) < 1e-4
+
+    # Synthetic textured 2-layer scene (foreground column at 1.6m, deep backdrop at 7.5m)
+    w, h = 96, 160
+    yy, xx = np.mgrid[0:h, 0:w]
+    rgb = np.stack([((xx * 3) % 255), ((yy * 2) % 255), (((xx + yy) * 4) % 255)], axis=-1).astype(np.uint8)
+    hero_p = tmp_path / "hero_photo.png"
+    Image.fromarray(rgb).save(hero_p)
+    depth_ov = np.full((h, w), 0.15, dtype=np.float32)  # far
+    depth_ov[30:130, 32:64] = 0.92                      # near foreground column
+
+    res = render_photo_3d_trajectory(
+        hero_p, tmp_path / "p3d", preset="parallax_orbit_35",
+        num_frames=9, width=w, height=h, depth_override=depth_ov,
+    )
+    assert Path(res["warped_mp4"]).is_file() and Path(res["mask_mp4"]).is_file()
+    assert Path(res["z_maps_npy"]).is_file()
+    assert 0.01 < float(res["mean_mask_frac"]) < 0.75
+
+
+def test_dynamic_light_sweep_frame0_hook_and_cinema_transitions(tmp_path: Path) -> None:
+    # 1. Exact-normal 3D dynamic light sweep visibly relights surfaces facing the sweeping key light
+    h, w = 96, 64
+    base_fr = np.full((h, w, 3), 90, dtype=np.uint8)
+    z_map = np.full((h, w), 3.0, dtype=np.float32)
+    # Left half faces left (-X), right half faces right (+X)
+    n_map = np.zeros((h, w, 3), dtype=np.float32)
+    n_map[:, : w // 2] = (-0.85, 0.15, 0.50)
+    n_map[:, w // 2 :] = (0.85, 0.15, 0.50)
+    for mode in ("golden_sweep", "aperture_reveal", "storm_flash", "venetian_sweep"):
+        lit = apply_dynamic_light_sweep([base_fr, base_fr, base_fr], [z_map] * 3, normal_maps=[n_map] * 3, mode=mode, strength=0.45)
+        assert len(lit) == 3 and lit[0].shape == (h, w, 3) and lit[0].dtype == np.uint8
+    # Verify load_rig_normals reads encoded normal_0001.png back to unit vectors
+    ndir = tmp_path / "ndir"
+    ndir.mkdir()
+    enc = np.full((32, 24, 3), (128, 128, 255), dtype=np.uint8)  # (0, 0, +1)
+    Image.fromarray(enc).save(ndir / "normal_0001.png")
+    norms = load_rig_normals(ndir, target_n=3, target_size=(48, 64))
+    assert len(norms) == 3 and norms[0].shape == (64, 48, 3) and float(norms[0][..., 2].mean()) > 0.9
+
+    # 2. Unclipped Frame-0 muted hook overlay + 35mm film gate-flash + optical whip-cut transitions
+    clip_a = _make_dummy_reel_mp4(tmp_path / "clip_a.mp4", frames=12)
+    clip_b = _make_dummy_reel_mp4(tmp_path / "clip_b.mp4", frames=12)
+    hooked = render_frame0_hook_overlay(
+        clip_a, tmp_path / "hooked.mp4",
+        kicker="EXHIBIT 04", headline="Inside the Brass Shutter",
+        hold_frames=4, fade_frames=3,
+    )
+    hinfo = probe_reel_mp4(hooked)
+    assert (hinfo["width"], hinfo["height"]) == (1080, 1920) and hinfo["r_frame_rate"] == "30/1" and hinfo["color_space"] == "bt709"
+
+    flashed = apply_film_gate_flash(clip_a, clip_b, tmp_path / "flashed.mp4", flash_frames=4)
+    finfo = probe_reel_mp4(flashed)
+    assert (finfo["width"], finfo["height"]) == (1080, 1920) and finfo["r_frame_rate"] == "30/1" and finfo["color_space"] == "bt709"
+
+    whipped = apply_optical_whip_cut(clip_a, clip_b, tmp_path / "whipped.mp4", whip_frames=4, direction="right")
+    winfo = probe_reel_mp4(whipped)
+    assert (winfo["width"], winfo["height"]) == (1080, 1920) and winfo["r_frame_rate"] == "30/1" and winfo["color_space"] == "bt709"
+

@@ -243,3 +243,142 @@ def apply_cinema_depth_optics(
 
         out_frames.append(np.clip(rgb * 255.0, 0.0, 255.0).round().astype(np.uint8))
     return out_frames
+
+
+def load_rig_normals(
+    rig_dir: Path,
+    target_n: int,
+    target_size: tuple[int, int],
+) -> list[np.ndarray]:
+    """Load Blender analytical `normal_*.png` ([0,255] -> [-1,1] unit normals) interpolated to `target_n` frames."""
+    files = sorted(glob.glob(str(rig_dir / "normal_*.png")))
+    if not files:
+        raise FileNotFoundError(f"No normal_*.png found in {rig_dir}")
+    w, h = int(target_size[0]), int(target_size[1])
+    raw_n: list[np.ndarray] = []
+    for f in files:
+        arr = (np.asarray(Image.open(f).convert("RGB"), dtype=np.float32) / 127.5) - 1.0
+        norm = np.linalg.norm(arr, axis=-1, keepdims=True)
+        raw_n.append(arr / np.maximum(norm, 1e-4))
+    n_src = len(raw_n)
+    out: list[np.ndarray] = []
+    for k in range(int(target_n)):
+        pos = (k / max(1, target_n - 1)) * (n_src - 1)
+        i0 = min(n_src - 1, int(pos))
+        i1 = min(n_src - 1, i0 + 1)
+        frac = pos - i0
+        bl = raw_n[i0] * (1.0 - frac) + raw_n[i1] * frac
+        # Resize per channel via PIL float images -> fast & smooth
+        chans = [
+            np.asarray(Image.fromarray(bl[..., c].astype(np.float32), mode="F").resize((w, h), Image.Resampling.BILINEAR), dtype=np.float32)
+            for c in range(3)
+        ]
+        n_rs = np.stack(chans, axis=-1)
+        n_rs /= np.maximum(np.linalg.norm(n_rs, axis=-1, keepdims=True), 1e-4)
+        out.append(n_rs)
+    return out
+
+
+def _normals_from_depth(z_m: np.ndarray) -> np.ndarray:
+    """Compute smooth 3D surface normals directly from a linear meter Z-map ($0.00 CPU fallback)."""
+    h, w = z_m.shape[:2]
+    hw, hh = max(32, w // 4), max(32, h // 4)
+    z_sm = np.asarray(
+        Image.fromarray(z_m.astype(np.float32), mode="F").resize((hw, hh), Image.Resampling.BILINEAR),
+        dtype=np.float32,
+    )
+    dz_dy, dz_dx = np.gradient(z_sm)
+    # Normalize gradient scale relative to local depth so near/far geometry have consistent relief
+    scale = np.maximum(0.25, z_sm) * 0.14
+    nx = -dz_dx / scale
+    ny = -dz_dy / scale
+    nz = np.ones_like(z_sm, dtype=np.float32)
+    n_sm = np.stack([nx, ny, nz], axis=-1)
+    n_sm /= np.maximum(np.linalg.norm(n_sm, axis=-1, keepdims=True), 1e-4)
+    chans = [
+        np.asarray(Image.fromarray(n_sm[..., c], mode="F").resize((w, h), Image.Resampling.BILINEAR), dtype=np.float32)
+        for c in range(3)
+    ]
+    n_full = np.stack(chans, axis=-1)
+    n_full /= np.maximum(np.linalg.norm(n_full, axis=-1, keepdims=True), 1e-4)
+    return n_full
+
+
+def apply_dynamic_light_sweep(
+    frames: list[np.ndarray],
+    depth_maps_m: list[np.ndarray],
+    *,
+    normal_maps: list[np.ndarray] | None = None,
+    mode: str = "golden_sweep",
+    strength: float = 0.24,
+    specular: float = 0.14,
+) -> list[np.ndarray]:
+    """Sweep a physical directional cinema light across 3D surface normals ($0.00 CPU, LightCtrl paradigm).
+
+    Modes:
+      - `golden_sweep`: warm amber tungsten/sunbeam sweeping left -> right across 3D reliefs
+      - `storm_flash`: cool Prussian-blue distant lightning pulse + warm tungsten recovery
+      - `aperture_reveal`: expanding golden center-outward beam synced to an opening iris/vault
+      - `venetian_sweep`: moving diagonal architectural shadow slats drifting across the frame
+    """
+    if not frames or strength <= 1e-4:
+        return list(frames)
+    n = len(frames)
+    h, w = frames[0].shape[:2]
+    yy, xx = np.mgrid[0:h, 0:w].astype(np.float32)
+    xn = xx / max(1.0, float(w - 1))
+    yn = yy / max(1.0, float(h - 1))
+    view_dir = np.array([0.0, 0.0, 1.0], dtype=np.float32)
+
+    out: list[np.ndarray] = []
+    for idx in range(n):
+        t = idx / max(1, n - 1)
+        rgb = frames[idx].astype(np.float32) / 255.0
+        z = depth_maps_m[idx]
+        if z.shape != (h, w):
+            z = np.asarray(Image.fromarray(z.astype(np.float32), mode="F").resize((w, h), Image.Resampling.BILINEAR), dtype=np.float32)
+        nrm = normal_maps[idx] if (normal_maps is not None and idx < len(normal_maps)) else _normals_from_depth(z)
+        if nrm.shape[:2] != (h, w):
+            chans = [np.asarray(Image.fromarray(nrm[..., c], mode="F").resize((w, h), Image.Resampling.BILINEAR), dtype=np.float32) for c in range(3)]
+            nrm = np.stack(chans, axis=-1)
+            nrm /= np.maximum(np.linalg.norm(nrm, axis=-1, keepdims=True), 1e-4)
+
+        if mode == "storm_flash":
+            # Crisp double-peak lightning pulse at t=0.28 and t=0.36
+            pulse = math.exp(-((t - 0.28) / 0.045) ** 2) + 0.65 * math.exp(-((t - 0.37) / 0.035) ** 2)
+            ldir = np.array([0.35, -0.45, 0.82], dtype=np.float32)
+            lcol = np.array([0.74, 0.86, 1.0], dtype=np.float32)
+            spatial = np.clip((z - 1.0) / 2.2, 0.25, 1.0) * float(pulse)
+        elif mode == "aperture_reveal":
+            # Expanding golden key beam blooming outward as iris/doors open
+            rad = np.sqrt((xn - 0.5) ** 2 + (yn - 0.48) ** 2)
+            open_r = 0.10 + 0.85 * min(1.0, t / 0.55)
+            spatial = np.exp(-0.5 * (rad / max(0.08, open_r)) ** 2) * (0.45 + 0.55 * math.sin(math.pi * min(1.0, t * 1.15)))
+            ldir = np.array([0.25 * math.cos(t * math.pi), -0.35, 0.88], dtype=np.float32)
+            lcol = np.array([1.0, 0.80, 0.48], dtype=np.float32)
+        elif mode == "venetian_sweep":
+            phase = (xn * 0.85 + yn * 0.52) * 14.0 - t * 3.8
+            slats = 0.5 + 0.5 * np.sin(phase)
+            spatial = (slats ** 1.6) * np.clip((z - 0.8) / 1.8, 0.2, 1.0)
+            ldir = np.array([0.55, -0.35, 0.75], dtype=np.float32)
+            lcol = np.array([1.0, 0.82, 0.54], dtype=np.float32)
+        else:  # golden_sweep
+            cx = 0.15 + 0.72 * t
+            beam = np.exp(-0.5 * (((xn - cx) * 0.92 + (yn - 0.42) * 0.38) / 0.24) ** 2)
+            spatial = beam * np.clip((z - 0.6) / 1.4, 0.25, 1.0)
+            ldir = np.array([math.cos(math.pi * (1.0 - t)) * 0.65, -0.35, 0.68], dtype=np.float32)
+            lcol = np.array([1.0, 0.81, 0.50], dtype=np.float32)
+
+        ldir /= max(1e-5, float(np.linalg.norm(ldir)))
+        ndotl = np.clip(nrm[..., 0] * ldir[0] + nrm[..., 1] * ldir[1] + nrm[..., 2] * ldir[2], 0.0, 1.0)
+        hvec = ldir + view_dir
+        hvec /= max(1e-5, float(np.linalg.norm(hvec)))
+        spec = np.power(np.clip(nrm[..., 0] * hvec[0] + nrm[..., 1] * hvec[1] + nrm[..., 2] * hvec[2], 0.0, 1.0), 18.0)
+
+        diff_gain = (0.35 + 0.65 * ndotl) * spatial * float(strength)
+        spec_gain = spec * spatial * float(specular)
+        # Multiplicative warm key lift + gentle additive specular rim (preserves deep rich shadows!)
+        lit = rgb * (1.0 + diff_gain[..., None] * lcol) + spec_gain[..., None] * lcol * (0.35 + 0.65 * rgb)
+        out.append(np.clip(lit * 255.0, 0.0, 255.0).round().astype(np.uint8))
+    return out
+

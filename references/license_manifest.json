@@ -113,6 +113,13 @@
       "spdx": "Apache-2.0",
       "commercial_ok": true,
       "url": "https://huggingface.co/alibaba-pai/Wan2.2-Fun-Reward-LoRAs"
+    },
+    {
+      "id": "polyhaven/3d-models-api",
+      "role": "522+ photogrammetry CC0-1.0 GLTF 3D hero props loaded on demand into headless Blender scene_composer.py",
+      "spdx": "CC0-1.0",
+      "commercial_ok": true,
+      "url": "https://polyhaven.com/models"
     }
   ]
 }

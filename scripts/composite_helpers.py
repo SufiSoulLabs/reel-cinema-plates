@@ -447,3 +447,289 @@ def probe_reel_mp4(mp4_path: Path) -> dict[str, Any]:
         "color_space": st.get("color_space"),
         "duration": float(data["format"]["duration"]),
     }
+
+
+def _load_editorial_font(size: int, *, serif: bool = True):
+    """Load crisp system TTF font (DejaVu / Liberation / FreeSerif) with safe fallback."""
+    from PIL import ImageFont
+
+    candidates = (
+        [
+            "/usr/share/fonts/truetype/dejavu/DejaVuSerif-Bold.ttf",
+            "/usr/share/fonts/truetype/liberation/LiberationSerif-Bold.ttf",
+            "/usr/share/fonts/truetype/freefont/FreeSerifBold.ttf",
+            "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
+        ]
+        if serif
+        else [
+            "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
+            "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf",
+            "/usr/share/fonts/truetype/freefont/FreeSansBold.ttf",
+        ]
+    )
+    for fp in candidates:
+        if Path(fp).is_file():
+            try:
+                return ImageFont.truetype(fp, size)
+            except Exception:
+                continue
+    return ImageFont.load_default()
+
+
+def render_frame0_hook_overlay(
+    src_mp4: Path,
+    out_mp4: Path,
+    *,
+    headline: str,
+    kicker: str = "",
+    y_ratio: float = 0.21,
+    hold_frames: int = 36,
+    fade_frames: int = 10,
+    text_rgb: tuple[int, int, int] = (247, 243, 234),
+    accent_rgb: tuple[int, int, int] = (224, 178, 104),
+    max_width_px: int = 860,
+) -> Path:
+    """Stamp an unclipped, high-contrast Frame-0 muted scroll-stop editorial hook onto a 1080x1920 30fps MP4.
+
+    Visible at t=0.00s (frame 0) inside IG/Reels safe margins (never clipped, auto-wrapped & auto-fitted),
+    then smoothly dissolves after `hold_frames` so the cinema plate breathes unobstructed.
+    """
+    info = probe_reel_mp4(src_mp4)
+    w, h = int(info["width"]), int(info["height"])
+
+    # Auto-wrap and auto-fit headline so it NEVER clips horizontally
+    hl_clean = " ".join(str(headline).strip().split())
+    kc_clean = " ".join(str(kicker).strip().upper().split())
+    font_size = 64 if len(hl_clean) <= 28 else 54
+    lines: list[str] = []
+    f_head = _load_editorial_font(font_size, serif=True)
+    probe_draw = ImageDraw.Draw(Image.new("RGBA", (w, h), (0, 0, 0, 0)))
+
+    def _wrap(txt: str, font, max_w: int) -> list[str]:
+        words = txt.split()
+        out_l: list[str] = []
+        cur = ""
+        for wd in words:
+            cand = f"{cur} {wd}".strip()
+            bb = probe_draw.textbbox((0, 0), cand, font=font)
+            if (bb[2] - bb[0]) <= max_w or not cur:
+                cur = cand
+            else:
+                out_l.append(cur)
+                cur = wd
+        if cur:
+            out_l.append(cur)
+        return out_l
+
+    while font_size >= 34:
+        f_head = _load_editorial_font(font_size, serif=True)
+        lines = _wrap(hl_clean, f_head, max_width_px)
+        widest = max((probe_draw.textbbox((0, 0), ln, font=f_head)[2] for ln in lines), default=0)
+        if len(lines) <= 3 and widest <= max_width_px:
+            break
+        font_size -= 4
+    f_kick = _load_editorial_font(24, serif=False)
+
+    # Pre-render crisp RGBA typography badge once ($0.00 per-frame overhead)
+    overlay = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+    od = ImageDraw.Draw(overlay)
+    y_top = max(180, min(int(h * 0.72), int(h * y_ratio)))
+    line_gap = int(font_size * 1.24)
+    block_h = len(lines) * line_gap + (44 if kc_clean else 0) + 34
+
+    # Soft cinema vignette ribbon behind typography (improves <0.4s muted legibility without a blocky box)
+    scrim = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+    sd = ImageDraw.Draw(scrim)
+    sd.rounded_rectangle(
+        [max(48, (w - max_width_px) // 2 - 44), y_top - 26, min(w - 48, (w + max_width_px) // 2 + 44), y_top + block_h],
+        radius=18,
+        fill=(10, 12, 16, 118),
+    )
+    scrim = scrim.filter(ImageFilter.GaussianBlur(radius=22))
+    overlay = Image.alpha_composite(overlay, scrim)
+    od = ImageDraw.Draw(overlay)
+
+    cur_y = y_top
+    if kc_clean:
+        kbb = od.textbbox((0, 0), kc_clean, font=f_kick)
+        kw = kbb[2] - kbb[0]
+        kx = (w - kw) // 2
+        od.text((kx + 1, cur_y + 2), kc_clean, font=f_kick, fill=(0, 0, 0, 170))
+        od.text((kx, cur_y), kc_clean, font=f_kick, fill=(*accent_rgb, 245))
+        # Subtle thin editorial hair-rule under kicker
+        rule_w = min(kw + 24, 220)
+        od.rectangle([(w - rule_w) // 2, cur_y + 32, (w + rule_w) // 2, cur_y + 34], fill=(*accent_rgb, 185))
+        cur_y += 46
+
+    for ln in lines:
+        lbb = od.textbbox((0, 0), ln, font=f_head)
+        lw = lbb[2] - lbb[0]
+        lx = max(60, (w - lw) // 2)
+        od.text((lx + 2, cur_y + 4), ln, font=f_head, fill=(0, 0, 0, 195))
+        od.text((lx, cur_y), ln, font=f_head, fill=(*text_rgb, 255))
+        cur_y += line_gap
+
+    ov_arr = np.asarray(overlay, dtype=np.float32)
+    ov_rgb = ov_arr[..., :3]
+    ov_a = ov_arr[..., 3:4] / 255.0
+
+    raw_bytes = subprocess.check_output(
+        ["ffmpeg", "-v", "error", "-i", str(src_mp4), "-f", "rawvideo", "-pix_fmt", "rgb24", "-"]
+    )
+    f_sz = w * h * 3
+    n_f = len(raw_bytes) // f_sz
+    out_mp4.parent.mkdir(parents=True, exist_ok=True)
+    proc = subprocess.Popen(
+        [
+            "ffmpeg", "-y", "-v", "error", "-f", "rawvideo", "-vcodec", "rawvideo",
+            "-pix_fmt", "rgb24", "-s", f"{w}x{h}", "-r", str(FPS), "-i", "-",
+            "-c:v", "libx264", "-preset", "fast", "-crf", "15", "-pix_fmt", "yuv420p",
+            "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709",
+            "-movflags", "+faststart", str(out_mp4),
+        ],
+        stdin=subprocess.PIPE,
+    )
+    assert proc.stdin is not None
+    for i in range(n_f):
+        fr = np.frombuffer(raw_bytes, dtype=np.uint8, count=f_sz, offset=i * f_sz).reshape(h, w, 3)
+        if i < hold_frames:
+            vis = 1.0
+        elif i < hold_frames + max(1, fade_frames):
+            u = (i - hold_frames) / max(1, fade_frames)
+            vis = 1.0 - ease_in_out_cubic(u)
+        else:
+            vis = 0.0
+        if vis > 1e-4:
+            a = ov_a * vis
+            blended = np.clip(fr.astype(np.float32) * (1.0 - a) + ov_rgb * a, 0.0, 255.0).astype(np.uint8)
+            proc.stdin.write(blended.tobytes())
+        else:
+            proc.stdin.write(fr.tobytes())
+    proc.stdin.close()
+    if proc.wait() != 0:
+        raise RuntimeError(f"FFmpeg encode failed for Frame-0 hook overlay: {out_mp4}")
+    return out_mp4
+
+
+def _read_rgb_frames(mp4_path: Path) -> tuple[list[np.ndarray], int, int]:
+    info = probe_reel_mp4(mp4_path)
+    w, h = int(info["width"]), int(info["height"])
+    raw = subprocess.check_output(
+        ["ffmpeg", "-v", "error", "-i", str(mp4_path), "-f", "rawvideo", "-pix_fmt", "rgb24", "-"]
+    )
+    f_sz = w * h * 3
+    n = len(raw) // f_sz
+    frames = [
+        np.frombuffer(raw, dtype=np.uint8, count=f_sz, offset=i * f_sz).reshape(h, w, 3).copy()
+        for i in range(n)
+    ]
+    return frames, w, h
+
+
+def _write_rgb_frames(frames: list[np.ndarray], out_mp4: Path, w: int, h: int) -> Path:
+    out_mp4.parent.mkdir(parents=True, exist_ok=True)
+    proc = subprocess.Popen(
+        [
+            "ffmpeg", "-y", "-v", "error", "-f", "rawvideo", "-vcodec", "rawvideo",
+            "-pix_fmt", "rgb24", "-s", f"{w}x{h}", "-r", str(FPS), "-i", "-",
+            "-c:v", "libx264", "-preset", "fast", "-crf", "15", "-pix_fmt", "yuv420p",
+            "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709",
+            "-movflags", "+faststart", str(out_mp4),
+        ],
+        stdin=subprocess.PIPE,
+    )
+    assert proc.stdin is not None
+    for fr in frames:
+        proc.stdin.write(fr.tobytes())
+    proc.stdin.close()
+    if proc.wait() != 0:
+        raise RuntimeError(f"FFmpeg encode failed for {out_mp4}")
+    return out_mp4
+
+
+def apply_film_gate_flash(
+    clip_a_mp4: Path,
+    clip_b_mp4: Path,
+    out_mp4: Path,
+    *,
+    flash_frames: int = 6,
+    peak_intensity: float = 0.88,
+) -> Path:
+    """Join two 1080x1920 @ 30fps plates with a tactile 35mm celluloid light-leak gate flash ($0.00 CPU)."""
+    fa, w, h = _read_rgb_frames(clip_a_mp4)
+    fb, wb, hb = _read_rgb_frames(clip_b_mp4)
+    if (wb, hb) != (w, h):
+        fb = [np.asarray(Image.fromarray(f).resize((w, h), Image.Resampling.LANCZOS), dtype=np.uint8) for f in fb]
+    n_ov = max(2, min(int(flash_frames), len(fa) - 1, len(fb) - 1))
+
+    # Organic warm amber/crimson edge-burn spatial field
+    yy = np.linspace(-1.0, 1.0, h, dtype=np.float32)[:, None]
+    xx = np.linspace(-1.0, 1.0, w, dtype=np.float32)[None, :]
+    edge_glow = np.exp(-((xx - 0.55) ** 2 / 0.55 + (yy + 0.15) ** 2 / 1.15)) + 0.65 * np.exp(-((xx + 0.72) ** 2 / 0.38))
+    edge_glow = np.clip(edge_glow / max(1e-5, float(edge_glow.max())), 0.0, 1.0)[..., None]
+    amber = np.array([255.0, 178.0, 74.0], dtype=np.float32)
+    crimson = np.array([245.0, 78.0, 38.0], dtype=np.float32)
+
+    out_frames: list[np.ndarray] = list(fa[:-n_ov])
+    for i in range(n_ov):
+        u = (i + 0.5) / n_ov
+        bell = float(np.sin(np.pi * u) ** 1.35) * float(peak_intensity)
+        base = fa[-n_ov + i].astype(np.float32) * (1.0 - u) + fb[i].astype(np.float32) * u
+        tint = amber * (1.0 - 0.45 * u) + crimson * (0.45 * u)
+        # Screen-blend halation flare + slight warm exposure bump
+        flare = np.clip(bell * (0.42 + 0.78 * edge_glow), 0.0, 0.96)
+        lit = 255.0 - (255.0 - base) * (1.0 - flare * (tint / 255.0))
+        lit = np.clip(lit + bell * 26.0 * (tint / 255.0), 0.0, 255.0).astype(np.uint8)
+        out_frames.append(lit)
+    out_frames.extend(fb[n_ov:])
+    return _write_rgb_frames(out_frames, out_mp4, w, h)
+
+
+def apply_optical_whip_cut(
+    clip_a_mp4: Path,
+    clip_b_mp4: Path,
+    out_mp4: Path,
+    *,
+    whip_frames: int = 6,
+    direction: str = "right",
+) -> Path:
+    """Join two 1080x1920 @ 30fps plates with a directional optical motion-blur whip cut ($0.00 CPU)."""
+    fa, w, h = _read_rgb_frames(clip_a_mp4)
+    fb, wb, hb = _read_rgb_frames(clip_b_mp4)
+    if (wb, hb) != (w, h):
+        fb = [np.asarray(Image.fromarray(f).resize((w, h), Image.Resampling.LANCZOS), dtype=np.uint8) for f in fb]
+    n_ov = max(2, min(int(whip_frames), len(fa) - 1, len(fb) - 1))
+    d = str(direction).strip().lower()
+    dx, dy = {"right": (1, 0), "left": (-1, 0), "down": (0, 1), "up": (0, -1)}.get(d, (1, 0))
+
+    def _dir_blur(arr: np.ndarray, strength_px: int) -> np.ndarray:
+        if strength_px <= 1:
+            return arr
+        acc = arr.astype(np.float32)
+        taps = 7
+        for k in range(1, taps + 1):
+            sh = int(round((k / taps) * strength_px))
+            if dx != 0:
+                acc += np.roll(arr, sh * dx, axis=1).astype(np.float32)
+            else:
+                acc += np.roll(arr, sh * dy, axis=0).astype(np.float32)
+        return np.clip(acc / (taps + 1), 0.0, 255.0).astype(np.uint8)
+
+    out_frames: list[np.ndarray] = list(fa[:-n_ov])
+    for i in range(n_ov):
+        u = (i + 0.5) / n_ov
+        bell = float(np.sin(np.pi * u))
+        blur_px = int(round(bell * (w * 0.11 if dx != 0 else h * 0.08)))
+        a_sh = int(round(u * (w if dx != 0 else h) * 0.48))
+        b_sh = int(round((1.0 - u) * (w if dx != 0 else h) * 0.48))
+        if dx != 0:
+            a_s = np.roll(fa[-n_ov + i], a_sh * dx, axis=1)
+            b_s = np.roll(fb[i], -b_sh * dx, axis=1)
+        else:
+            a_s = np.roll(fa[-n_ov + i], a_sh * dy, axis=0)
+            b_s = np.roll(fb[i], -b_sh * dy, axis=0)
+        mix = np.clip(a_s.astype(np.float32) * (1.0 - u) + b_s.astype(np.float32) * u, 0.0, 255.0).astype(np.uint8)
+        out_frames.append(_dir_blur(mix, blur_px))
+    out_frames.extend(fb[n_ov:])
+    return _write_rgb_frames(out_frames, out_mp4, w, h)
+
