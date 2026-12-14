@@ -21,7 +21,7 @@ from typing import Any
 
 import numpy as np
 
-from scripts.blender_rigs import normalize_depth_sequence
+from scripts.blender_rigs import clear_stale_pngs, normalize_depth_sequence
 from scripts.polyhaven_cache import ensure_cc0_gltf
 
 ALLOWED_STAGES = frozenset({
@@ -960,6 +960,7 @@ def wobble_depth_sequence(
 
     wob_dir = norm_dir.parent / "depth_painterly"
     wob_dir.mkdir(parents=True, exist_ok=True)
+    clear_stale_pngs(wob_dir, ("d_*.png",))
     for idx, fp in enumerate(frames_p, start=1):
         arr = np.asarray(Image.open(fp).convert("L"), dtype=np.float32)
         warped = (
@@ -1002,6 +1003,7 @@ def render_composed_scene(
     if errs:
         raise ValueError("Invalid SceneSpec:\n  - " + "\n  - ".join(errs))
     out_dir.mkdir(parents=True, exist_ok=True)
+    clear_stale_pngs(out_dir, ("depth_*.png", "normal_*.png"))
     resolved_gltfs: dict[int, str] = {}
     for idx, pr in enumerate(spec.get("props") or []):
         if pr.get("polyhaven_id"):

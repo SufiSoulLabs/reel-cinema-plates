@@ -59,7 +59,7 @@ def render_fullbleed_to_frame_morph(
 ) -> Path:
     """Smoothly shrink a live full-bleed 1080x1920 clip into a framed safe-zone aperture with zero hard cut."""
     raw = subprocess.check_output(
-        ["ffmpeg", "-v", "error", "-i", str(src_mp4), "-f", "rawvideo", "-pix_fmt", "rgb24", "pipe:1"]
+        ["ffmpeg", "-v", "error", "-i", str(src_mp4), "-vf", f"scale={W}:{H}", "-f", "rawvideo", "-pix_fmt", "rgb24", "pipe:1"]
     )
     fb = W * H * 3
     frames = [np.frombuffer(raw[i * fb : (i + 1) * fb], dtype=np.uint8).reshape(H, W, 3) for i in range(len(raw) // fb)]
@@ -179,7 +179,7 @@ def render_editorial_breakout_plate(
     physically breaks OUT of the frame border + casts a soft drop shadow + spills ambient light onto the mat ($0.00 CPU).
     """
     raw = subprocess.check_output(
-        ["ffmpeg", "-v", "error", "-i", str(plate_mp4), "-f", "rawvideo", "-pix_fmt", "rgb24", "pipe:1"]
+        ["ffmpeg", "-v", "error", "-i", str(plate_mp4), "-vf", f"scale={W}:{H}", "-f", "rawvideo", "-pix_fmt", "rgb24", "pipe:1"]
     )
     fb = W * H * 3
     frames = [np.frombuffer(raw[i * fb : (i + 1) * fb], dtype=np.uint8).reshape(H, W, 3) for i in range(len(raw) // fb)]
@@ -208,8 +208,11 @@ def render_editorial_breakout_plate(
             from scripts.video_depth import extract_video_depth_maps
             mask_files = extract_video_depth_maps(plate_mp4, depth_dir)
 
+    from scripts.blender_rigs import _read_depth_png_linear
+
     mask_frames = [
-        np.asarray(Image.open(p).convert("L"), dtype=np.float32) / 255.0
+        _read_depth_png_linear(p) if p.name.startswith("depth_")
+        else np.asarray(Image.open(p).convert("L"), dtype=np.float32) / 255.0
         for p in mask_files
     ]
     n_mask = len(mask_frames)
@@ -338,7 +341,7 @@ def apply_speed_ramp(
 ) -> Path:
     """Remap clip speed along smoothstep (output_time_s, speed_multiplier) keyframes with temporal shutter blur on surges ($0.00 CPU)."""
     raw = subprocess.check_output(
-        ["ffmpeg", "-v", "error", "-i", str(in_mp4), "-f", "rawvideo", "-pix_fmt", "rgb24", "pipe:1"]
+        ["ffmpeg", "-v", "error", "-i", str(in_mp4), "-vf", f"scale={W}:{H}", "-f", "rawvideo", "-pix_fmt", "rgb24", "pipe:1"]
     )
     fb = W * H * 3
     frames = [np.frombuffer(raw[i * fb : (i + 1) * fb], dtype=np.uint8).reshape(H, W, 3) for i in range(len(raw) // fb)]

@@ -526,6 +526,15 @@ def _read_depth_png_linear(path: str | Path) -> np.ndarray:
     return np.power(np.clip(gray.astype(np.float32) / 255.0, 0.0, 1.0), 2.2)
 
 
+def clear_stale_pngs(directory: Path, patterns: tuple[str, ...]) -> None:
+    """Remove leftover frame PNGs before a re-render so shorter runs never pick up old tail frames."""
+    if not directory.is_dir():
+        return
+    for pat in patterns:
+        for fp in directory.glob(pat):
+            fp.unlink(missing_ok=True)
+
+
 def normalize_depth_sequence(
     raw_dir: Path,
     out_mp4: Path,
@@ -545,6 +554,7 @@ def normalize_depth_sequence(
 
     norm_dir = raw_dir / "depth_norm"
     norm_dir.mkdir(parents=True, exist_ok=True)
+    clear_stale_pngs(norm_dir, ("d_*.png",))
     for idx, a in enumerate(lin, 1):
         n = np.clip((a - lo) / span, 0.0, 1.0)
         u8 = np.clip((0.02 + 0.96 * np.power(n, float(gamma))) * 255.0, 0, 255).astype(np.uint8)
@@ -572,11 +582,12 @@ def render_blender_rig_depth(
 ) -> Path:
     """Run headless Blender locally ($0.00) and return the normalized MiDaS-contrast depth MP4."""
     out_dir.mkdir(parents=True, exist_ok=True)
+    clear_stale_pngs(out_dir, ("depth_*.png",))
     script_path = out_dir / f"rig_{rig_name}.py"
     script_path.write_text(
         build_blender_rig_script(rig_name, num_frames=num_frames, width=width, height=height),
         encoding="utf-8",
     )
     env = {**os.environ, "OUT_DIR": str(out_dir)}
-    subprocess.run(["blender", "--background", "--python", str(script_path)], env=env, check=True)
+    subprocess.run(["blender", "--background", "--python-exit-code", "1", "--python", str(script_path)], env=env, check=True)
     return normalize_depth_sequence(out_dir, out_dir / f"{rig_name}_depth_norm.mp4")

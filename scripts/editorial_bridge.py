@@ -299,7 +299,12 @@ def build_hybrid_editorial_reel(
                     if not mfiles:
                         from scripts.video_depth import extract_video_depth_maps
                         mfiles = extract_video_depth_maps(work_ins, mdir)
-                mask_frames = [np.asarray(Image.open(p).convert("L"), dtype=np.float32) / 255.0 for p in mfiles]
+                from scripts.blender_rigs import _read_depth_png_linear
+                mask_frames = [
+                    _read_depth_png_linear(p) if p.name.startswith("depth_")
+                    else np.asarray(Image.open(p).convert("L"), dtype=np.float32) / 255.0
+                    for p in mfiles
+                ]
 
             ex0, ey0 = max(0, tx - margin // 2), max(0, ty - margin)
             ex1, ey1 = min(W, tx + tw + margin // 2), min(H, ty + th)

@@ -435,6 +435,7 @@ def shot_sha256(shot: dict[str, Any], asset_hashes: list[str]) -> str:
         "photo_rig": shot.get("photo_rig"),
         "scene_spec": shot.get("scene_spec"),
         "keyframes": sorted(str(k) for k in (shot.get("keyframes") or {}).keys()),
+        "living_mask_boxes": shot.get("living_mask_boxes"),
         "native_720p": resolve_native_720p(shot),
         "steps": resolve_steps(shot),
         "conditioning_scale": resolve_conditioning_scale(shot),
@@ -850,8 +851,7 @@ def _run_batch_h100_impl(jobs: list[dict[str, Any]]) -> dict[str, Any]:
                         bm, wm = Image.new("L", (w, h), 0), Image.new("L", (w, h), 255)
                         mask_frames = [wm] * n_f
                         for raw_idx, kb in kf_raw.items():
-                            fi = (n_f + raw_idx) if raw_idx < 0 else raw_idx
-                            fi = max(0, min(n_f - 1, fi))
+                            fi = resolve_keyframe_indices([raw_idx], n_f)[0]
                             k_img = ImageOps.fit(Image.open(io.BytesIO(kb)).convert("RGB"), (w, h), method=Image.Resampling.LANCZOS)
                             frames[fi] = k_img
                             mask_frames[fi] = bm
@@ -1420,9 +1420,8 @@ def generate_plates(manifest_path: Path, out_dir: Path) -> dict[str, Any]:
                 for kf_k, kf_v in (s.get("keyframes") or {}).items():
                     kp = _resolve(kf_v)
                     assert kp is not None and kp.is_file(), f"Missing keyframe image {kf_k}: {kp}"
-                    raw_i = int(kf_k)
-                    b_frame = (job["frames"] + 1 + raw_i) if raw_i < 0 else (1 if raw_i == 0 else raw_i)
-                    kf_map[max(1, min(job["frames"], b_frame))] = kp
+                    idx0 = resolve_keyframe_indices([kf_k], job["frames"])[0]
+                    kf_map[idx0 + 1] = kp  # Blender frames are 1-based
                 proj_res = render_projected_painting(
                     s["scene_spec"],
                     kf_map,

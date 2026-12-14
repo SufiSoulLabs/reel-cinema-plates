@@ -25,6 +25,7 @@ from typing import Any
 import numpy as np
 from PIL import Image, ImageFilter
 
+from scripts.blender_rigs import clear_stale_pngs
 from scripts.cinema_optics import apply_painted_canvas_finish, load_rig_depth_meters, load_rig_normals
 from scripts.polyhaven_cache import ensure_cc0_gltf
 from scripts.scene_composer import (
@@ -436,6 +437,7 @@ def render_projected_painting(
         raise ValueError("keyframes must contain at least one {frame_1idx: image_path} entry")
 
     out_dir.mkdir(parents=True, exist_ok=True)
+    clear_stale_pngs(out_dir, ("proj_rgb_*.png", "proj_mask_*.png", "depth_*.png", "normal_*.png"))
     resolved_gltfs: dict[int, str] = {}
     for idx, pr in enumerate(spec.get("props") or []):
         if pr.get("polyhaven_id"):
@@ -485,6 +487,8 @@ def render_projected_painting(
     clean_mask_dir = out_dir / "vace_mask"
     clean_rgb_dir.mkdir(parents=True, exist_ok=True)
     clean_mask_dir.mkdir(parents=True, exist_ok=True)
+    clear_stale_pngs(clean_rgb_dir, ("f_*.png",))
+    clear_stale_pngs(clean_mask_dir, ("m_*.png",))
 
     mask_fracs: list[float] = []
     pure_frames: list[np.ndarray] = []

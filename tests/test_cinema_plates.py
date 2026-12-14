@@ -804,3 +804,94 @@ def test_v401_depth_import_auto_painted_finish_snapshot_and_16bit(tmp_path: Path
     first_fr = np.frombuffer(raw_out, dtype=np.uint8).reshape(160, 96, 3)
     assert int(first_fr.max()) <= 240, f"Expected matte gouache finish to pull pure white <=240, got {int(first_fr.max())}"
 
+
+def test_v402_audit_hardening_regression(tmp_path: Path, monkeypatch) -> None:
+    import scripts.blender_projector as bp_mod
+    import scripts.blender_rigs as br_mod
+    import scripts.cinema_worker as cw_mod
+    from scripts.blender_rigs import clear_stale_pngs
+    from scripts.depth_title import read_mp4_rgb_frames
+
+    # 1. living_mask_boxes invalidates shot_sha256
+    hero_p = tmp_path / "hero.png"
+    Image.new("RGB", (32, 32), (40, 40, 40)).save(hero_p)
+    base_shot = {
+        "key": "p1", "mode": "vace_3d_project", "prompt": "Painted room",
+        "scene_spec": {"stage": "chamber", "opener": "none", "camera": "arc_push"},
+        "keyframes": {"0": str(hero_p), "-1": str(hero_p)},
+    }
+    assert shot_sha256(base_shot, ["abc"]) != shot_sha256({**base_shot, "living_mask_boxes": [[0.4, 0.4, 0.6, 0.6]]}, ["abc"])
+
+    # 2. vace_3d_project maps 0-based {0, 1, 24, -1} -> 1-based Blender {1, 2, 25, 49} with no frame-1 collision
+    captured_kf: dict[int, Path] = {}
+    dummy_mp4 = _make_dummy_reel_mp4(tmp_path / "dummy.mp4", frames=4)
+
+    def _fake_proj(spec, kf_map, out_dir, **kwargs):
+        captured_kf.update(kf_map)
+        return {"projected_rgb_mp4": dummy_mp4, "disocclusion_mask_mp4": dummy_mp4, "rig_dir": out_dir}
+
+    monkeypatch.setattr(bp_mod, "render_projected_painting", _fake_proj)
+    monkeypatch.setattr(
+        cw_mod, "_dispatch_modal_batch",
+        lambda *_a, **_kw: {"clips": {"proj_kf": dummy_mp4.read_bytes()}, "elapsed_s": 0.1, "timings": {}},
+    )
+    kf_a, kf_b, kf_c = tmp_path / "ka.png", tmp_path / "kb.png", tmp_path / "kc.png"
+    for p in (kf_a, kf_b, kf_c):
+        Image.new("RGB", (32, 32), (40, 40, 40)).save(p)
+    mf = tmp_path / "shots_kf.json"
+    mf.write_text(json.dumps({"shots": [{
+        "key": "proj_kf", "mode": "vace_3d_project", "frames": 49, "painted_finish": False,
+        "scene_spec": {"stage": "chamber", "opener": "none", "camera": "arc_push"},
+        "keyframes": {"0": str(kf_a), "1": str(kf_b), "24": str(kf_c), "-1": str(kf_a)},
+        "prompt": "Painted room",
+    }]}), encoding="utf-8")
+    generate_plates(mf, tmp_path / "kf_out")
+    assert captured_kf == {1: kf_a, 2: kf_b, 25: kf_c, 49: kf_a}
+
+    # 3. clear_stale_pngs & render_blender_rig_depth passes --python-exit-code 1
+    stale_dir = tmp_path / "stale"
+    stale_dir.mkdir()
+    (stale_dir / "depth_0050.png").write_bytes(b"old")
+    (stale_dir / "keep.txt").write_text("ok", encoding="utf-8")
+    clear_stale_pngs(stale_dir, ("depth_*.png",))
+    assert not (stale_dir / "depth_0050.png").exists() and (stale_dir / "keep.txt").is_file()
+
+    seen_cmd: list[str] = []
+    with monkeypatch.context() as mp:
+        mp.setattr(br_mod.subprocess, "run", lambda cmd, **kw: seen_cmd.extend(cmd))
+        mp.setattr(br_mod, "normalize_depth_sequence", lambda d, o: o)
+        br_mod.render_blender_rig_depth("window_dive", stale_dir, num_frames=5)
+    assert "--python-exit-code" in seen_cmd and "1" in seen_cmd
+
+    # 4. Non-1080p MP4 scales cleanly instead of scrambling byte stride
+    small_mp4 = tmp_path / "small_360x640.mp4"
+    subprocess.run(
+        [
+            "ffmpeg", "-y", "-v", "error",
+            "-f", "lavfi", "-i", "testsrc2=size=360x640:rate=30:duration=0.2",
+            "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", str(small_mp4),
+        ],
+        check=True,
+    )
+    frs_scaled = read_mp4_rgb_frames(small_mp4)
+    assert len(frs_scaled) >= 4 and frs_scaled[0].shape == (1920, 1080, 3)
+    ramped_small = apply_speed_ramp(small_mp4, tmp_path / "ramped_small.mp4", keyframes=[(0.0, 1.0)], out_duration_s=0.2)
+    assert (probe_reel_mp4(ramped_small)["width"], probe_reel_mp4(ramped_small)["height"]) == (1080, 1920)
+
+    # 5. render_3d_occluded_title handles 16-bit Blender depth_*.png without Pillow clamping
+    d16_dir = tmp_path / "d16_title"
+    d16_dir.mkdir()
+    d16 = np.full((64, 36), 32768, dtype="<u2")
+    subprocess.run(
+        [
+            "ffmpeg", "-y", "-v", "error",
+            "-f", "rawvideo", "-pix_fmt", "gray16le", "-s", "36x64", "-i", "-",
+            "-pix_fmt", "gray16be", str(d16_dir / "depth_0001.png"),
+        ],
+        input=d16.tobytes(),
+        check=True,
+    )
+    titled16 = render_3d_occluded_title(dummy_mp4, d16_dir, tmp_path / "titled16.mp4", rig_name="window_dive", line1="Test")
+    assert (probe_reel_mp4(titled16)["width"], probe_reel_mp4(titled16)["height"]) == (1080, 1920)
+
+

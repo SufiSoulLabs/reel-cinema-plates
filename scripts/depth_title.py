@@ -20,7 +20,7 @@ ROOT = Path(__file__).resolve().parent.parent
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from scripts.blender_rigs import RIG_CONFIGS, eval_rig_camera, eval_rig_lens
+from scripts.blender_rigs import RIG_CONFIGS, _read_depth_png_linear, eval_rig_camera, eval_rig_lens
 
 W, H, FPS = 1080, 1920, 30
 
@@ -38,7 +38,7 @@ def find_perspective_coeffs(src_pts: list[tuple[float, float]], dst_pts: list[tu
 
 def read_mp4_rgb_frames(mp4_path: Path, w: int = W, h: int = H) -> list[np.ndarray]:
     raw = subprocess.check_output(
-        ["ffmpeg", "-v", "error", "-i", str(mp4_path), "-f", "rawvideo", "-pix_fmt", "rgb24", "pipe:1"]
+        ["ffmpeg", "-v", "error", "-i", str(mp4_path), "-vf", f"scale={w}:{h}", "-f", "rawvideo", "-pix_fmt", "rgb24", "pipe:1"]
     )
     fb = w * h * 3
     return [np.frombuffer(raw[i * fb : (i + 1) * fb], dtype=np.uint8).reshape(h, w, 3) for i in range(len(raw) // fb)]
@@ -126,7 +126,7 @@ def render_3d_occluded_title(
     if not depth_files:
         raise FileNotFoundError(f"No depth_*.png frames in {depth_dir}")
     depth_m_frames = [
-        mist_start + mist_depth * (1.0 - np.power(np.asarray(Image.open(p).convert("L").resize((W, H), Image.Resampling.BILINEAR), dtype=np.float32) / 255.0, 2.2))
+        mist_start + mist_depth * (1.0 - np.asarray(Image.fromarray(_read_depth_png_linear(p), mode="F").resize((W, H), Image.Resampling.BILINEAR), dtype=np.float32))
         for p in depth_files
     ]
     n_depth = len(depth_m_frames)
@@ -256,7 +256,14 @@ def render_video_depth_title(
         title_tex = title_tex.filter(ImageFilter.GaussianBlur(radius=float(bokeh_radius)))
 
     depth_frames = [
-        np.asarray(Image.open(p).convert("L").resize((W, H), Image.Resampling.BILINEAR), dtype=np.float32) / 255.0
+        np.asarray(
+            Image.fromarray(
+                _read_depth_png_linear(p) if p.name.startswith("depth_")
+                else np.asarray(Image.open(p).convert("L"), dtype=np.float32) / 255.0,
+                mode="F",
+            ).resize((W, H), Image.Resampling.BILINEAR),
+            dtype=np.float32,
+        )
         for p in depth_files
     ]
     n_depth = len(depth_frames)
