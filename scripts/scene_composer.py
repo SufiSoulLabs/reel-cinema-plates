@@ -1,29 +1,21 @@
 #!/usr/bin/env python3
 """Universal Composable Headless Blender 4.0.2 Scene Engine ($0.00 CPU).
 
-Replaces hardcoded single-room presets with 5 orthogonal, multiplicative axes:
-  1. stage   (7 parameterized architectural/macro spaces)
+Composes 3D living-painting sets across orthogonal axes:
+  1. stage   (12 architectural/macro worlds)
   2. opener  (7 animated/Start-Covered foreground portals: dilating_iris, swinging_doors, spinning_gears, ...)
-  3. props   (any Poly Haven CC0-1.0 photogrammetry GLTF or custom GLB, auto-scaled to target meters)
-  4. physics (static | rotate | swing_open | rigidbody_freeze bullet-time | orbit_ring)
-  5. camera  (7 PACE auto-aiming camera grammars: push_through, probe_slalom, vertigo_dolly_zoom, ...)
-
-Exports clay_f01.png + clay_f48.png (for Clay-to-Photoreal Frame-0 Pixel-Lock), clip-global Mist Z
-(depth_*.png + depth_norm.mp4), AND exact smooth camera-space Normals (normal_*.png) in one fast CPU run.
+  3. props   (522+ Poly Haven CC0-1.0 photogrammetry GLTFs, procedural curtain/water_plane, or custom GLBs)
+  4. physics (8 modes: static, rotate, rigidbody_freeze, orbit_ring, sway_pendulum, float_drift, cloth_breeze, water_ripple)
+  5. camera  (8 PACE auto-aiming cameras × 4 non-linear camera_ease velocity curves)
 """
 from __future__ import annotations
 
-import glob
 import math
-import os
-import subprocess
 from pathlib import Path
 from typing import Any
 
 import numpy as np
 from PIL import Image
-
-from scripts.polyhaven_cache import ensure_cc0_gltf
 
 
 def _read_depth_png_linear(path: str | Path) -> np.ndarray:
@@ -44,43 +36,6 @@ def clear_stale_pngs(directory: Path, patterns: tuple[str, ...]) -> None:
     for pat in patterns:
         for fp in directory.glob(pat):
             fp.unlink(missing_ok=True)
-
-
-def normalize_depth_sequence(
-    raw_dir: Path,
-    out_mp4: Path,
-    *,
-    fps: int = 16,
-    gamma: float = 1.15,
-) -> Path:
-    """Convert raw Blender Mist depth (16-bit linear or legacy 8-bit sRGB) to clip-global MiDaS-range contrast."""
-    files = sorted(glob.glob(str(raw_dir / "depth_*.png")))
-    if not files:
-        raise FileNotFoundError(f"No depth_*.png frames found in {raw_dir}")
-    lin = [_read_depth_png_linear(f) for f in files]
-    stack = np.stack(lin, axis=0)
-    lo = float(np.percentile(stack, 1.0))
-    hi = float(np.percentile(stack, 99.5))
-    span = max(0.05, hi - lo)
-
-    norm_dir = raw_dir / "depth_norm"
-    norm_dir.mkdir(parents=True, exist_ok=True)
-    clear_stale_pngs(norm_dir, ("d_*.png",))
-    for idx, a in enumerate(lin, 1):
-        n = np.clip((a - lo) / span, 0.0, 1.0)
-        u8 = np.clip((0.02 + 0.96 * np.power(n, float(gamma))) * 255.0, 0, 255).astype(np.uint8)
-        Image.fromarray(u8, mode="L").convert("RGB").save(norm_dir / f"d_{idx:04d}.png")
-
-    subprocess.run(
-        [
-            "ffmpeg", "-y", "-v", "error", "-framerate", str(fps),
-            "-i", str(norm_dir / "d_%04d.png"),
-            "-c:v", "libx264", "-preset", "fast", "-crf", "14", "-pix_fmt", "yuv420p",
-            str(out_mp4),
-        ],
-        check=True,
-    )
-    return out_mp4
 
 ALLOWED_STAGES = frozenset({
     "chamber",
@@ -398,46 +353,6 @@ def _camera_curve_for_spec(spec: dict[str, Any]) -> dict[str, Any]:
         }
     cfg["pts"] = _clamp_pts_for_stage(stage, cfg["pts"], hy)
     return cfg
-
-
-def _eval_spec_pos_tgt(spec: dict[str, Any], t: float) -> tuple[np.ndarray, np.ndarray, float]:
-    cfg = _camera_curve_for_spec(spec)
-    pts = [np.array(p, dtype=np.float64) for p in cfg["pts"]]
-    t_c = max(0.0, min(1.0, float(t)))
-    seg_f = t_c * (len(pts) - 1)
-    idx = min(int(seg_f), len(pts) - 2)
-    u = seg_f - idx
-    p0, p1, p2, p3 = pts[max(0, idx - 1)], pts[idx], pts[idx + 1], pts[min(len(pts) - 1, idx + 2)]
-    pos = 0.5 * (
-        (2.0 * p1)
-        + (-p0 + p2) * u
-        + (2.0 * p0 - 5.0 * p1 + 4.0 * p2 - p3) * (u * u)
-        + (-p0 + 3.0 * p1 - 3.0 * p2 + p3) * (u * u * u)
-    )
-    wb = min(1.0, t_c / 0.55)
-    wb = wb * wb * (3.0 - 2.0 * wb)
-    tgt = np.array(cfg["tgt_start"], dtype=np.float64) * (1.0 - wb) + np.array(cfg["tgt_end"], dtype=np.float64) * wb
-    return pos, tgt, t_c
-
-
-def eval_spec_lens(spec: dict[str, Any], t: float) -> float:
-    """Analytical focal length (mm) for any composed SceneSpec at t in [0, 1]."""
-    cfg = _camera_curve_for_spec(spec)
-    lens0, lens1 = float(cfg["lens"]), float(cfg["lens_end"])
-    if cfg.get("vertigo_lock"):
-        pos0, tgt0, _ = _eval_spec_pos_tgt(spec, 0.0)
-        pos_t, tgt_t, _ = _eval_spec_pos_tgt(spec, t)
-        d0 = max(1e-6, float(np.linalg.norm(tgt0 - pos0)))
-        return lens0 * (float(np.linalg.norm(tgt_t - pos_t)) / d0)
-    t_c = max(0.0, min(1.0, float(t)))
-    s = t_c * t_c * (3.0 - 2.0 * t_c)
-    return lens0 + (lens1 - lens0) * s
-
-
-def eval_spec_focus_distance(spec: dict[str, Any], t: float) -> float:
-    """Exact optical focus distance (meters) from camera to hero target at t in [0, 1]."""
-    pos, tgt, _ = _eval_spec_pos_tgt(spec, t)
-    return max(0.15, float(np.linalg.norm(tgt - pos)))
 
 
 def eval_spec_mist_bounds(spec: dict[str, Any]) -> tuple[float, float]:
@@ -980,7 +895,14 @@ for idx, pr in enumerate(PROPS):
             obj.keyframe_insert("rotation_euler", frame=f)
     elif phys in ("cloth_breeze", "water_ripple"):
         # Organic deforming world motion with VFX Rest-Position pinning (zero texture sliding!)
-        _targets = [obj] if obj.type == "MESH" else [o for o in scene.objects if o.type == "MESH" and o.parent == obj]
+        def _is_desc(_cand, _root):
+            _cur = _cand
+            while _cur is not None:
+                if _cur == _root:
+                    return True
+                _cur = _cur.parent
+            return False
+        _targets = [o for o in scene.objects if o.type == "MESH" and _is_desc(o, obj)]
         _wind_emp = bpy.data.objects.new(f"DeformDriver_{{idx}}", None)
         scene.collection.objects.link(_wind_emp)
         _speed = float(pr.get("speed", 1.2 if phys == "cloth_breeze" else 0.9))
@@ -1200,118 +1122,4 @@ for f in range(1, N_FRAMES + 1):
 scene.render.engine = "CYCLES"; scene.cycles.device = "CPU"; scene.cycles.use_denoising = False
 scene.render.resolution_x, scene.render.resolution_y, scene.render.resolution_percentage = W, H, 100
 scene.render.image_settings.file_format = "PNG"; scene.render.image_settings.color_mode = "RGB"
-
-if not STOP_BEFORE_RENDER:
-    # Clay lookdev stills (for Clay-to-Painting / Clay-to-Photoreal Pixel-Lock & visual QA)
-    scene.cycles.samples = 8; scene.cycles.max_bounces = 2
-    if PAINTERLY_CLAY:
-        try:
-            scene.use_nodes = True; nt_c = scene.node_tree; nt_c.nodes.clear()
-            rl_c = nt_c.nodes.new("CompositorNodeRLayers")
-            kuw = nt_c.nodes.new("CompositorNodeKuwahara")
-            kuw.variation = "ANISOTROPIC"
-            kuw.size = 5
-            if hasattr(kuw, "uniformity"):
-                kuw.uniformity = 3
-            comp_c = nt_c.nodes.new("CompositorNodeComposite")
-            nt_c.links.new(rl_c.outputs["Image"], kuw.inputs["Image"])
-            nt_c.links.new(kuw.outputs["Image"], comp_c.inputs["Image"])
-        except Exception:
-            scene.use_nodes = False
-    else:
-        scene.use_nodes = False
-    for cf in CLAY_FRAMES:
-        if 1 <= cf <= N_FRAMES:
-            scene.frame_set(cf); scene.render.filepath = str(OUT_DIR / f"clay_f{{cf:02d}}.png")
-            bpy.ops.render.render(write_still=True)
-
-    # 1-sample geometric Mist Z + optional analytical Normal pass in ONE pass!
-    scene.cycles.samples = 1; scene.cycles.max_bounces = 0; scene.cycles.diffuse_bounces = 0; scene.cycles.glossy_bounces = 0
-    scene.view_layers[0].use_pass_mist = True
-    scene.view_layers[0].use_pass_normal = EXPORT_NORMALS
-    scene.world.mist_settings.use_mist = True
-    scene.world.mist_settings.falloff = "LINEAR"; scene.world.mist_settings.start = MIST_START; scene.world.mist_settings.depth = MIST_DEPTH
-    scene.use_nodes = True; nt = scene.node_tree; nt.nodes.clear()
-    rl = nt.nodes.new("CompositorNodeRLayers")
-    inv = nt.nodes.new("CompositorNodeInvert")
-    comp = nt.nodes.new("CompositorNodeComposite")
-    nt.links.new(rl.outputs["Mist"], inv.inputs["Color"])
-    nt.links.new(inv.outputs["Color"], comp.inputs["Image"])
-    if EXPORT_NORMALS:
-        # Map world/camera normals [-1, 1] -> [0, 1] in 16-bit linear RGB PNG (zero 8-bit stair-stepping!)
-        fout = nt.nodes.new("CompositorNodeOutputFile")
-        fout.base_path = str(OUT_DIR)
-        fout.format.file_format = "PNG"
-        fout.format.color_mode = "RGB"
-        fout.format.color_depth = "16"
-        fout.format.color_management = "OVERRIDE"
-        fout.format.view_settings.view_transform = "Raw"
-        fout.format.view_settings.look = "None"
-        fout.file_slots[0].path = "normal_"
-        scale_n = nt.nodes.new("CompositorNodeMixRGB")
-        scale_n.blend_type = "MULTIPLY"
-        scale_n.inputs[2].default_value = (0.5, 0.5, 0.5, 1.0)
-        bias_n = nt.nodes.new("CompositorNodeMixRGB")
-        bias_n.blend_type = "ADD"
-        bias_n.inputs[2].default_value = (0.5, 0.5, 0.5, 1.0)
-        nt.links.new(rl.outputs["Normal"], scale_n.inputs[1])
-        nt.links.new(scale_n.outputs["Image"], bias_n.inputs[1])
-        nt.links.new(bias_n.outputs["Image"], fout.inputs[0])
-    scene.render.image_settings.file_format = "PNG"; scene.render.image_settings.color_mode = "BW"; scene.render.image_settings.color_depth = "16"
-    scene.view_settings.view_transform = "Raw"; scene.view_settings.look = "None"
-    scene.render.filepath = str(OUT_DIR / "depth_")
-    bpy.ops.render.render(animation=True)
 '''
-
-
-def render_composed_scene(
-    spec: dict[str, Any],
-    out_dir: Path,
-    *,
-    num_frames: int = 65,
-    width: int = 480,
-    height: int = 832,
-    export_normals: bool = True,
-    painterly_clay: bool = False,
-    painterly_geometry: bool = False,
-) -> dict[str, Any]:
-    """Resolve any Poly Haven CC0 props, run headless Blender locally ($0.00), and return depth/normal/clay paths."""
-    errs = validate_scene_spec(spec)
-    if errs:
-        raise ValueError("Invalid SceneSpec:\n  - " + "\n  - ".join(errs))
-    out_dir.mkdir(parents=True, exist_ok=True)
-    clear_stale_pngs(out_dir, ("depth_*.png", "normal_*.png"))
-    resolved_gltfs: dict[int, str] = {}
-    for idx, pr in enumerate(spec.get("props") or []):
-        if pr.get("polyhaven_id"):
-            gltf_p = ensure_cc0_gltf(str(pr["polyhaven_id"]), resolution=str(pr.get("resolution", "1k")))
-            resolved_gltfs[idx] = str(gltf_p)
-        elif pr.get("glb_path"):
-            resolved_gltfs[idx] = str(Path(pr["glb_path"]).resolve())
-
-    use_p_clay = bool(painterly_clay or spec.get("painterly_clay", False))
-    use_p_geom = bool(painterly_geometry or spec.get("painterly_geometry", False))
-    script_p = out_dir / "composed_scene.py"
-    script_p.write_text(
-        build_composed_blender_script(
-            spec,
-            resolved_gltfs=resolved_gltfs,
-            num_frames=num_frames,
-            width=width,
-            height=height,
-            export_normals=export_normals,
-            painterly_clay=use_p_clay,
-            painterly_geometry=use_p_geom,
-        ),
-        encoding="utf-8",
-    )
-    env = {**os.environ, "OUT_DIR": str(out_dir)}
-    subprocess.run(["blender", "--background", "--python-exit-code", "1", "--python", str(script_p)], env=env, check=True)
-    depth_mp4 = normalize_depth_sequence(out_dir, out_dir / "composed_depth_norm.mp4")
-    return {
-        "depth_mp4": depth_mp4,
-        "rig_dir": out_dir,
-        "clay_f01": out_dir / "clay_f01.png",
-        "clay_f48": out_dir / "clay_f48.png",
-        "resolved_gltfs": resolved_gltfs,
-    }

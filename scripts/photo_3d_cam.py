@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""Universal Single-Photo-to-3D Impossible Camera Engine ($0.00 CPU, 0.00 GB new weights).
+"""Single-Painting-to-3D Impossible Camera Engine ($0.00 CPU).
 
-Lifts ANY single 10/10 photorealistic still into metric 3D via cached Apache-2.0 Depth-Anything-V2-Small,
-flags depth-discontinuity silhouettes (preventing foreground rubber-smearing), re-projects via vectorized
-NumPy Z-buffer splatting along 5 impossible cinema camera curves, and emits VACE-ready
-(warped_rgb.mp4, disocclusion_mask.mp4) + exact per-frame meter Z-maps for cinema_optics.py.
+Lifts any single gouache/dry-oil painting into metric 3D via Apache-2.0 Depth-Anything-3 Mono Large
+(with baked sky-segmentation head clamping skies to z_far), flags depth-discontinuity silhouettes,
+re-projects via precomputed NumPy Z-buffer splatting along 5 camera curves, and emits VACE-ready
+16fps + native-30fps blend-back MP4s and meter Z-maps for cinema_optics.py.
 """
 from __future__ import annotations
 
@@ -151,35 +151,46 @@ def _rot_matrix(pitch: float, yaw: float, roll: float) -> np.ndarray:
     return rz @ rx @ ry
 
 
-def _warp_frame_zbuffer(
-    rgb_u8: np.ndarray,
-    z_m: np.ndarray,
-    valid_edge: np.ndarray,
+def _dilate_bool_separable(mask: np.ndarray, rad: int) -> np.ndarray:
+    """Exact separable square boolean dilation (~20x faster than PIL MaxFilter(13))."""
+    r = int(rad)
+    if r <= 0 or not bool(mask.any()):
+        return mask
+    mh, mw = mask.shape
+    px = np.pad(mask, ((0, 0), (r, r)), mode="edge")
+    mx = mask.copy()
+    for dx in range(-r, r + 1):
+        if dx != 0:
+            mx |= px[:, r + dx : r + dx + mw]
+    py = np.pad(mx, ((r, r), (0, 0)), mode="edge")
+    out = mx.copy()
+    for dy in range(-r, r + 1):
+        if dy != 0:
+            out |= py[r + dy : r + dy + mh, :]
+    return out
+
+
+def _warp_points_zbuffer(
+    pts_valid: np.ndarray,
+    cols_valid: np.ndarray,
+    h: int,
+    w: int,
+    z_far_fill: float,
     cam_pos: np.ndarray,
     cam_rot: np.ndarray,
-    f_base: float,
     f_cur: float,
     *,
     hole_dilate_px: int = 6,
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """Vectorized 2x2 splat Z-buffer re-projection returning (warped_rgb_u8, hole_mask_u8, new_z_m)."""
-    h, w = rgb_u8.shape[:2]
+    """Vectorized 2x2 splat Z-buffer re-projection on a precomputed 3D point cloud."""
     cx, cy = (w - 1) * 0.5, (h - 1) * 0.5
-    yy, xx = np.mgrid[0:h, 0:w].astype(np.float64)
-
-    # Unproject pixels into 3D world points
-    x3 = (xx - cx) * z_m / f_base
-    y3 = (yy - cy) * z_m / f_base
-    pts = np.stack([x3, y3, z_m.astype(np.float64)], axis=-1).reshape(-1, 3)
-
-    # Transform into moving camera frame
     r_inv = _rot_matrix(*cam_rot).T
-    rel = (pts - cam_pos[None, :]) @ r_inv.T
+    rel = (pts_valid - cam_pos[None, :]) @ r_inv.T
     zc = rel[:, 2]
-    keep = (zc > 0.15) & valid_edge.reshape(-1)
+    keep = zc > 0.15
     rel = rel[keep]
     zc = zc[keep]
-    cols = rgb_u8.reshape(-1, 3)[keep]
+    cols = cols_valid[keep]
 
     u = np.rint(rel[:, 0] * (f_cur / zc) + cx).astype(np.int32)
     v = np.rint(rel[:, 1] * (f_cur / zc) + cy).astype(np.int32)
@@ -189,7 +200,7 @@ def _warp_frame_zbuffer(
     u, v, zc, cols = u[order], v[order], zc[order], cols[order]
 
     out_rgb = np.full((h, w, 3), 128, dtype=np.uint8)
-    out_z = np.full((h, w), float(z_m.max()), dtype=np.float32)
+    out_z = np.full((h, w), float(z_far_fill), dtype=np.float32)
     filled = np.zeros((h, w), dtype=bool)
 
     # 2x2 splat eliminates single-pixel pinhole cracks when zooming forward
@@ -202,11 +213,10 @@ def _warp_frame_zbuffer(
         out_z[vv, uu] = zc[inb].astype(np.float32)
         filled[vv, uu] = True
 
-    hole = (~filled).astype(np.uint8) * 255
-    if hole_dilate_px > 0 and hole.max() > 0:
-        ksz = int(hole_dilate_px) * 2 + 1
-        hole = np.asarray(Image.fromarray(hole, mode="L").filter(ImageFilter.MaxFilter(ksz)), dtype=np.uint8)
-        out_rgb[hole > 127] = 128
+    hole_b = _dilate_bool_separable(~filled, hole_dilate_px)
+    hole = hole_b.astype(np.uint8) * 255
+    if hole_dilate_px > 0 and bool(hole_b.any()):
+        out_rgb[hole_b] = 128
     return out_rgb, hole, out_z
 
 
@@ -244,8 +254,9 @@ def render_photo_3d_trajectory(
     depth_override: np.ndarray | None = None,
     sky_mask_override: np.ndarray | None = None,
     depth_backend: str = "da3",
+    native_30fps_blendback: bool = True,
 ) -> dict[str, Any]:
-    """Lift a single painted hero image into 3D and emit VACE-ready (warped_mp4, mask_mp4, z_maps)."""
+    """Lift a single painted hero image into 3D and emit VACE-ready 16fps + native-30fps blend-back MP4s."""
     if preset not in ALLOWED_PHOTO_RIGS:
         raise ValueError(f"Unknown photo_rig {preset!r}; allowed={sorted(ALLOWED_PHOTO_RIGS)}")
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -272,6 +283,17 @@ def render_photo_3d_trajectory(
     pivot_z = float(np.median(mid_z[mid_fg])) if bool(mid_fg.any()) else float(np.median(mid_z))
     f_base = (28.0 / 36.0) * float(h)
 
+    # Precompute valid 3D world points ONCE across all frames (~2x faster CPU!)
+    cx, cy = (w - 1) * 0.5, (h - 1) * 0.5
+    yy, xx = np.mgrid[0:h, 0:w].astype(np.float64)
+    z_f64 = z_m.astype(np.float64)
+    x3 = (xx - cx) * z_f64 / f_base
+    y3 = (yy - cy) * z_f64 / f_base
+    keep_v = valid_edge.reshape(-1)
+    pts_valid = np.stack([x3, y3, z_f64], axis=-1).reshape(-1, 3)[keep_v]
+    cols_valid = rgb_u8.reshape(-1, 3)[keep_v]
+    z_far_fill = float(z_m.max())
+
     warped_frames: list[np.ndarray] = []
     mask_frames: list[np.ndarray] = []
     z_maps: list[np.ndarray] = []
@@ -286,8 +308,8 @@ def render_photo_3d_trajectory(
             focus_dists.append(pivot_z)
             continue
         pos, rot, f_scale = eval_photo_rig_pose(preset, t, pivot_z=pivot_z)
-        w_rgb, h_mask, nz = _warp_frame_zbuffer(
-            rgb_u8, z_m, valid_edge, pos, rot, f_base, f_base * f_scale,
+        w_rgb, h_mask, nz = _warp_points_zbuffer(
+            pts_valid, cols_valid, h, w, z_far_fill, pos, rot, f_base * f_scale,
             hole_dilate_px=hole_dilate_px,
         )
         warped_frames.append(w_rgb)
@@ -298,9 +320,37 @@ def render_photo_3d_trajectory(
     warped_mp4 = _write_mp4(warped_frames, out_dir / f"{preset}_warped.mp4", fps=16)
     mask_mp4 = _write_mp4(mask_frames, out_dir / f"{preset}_mask.mp4", fps=16)
     np.save(out_dir / f"{preset}_z_maps.npy", np.stack(z_maps, axis=0).astype(np.float16))
+
+    bb_warped_mp4: Path | None = None
+    bb_mask_mp4: Path | None = None
+    if native_30fps_blendback:
+        # Exact RIFE 30fps timestamps eliminate 16fps->30fps linear ghosting during Pixel-Space Blend-Back!
+        n_out_30 = int(round(((n_f - 1) / 16.0) * 30.0)) + 1
+        bb_rgb_30: list[np.ndarray] = []
+        bb_msk_30: list[np.ndarray] = []
+        for k_i in range(n_out_30):
+            pos_f = min(float(n_f - 1), (k_i / 30.0) * 16.0)
+            i_r = int(round(pos_f))
+            if abs(pos_f - i_r) < 1e-4:
+                bb_rgb_30.append(warped_frames[i_r])
+                bb_msk_30.append(mask_frames[i_r])
+            else:
+                t_30 = pos_f / max(1.0, float(n_f - 1))
+                pos, rot, f_scale = eval_photo_rig_pose(preset, t_30, pivot_z=pivot_z)
+                w_rgb, h_mask, _ = _warp_points_zbuffer(
+                    pts_valid, cols_valid, h, w, z_far_fill, pos, rot, f_base * f_scale,
+                    hole_dilate_px=hole_dilate_px,
+                )
+                bb_rgb_30.append(w_rgb)
+                bb_msk_30.append(h_mask)
+        bb_warped_mp4 = _write_mp4(bb_rgb_30, out_dir / f"{preset}_bb_warped.mp4", fps=30)
+        bb_mask_mp4 = _write_mp4(bb_msk_30, out_dir / f"{preset}_bb_mask.mp4", fps=30)
+
     return {
         "warped_mp4": warped_mp4,
         "mask_mp4": mask_mp4,
+        "bb_warped_mp4": bb_warped_mp4,
+        "bb_mask_mp4": bb_mask_mp4,
         "z_maps_npy": out_dir / f"{preset}_z_maps.npy",
         "focus_dists_m": focus_dists,
         "pivot_z_m": pivot_z,

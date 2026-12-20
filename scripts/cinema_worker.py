@@ -1,14 +1,14 @@
 #!/usr/bin/env python3
-"""Standalone Modal H100 Living Painted Cinema Studio v4.4 (1080x1920 @ 30fps CFR BT.709).
+"""Standalone Modal H100 Living Brushstroke Cinema Studio v5.0 (1080x1920 @ 30fps CFR BT.709).
 
 Supports 4 SPDX-clean (Apache-2.0 / MIT / BSD-3-Clause / CC0-1.0) painted cinema engines in ONE warm H100 boot:
-  1. `vace_3d_project` (Hero Living Painting): Blender Sticky-UV 3D painting projection -> Wan2.1-VACE-14B + LightX2V 6-step + MIT NAG
+  1. `vace_3d_project` (Hero Living Painting): Blender 3D painting projection + native-30fps Pixel-Space Blend-Back -> Wan2.1-VACE-14B + LightX2V 6-step + MIT NAG
   2. `vace_matchcut` (Portal Match-Cut): First+Last painted keyframe seamless portal bridge -> Wan2.1-VACE-14B + LightX2V 6-step + MIT NAG
-  3. `vace_3d_photo` (Single-Painting 3D Move): Depth-Anything-V2-Small 3D camera warp -> Wan2.1-VACE-14B inpaint + MIT NAG
+  3. `vace_3d_photo` (Single-Painting 3D Move): Sky-aware Depth-Anything-3 Mono Large 3D camera warp + native-30fps blend-back -> Wan2.1-VACE-14B + MIT NAG
   4. `i2v_a14b` (Framed Painted B-Roll): Wan2.2-I2V-A14B + LightX2V 4-step + PainterI2V motion boost + MIT NAG
 
 All shots finish inside the container via MIT RIFE v4.26 arbitrary-timestep 30fps + crisp antialias bicubic 1080x1920,
-followed by $0.00 local CPU `apply_painted_canvas_finish()`. SHA-256 cached in `<out_dir>/cinema_manifest.json`.
+followed by $0.00 local CPU Pixel-Space Blend-Back + `apply_painted_canvas_finish()`. SHA-256 cached in `<out_dir>/cinema_manifest.json`.
 """
 from __future__ import annotations
 
@@ -863,30 +863,23 @@ def finish_noir_painted_plate(
                 frames = blend_vace_over_projection(frames, bb[0], bb[1])
         elif z_maps_npy is not None and z_maps_npy.is_file():
             stem = z_maps_npy.name.replace("_z_maps.npy", "")
-            w_mp4 = z_maps_npy.parent / f"{stem}_warped.mp4"
-            m_mp4 = z_maps_npy.parent / f"{stem}_mask.mp4"
+            bb_w = z_maps_npy.parent / f"{stem}_bb_warped.mp4"
+            bb_m = z_maps_npy.parent / f"{stem}_bb_mask.mp4"
+            w_mp4 = bb_w if (bb_w.is_file() and bb_m.is_file()) else (z_maps_npy.parent / f"{stem}_warped.mp4")
+            m_mp4 = bb_m if (bb_w.is_file() and bb_m.is_file()) else (z_maps_npy.parent / f"{stem}_mask.mp4")
             if w_mp4.is_file() and m_mp4.is_file():
-                w_info = probe_reel_mp4(w_mp4)
-                ww, wh = int(w_info["width"]), int(w_info["height"])
-                wb = subprocess.check_output(["ffmpeg", "-v", "error", "-i", str(w_mp4), "-f", "rawvideo", "-pix_fmt", "rgb24", "-"])
-                mb = subprocess.check_output(["ffmpeg", "-v", "error", "-i", str(m_mp4), "-f", "rawvideo", "-pix_fmt", "gray", "-"])
-                wn = len(wb) // (ww * wh * 3)
-                mn = len(mb) // (ww * wh)
-                if wn > 0 and wn == mn:
-                    w_src = [np.frombuffer(wb[i * ww * wh * 3 : (i + 1) * ww * wh * 3], dtype=np.uint8).reshape((wh, ww, 3)) for i in range(wn)]
-                    m_src = [np.frombuffer(mb[i * ww * wh : (i + 1) * ww * wh], dtype=np.uint8).reshape((wh, ww)) for i in range(mn)]
-                    p_proj: list[np.ndarray] = []
-                    p_mask: list[np.ndarray] = []
-                    for k in range(n):
-                        pos = (k / max(1, n - 1)) * (wn - 1)
-                        i0, i1 = min(wn - 1, int(pos)), min(wn - 1, int(pos) + 1)
-                        frac = pos - i0
-                        r0 = np.asarray(Image.fromarray(w_src[i0]).resize((w, h), Image.Resampling.LANCZOS), dtype=np.float32)
-                        r1 = np.asarray(Image.fromarray(w_src[i1]).resize((w, h), Image.Resampling.LANCZOS), dtype=np.float32)
-                        p_proj.append((r0 * (1.0 - frac) + r1 * frac).round().astype(np.uint8))
-                        m0 = np.asarray(Image.fromarray(m_src[i0], mode="L").resize((w, h), Image.Resampling.BILINEAR), dtype=np.float32) / 255.0
-                        m1 = np.asarray(Image.fromarray(m_src[i1], mode="L").resize((w, h), Image.Resampling.BILINEAR), dtype=np.float32) / 255.0
-                        p_mask.append(np.maximum(m0, m1))
+                wb = subprocess.check_output(
+                    ["ffmpeg", "-v", "error", "-i", str(w_mp4), "-vf", f"scale={w}:{h}:flags=lanczos", "-f", "rawvideo", "-pix_fmt", "rgb24", "-"]
+                )
+                mb = subprocess.check_output(
+                    ["ffmpeg", "-v", "error", "-i", str(m_mp4), "-vf", f"scale={w}:{h}:flags=bilinear", "-f", "rawvideo", "-pix_fmt", "gray", "-"]
+                )
+                wn = len(wb) // (w * h * 3)
+                mn = len(mb) // (w * h)
+                # Only blend-back on exact 1:1 timestamp match (never linearly double-expose 16fps onto 30fps!)
+                if wn == n and mn == n:
+                    p_proj = [np.frombuffer(wb[i * w * h * 3 : (i + 1) * w * h * 3], dtype=np.uint8).reshape((h, w, 3)) for i in range(n)]
+                    p_mask = [np.frombuffer(mb[i * w * h : (i + 1) * w * h], dtype=np.uint8).reshape((h, w)).astype(np.float32) / 255.0 for i in range(n)]
                     frames = blend_vace_over_projection(frames, p_proj, p_mask)
 
     z_maps: list[np.ndarray] | None = None
@@ -993,23 +986,26 @@ def _dispatch_modal_batch(
     pending: list[dict[str, Any]],
     *,
     modes_needed: list[str],
+    warm_cache: bool = False,
 ) -> dict[str, Any]:
     """Use deployed memory-snapshotted CinemaH100Worker when available, falling back to ephemeral app.run()."""
     try:
         worker_cls = modal.Cls.from_name(APP_NAME, "CinemaH100Worker")
-        warm_fn = modal.Function.from_name(APP_NAME, "warm_model_cache_cpu")
-        warm_info = warm_fn.remote(modes_needed)
-        print(f"[cache] deployed cpu pre-warm: {warm_info}", flush=True)
+        if warm_cache:
+            warm_fn = modal.Function.from_name(APP_NAME, "warm_model_cache_cpu")
+            warm_info = warm_fn.remote(modes_needed)
+            print(f"[cache] deployed cpu pre-warm: {warm_info}", flush=True)
         return worker_cls().render_batch.remote(pending)
     except Exception as exc:
         print(f"[modal] deployed CinemaH100Worker fallback ({exc}); running ephemeral app...", flush=True)
         with modal.enable_output(), app.run():
-            warm_info = warm_model_cache_cpu.remote(modes_needed)
-            print(f"[cache] cpu pre-warm: {warm_info}", flush=True)
+            if warm_cache:
+                warm_info = warm_model_cache_cpu.remote(modes_needed)
+                print(f"[cache] cpu pre-warm: {warm_info}", flush=True)
             return CinemaH100Worker().render_batch.remote(pending)
 
 
-def generate_plates(manifest_path: Path, out_dir: Path) -> dict[str, Any]:
+def generate_plates(manifest_path: Path, out_dir: Path, *, warm_cache: bool = False) -> dict[str, Any]:
     """Generate, auto-finish (`noir_painted`), and SHA-256 cache all declared shots in one warm Modal H100 batch."""
     manifest_path = manifest_path.resolve()
     base_dir = manifest_path.parent
@@ -1037,18 +1033,23 @@ def generate_plates(manifest_path: Path, out_dir: Path) -> dict[str, Any]:
     for s in shots:
         key, mode = str(s["key"]), str(s.get("mode") or "i2v_a14b")
         look = resolve_look(s)
-        paths = [
-            p for p in [
-                _resolve(s.get("hero_image")), _resolve(s.get("last_image")),
-                _resolve(s.get("frame_start")), _resolve(s.get("frame_end")),
-                _resolve(s.get("projected_rgb_mp4")), _resolve(s.get("disocclusion_mask_mp4")),
-                _resolve(s.get("backdrop_image")), _resolve(s.get("palette_ref_image")),
-            ]
-            if p
+        named_paths = [
+            (field, _resolve(s.get(field)))
+            for field in (
+                "hero_image", "last_image", "frame_start", "frame_end",
+                "projected_rgb_mp4", "disocclusion_mask_mp4", "backdrop_image", "palette_ref_image",
+            )
+            if s.get(field)
         ]
-        kf_paths = [p for p in (_resolve(v) for v in (s.get("keyframes") or {}).values()) if p]
-        ref_paths = [p for p in (_resolve(r) for r in (s.get("ref_images") or [])) if p]
-        asset_hashes = [hashlib.sha256(p.read_bytes()).hexdigest()[:16] for p in paths + kf_paths + ref_paths if p.is_file()]
+        kf_named = [(f"keyframes[{k}]", _resolve(v)) for k, v in sorted((s.get("keyframes") or {}).items())]
+        ref_named = [(f"ref_images[{i}]", _resolve(r)) for i, r in enumerate(s.get("ref_images") or [])]
+        for field, p in named_paths + kf_named + ref_named:
+            if p is None or not p.is_file():
+                raise FileNotFoundError(f"Shot {key!r}: missing {field} file: {p}")
+        paths = [p for _, p in named_paths if p is not None]
+        kf_paths = [p for _, p in kf_named if p is not None]
+        ref_paths = [p for _, p in ref_named if p is not None]
+        asset_hashes = [hashlib.sha256(p.read_bytes()).hexdigest()[:16] for p in paths + kf_paths + ref_paths]
         h = shot_sha256(s, asset_hashes)
         hashes[key] = h
         if cache.get(key) == h and (out_dir / f"{key}.mp4").is_file():
@@ -1167,6 +1168,7 @@ def generate_plates(manifest_path: Path, out_dir: Path) -> dict[str, Any]:
                 num_frames=job["frames"],
                 width=720 if job["native_720p"] else 480,
                 height=1280 if job["native_720p"] else 832,
+                native_30fps_blendback=bool(s.get("blendback", True)),
             )
             shot_z_npy = Path(p_res["z_maps_npy"])
             job["warped_bytes"] = Path(p_res["warped_mp4"]).read_bytes()
@@ -1179,7 +1181,7 @@ def generate_plates(manifest_path: Path, out_dir: Path) -> dict[str, Any]:
         return {"status": "CACHE_HIT", "generated": [], "cached": cached}
 
     modes_needed = sorted({str(j["mode"]) for j in pending})
-    res = _dispatch_modal_batch(pending, modes_needed=modes_needed)
+    res = _dispatch_modal_batch(pending, modes_needed=modes_needed, warm_cache=warm_cache)
 
     # Persist ALL raw Modal renders to disk FIRST so zero GPU work is ever lost if local finishing is interrupted
     raw_paths: dict[str, Path] = {}
@@ -1218,8 +1220,9 @@ def main() -> int:
     ap = argparse.ArgumentParser(description="Generate & polish 1080x1920 @ 30fps cinema plates via Modal H100.")
     ap.add_argument("manifest", type=Path, help="Path to shots.json")
     ap.add_argument("--out-dir", type=Path, default=Path("outputs"), help="Directory for MP4 plates and cache manifest")
+    ap.add_argument("--warm-cache", action="store_true", help="Pre-warm HF weights on CPU before H100 (only needed on empty volume)")
     args = ap.parse_args()
-    print(json.dumps(generate_plates(args.manifest, args.out_dir), indent=2))
+    print(json.dumps(generate_plates(args.manifest, args.out_dir, warm_cache=args.warm_cache), indent=2))
     return 0
 
 

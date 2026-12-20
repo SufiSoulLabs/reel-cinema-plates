@@ -164,12 +164,25 @@ def duck_foley_under_host_audio(
         }
 
 
-def _read_rgb_frames(mp4_path: Path) -> list[np.ndarray]:
-    raw = subprocess.check_output(
-        ["ffmpeg", "-v", "error", "-i", str(mp4_path), "-vf", f"scale={W}:{H},fps={FPS}", "-f", "rawvideo", "-pix_fmt", "rgb24", "pipe:1"]
+def _open_rgb_stream(mp4_path: Path) -> subprocess.Popen[bytes]:
+    return subprocess.Popen(
+        [
+            "ffmpeg", "-v", "error", "-i", str(mp4_path),
+            "-vf", f"scale={W}:{H},fps={FPS}", "-f", "rawvideo", "-pix_fmt", "rgb24", "pipe:1",
+        ],
+        stdout=subprocess.PIPE,
     )
-    fb = W * H * 3
-    return [np.frombuffer(raw[i * fb : (i + 1) * fb], dtype=np.uint8).reshape(H, W, 3) for i in range(len(raw) // fb)]
+
+
+def _read_exact(stream, nbytes: int) -> bytes:
+    """Read exactly `nbytes` from a pipe (handles short POSIX pipe reads cleanly)."""
+    buf = bytearray()
+    while len(buf) < nbytes:
+        chunk = stream.read(nbytes - len(buf))
+        if not chunk:
+            break
+        buf.extend(chunk)
+    return bytes(buf)
 
 
 def build_hybrid_editorial_reel(
@@ -181,7 +194,7 @@ def build_hybrid_editorial_reel(
     host_audio: Path | None = None,
     out_strip: Path | None = None,
 ) -> dict[str, Any]:
-    """Composite living-painting hooks, framed breakout plates with live light spill, and auto-ducked audio onto ANY host editorial MP4."""
+    """Stream-composite living-painting hooks, framed breakout plates with live light spill, and auto-ducked audio onto ANY host MP4."""
     base = (base_dir or host_video.parent).resolve()
 
     def _res(p: str | None) -> Path | None:
@@ -190,19 +203,37 @@ def build_hybrid_editorial_reel(
         pp = Path(p)
         return pp if pp.is_absolute() else (base / pp)
 
-    host_frames = _read_rgb_frames(host_video)
-    if not host_frames:
-        raise RuntimeError(f"Empty host video: {host_video}")
-    n_total = len(host_frames)
+    host_info = probe_reel_mp4(host_video)
+    total_dur_s = max(1.0 / FPS, float(host_info["duration"]))
+    est_frames = max(1, int(round(total_dur_s * FPS)))
 
     with tempfile.TemporaryDirectory() as td:
         tmp = Path(td)
 
-        # 1) Optional Opening Painted Hook (with optional speed ramp and smooth morph into editorial card)
+        # 1) Validate & mix auto-ducked J-cut SFX cues under host narration first so encoder muxes in one streaming pass
+        foley_cues: list[dict[str, Any]] = []
+        for c in spec.get("foley_cues") or []:
+            wp = _res(c.get("wav"))
+            if wp is None or not wp.is_file():
+                raise FileNotFoundError(f"Missing foley_cues WAV: {wp or c.get('wav')!r}")
+            foley_cues.append({**c, "wav": str(wp)})
+        audio_src = host_audio if (host_audio and host_audio.is_file()) else host_video
+        master_wav = tmp / "bridge_audio.wav"
+        mix_info = duck_foley_under_host_audio(
+            audio_src,
+            foley_cues,
+            master_wav,
+            total_duration_s=total_dur_s,
+            foley_gain=float(spec.get("foley_gain", 0.82)),
+        )
+
+        # 2) Prepare optional Opening Painted Hook stream (optional speed ramp + smooth morph into editorial card)
+        hook_dec: subprocess.Popen[bytes] | None = None
         hook_cfg = spec.get("hook")
         if hook_cfg:
             hp = _res(hook_cfg["mp4"])
-            assert hp is not None and hp.is_file(), f"Missing hook mp4: {hp}"
+            if hp is None or not hp.is_file():
+                raise FileNotFoundError(f"Missing hook mp4: {hp}")
             work_hook = hp
             if hook_cfg.get("speed_ramp"):
                 work_hook = apply_speed_ramp(
@@ -226,129 +257,76 @@ def build_hybrid_editorial_reel(
                     total_out_frames=tot_f,
                     bg_rgb=(bg_rgb[0], bg_rgb[1], bg_rgb[2]),
                 )
-            hook_frames = _read_rgb_frames(work_hook)
-            replace_n = min(n_total, len(hook_frames))
-            for i in range(replace_n):
-                host_frames[i] = hook_frames[i]
+            hook_dec = _open_rgb_stream(work_hook)
 
-        # 2) Optional Framed Living Inset Plates (live ambient paper/noir light spill + optional 3D foreground break-out!)
+        # 3) Parse inset configs up front (frames & masks are loaded lazily only during [f_start, f_end] and freed right after!)
+        inset_cfgs: list[dict[str, Any]] = []
         for idx, ins in enumerate(spec.get("insets") or []):
             ip = _res(ins["mp4"])
-            assert ip is not None and ip.is_file(), f"Missing inset mp4: {ip}"
-            work_ins = ip
-            ins_frames = _read_rgb_frames(work_ins)
-            if not ins_frames:
-                continue
-
+            if ip is None or not ip.is_file():
+                raise FileNotFoundError(f"Missing inset mp4: {ip}")
             f_start = max(0, int(round(float(ins.get("start_s", 0.0)) * FPS)))
-            f_end = min(n_total, int(round(float(ins.get("end_s", n_total / float(FPS))) * FPS)))
+            f_end = int(round(float(ins.get("end_s", total_dur_s)) * FPS))
             if f_end <= f_start:
                 continue
-
             tx, ty, tw, th = [int(v) for v in ins["target_box"]]
-            spill = float(ins.get("light_spill", 0.16))
-            border_w = int(ins.get("border_width", 3))
-            border_col = tuple(int(v) for v in ins.get("border_color", (22, 31, 48)))
             do_breakout = bool(ins.get("breakout", False))
             margin = int(ins.get("breakout_margin_px", 88)) if do_breakout else 0
-            cutoff = float(ins.get("depth_cutoff", 0.56))
-            soft = max(1e-3, float(ins.get("softness", 0.07)))
-
-            mask_frames: list[np.ndarray] = []
-            if do_breakout:
-                mdir = _res(ins.get("depth_dir")) or (tmp / f"mask_{idx}")
-                mmode = str(ins.get("mask_mode", "depth"))
-                if mmode == "birefnet":
-                    mfiles = sorted(mdir.glob("matte_*.png"))
-                    if not mfiles:
-                        from scripts.video_depth import extract_birefnet_mattes
-                        mfiles = extract_birefnet_mattes(work_ins, mdir)
-                else:
-                    mfiles = sorted(mdir.glob("vdepth_*.png")) or sorted(mdir.glob("depth_*.png"))
-                    if not mfiles:
-                        from scripts.video_depth import extract_video_depth_maps
-                        mfiles = extract_video_depth_maps(work_ins, mdir)
-                from scripts.scene_composer import _read_depth_png_linear
-                mask_frames = [
-                    _read_depth_png_linear(p) if p.name.startswith("depth_")
-                    else np.asarray(Image.open(p).convert("L"), dtype=np.float32) / 255.0
-                    for p in mfiles
-                ]
-
             ex0, ey0 = max(0, tx - margin // 2), max(0, ty - margin)
             ex1, ey1 = min(W, tx + tw + margin // 2), min(H, ty + th)
             ew, eh = ex1 - ex0, ey1 - ey0
             in_box = np.zeros((eh, ew), dtype=np.float32)
             in_box[ty - ey0 : ty - ey0 + th, tx - ex0 : tx - ex0 + tw] = 1.0
+            inset_cfgs.append({
+                "idx": idx,
+                "path": ip,
+                "f_start": f_start,
+                "f_end": f_end,
+                "span": max(1, min(est_frames, f_end) - f_start),
+                "box": (tx, ty, tw, th),
+                "exp": (ex0, ey0, ex1, ey1, ew, eh),
+                "in_box": in_box,
+                "spill": float(ins.get("light_spill", 0.16)),
+                "border_w": int(ins.get("border_width", 3)),
+                "border_col": tuple(int(v) for v in ins.get("border_color", (22, 31, 48))),
+                "do_breakout": do_breakout,
+                "depth_dir": _res(ins.get("depth_dir")) or (tmp / f"mask_{idx}"),
+                "mask_mode": str(ins.get("mask_mode", "depth")),
+                "cutoff": float(ins.get("depth_cutoff", 0.56)),
+                "soft": max(1e-3, float(ins.get("softness", 0.07))),
+                "frames": None,
+                "masks": None,
+            })
 
-            span = max(1, f_end - f_start)
-            for k, fi in enumerate(range(f_start, f_end)):
-                u = k / max(1, span - 1)
-                src_idx = k % len(ins_frames)
-                src_rgb = ins_frames[src_idx]
-                sc = max(ew / float(W), eh / float(H)) * (1.0 + 0.03 * u)
-                rw, rh = max(ew, int(round(W * sc))), max(eh, int(round(H * sc)))
-                x0, y0 = (rw - ew) // 2, int(round((rh - eh) * 0.44))
-                p_exp = np.asarray(Image.fromarray(src_rgb).resize((rw, rh), Image.Resampling.LANCZOS).crop((x0, y0, x0 + ew, y0 + eh)), dtype=np.uint8)
-                p_box = p_exp[ty - ey0 : ty - ey0 + th, tx - ex0 : tx - ex0 + tw]
+        def _load_inset(cfg: dict[str, Any]) -> None:
+            raw_i = subprocess.check_output(
+                ["ffmpeg", "-v", "error", "-i", str(cfg["path"]), "-vf", f"scale={W}:{H},fps={FPS}", "-f", "rawvideo", "-pix_fmt", "rgb24", "pipe:1"]
+            )
+            fb_i = W * H * 3
+            cfg["frames"] = [np.frombuffer(raw_i[j * fb_i : (j + 1) * fb_i], dtype=np.uint8).reshape(H, W, 3).copy() for j in range(len(raw_i) // fb_i)]
+            if cfg["do_breakout"]:
+                mdir = cfg["depth_dir"]
+                if cfg["mask_mode"] == "birefnet":
+                    mfiles = sorted(mdir.glob("matte_*.png"))
+                    if not mfiles:
+                        from scripts.video_depth import extract_birefnet_mattes
+                        mfiles = extract_birefnet_mattes(cfg["path"], mdir)
+                else:
+                    mfiles = sorted(mdir.glob("vdepth_*.png")) or sorted(mdir.glob("depth_*.png"))
+                    if not mfiles:
+                        from scripts.video_depth import extract_video_depth_maps
+                        mfiles = extract_video_depth_maps(cfg["path"], mdir)
+                from scripts.scene_composer import _read_depth_png_linear
+                cfg["masks"] = [
+                    _read_depth_png_linear(p) if p.name.startswith("depth_")
+                    else np.asarray(Image.open(p).convert("L"), dtype=np.float32) / 255.0
+                    for p in mfiles
+                ]
 
-                canvas = apply_paper_light_spill(host_frames[fi], p_box, (tx, ty, tw, th), strength=spill).copy()
-                canvas[ty : ty + th, tx : tx + tw] = p_box
-                if border_w > 0:
-                    imc = Image.fromarray(canvas, mode="RGB")
-                    ImageDraw.Draw(imc).rectangle(
-                        [tx - border_w, ty - border_w, tx + tw + border_w, ty + th + border_w],
-                        outline=(border_col[0], border_col[1], border_col[2]),
-                        width=border_w,
-                    )
-                    canvas = np.asarray(imc, dtype=np.uint8).copy()
-
-                if do_breakout and mask_frames:
-                    u_m = src_idx / max(1, len(ins_frames) - 1)
-                    mf = u_m * (len(mask_frames) - 1)
-                    m0, m1 = min(len(mask_frames) - 1, int(mf)), min(len(mask_frames) - 1, int(mf) + 1)
-                    raw_m = mask_frames[m0] * (1.0 - (mf - m0)) + mask_frames[m1] * (mf - m0)
-                    m_res = np.asarray(
-                        Image.fromarray(np.clip(raw_m * 255.0, 0, 255).astype(np.uint8)).resize((rw, rh), Image.Resampling.BILINEAR),
-                        dtype=np.float32,
-                    ) / 255.0
-                    m_exp = m_res[y0 : y0 + eh, x0 : x0 + ew]
-                    fg_a = np.clip((m_exp - cutoff) / soft + 0.5, 0.0, 1.0)
-                    br_a = fg_a * (1.0 - in_box)
-                    if float(br_a.max()) > 0.02:
-                        sh_im = Image.fromarray(np.clip(br_a * 255.0, 0, 255).astype(np.uint8)).filter(ImageFilter.GaussianBlur(radius=10))
-                        sh_arr = (np.asarray(sh_im, dtype=np.float32) / 255.0) * 0.26
-                        sh_shift = np.zeros_like(sh_arr)
-                        sh_shift[12:, 8:] = sh_arr[:-12, :-8]
-                        sp3 = (sh_shift * (1.0 - in_box))[:, :, None]
-                        roi = canvas[ey0:ey1, ex0:ex1].astype(np.float32)
-                        canvas[ey0:ey1, ex0:ex1] = np.clip(roi * (1.0 - sp3) + np.array([32.0, 22.0, 14.0]) * sp3, 0, 255).astype(np.uint8)
-                        a3 = br_a[:, :, None]
-                        roi = canvas[ey0:ey1, ex0:ex1].astype(np.float32)
-                        canvas[ey0:ey1, ex0:ex1] = np.clip(roi * (1.0 - a3) + p_exp.astype(np.float32) * a3, 0, 255).astype(np.uint8)
-                host_frames[fi] = canvas
-
-        # 3) Mix auto-ducked J-cut CC0 SFX cues under host narration
-        total_dur_s = n_total / float(FPS)
-        foley_cues: list[dict[str, Any]] = []
-        for c in spec.get("foley_cues") or []:
-            wp = _res(c.get("wav"))
-            if wp is None or not wp.is_file():
-                raise FileNotFoundError(f"Missing foley_cues WAV: {wp or c.get('wav')!r}")
-            foley_cues.append({**c, "wav": str(wp)})
-        audio_src = host_audio if (host_audio and host_audio.is_file()) else host_video
-        master_wav = tmp / "bridge_audio.wav"
-        mix_info = duck_foley_under_host_audio(
-            audio_src,
-            foley_cues,
-            master_wav,
-            total_duration_s=total_dur_s,
-            foley_gain=float(spec.get("foley_gain", 0.82)),
-        )
-
-        # 4) Encode final broadcast 1080x1920 @ 30fps CFR BT.709 hybrid master
+        # 4) Stream host_video frame-by-frame -> composite active hook/insets -> encode BT.709 master (~200MB peak RAM!)
         out_mp4.parent.mkdir(parents=True, exist_ok=True)
-        proc = subprocess.Popen(
+        host_dec = _open_rgb_stream(host_video)
+        enc = subprocess.Popen(
             [
                 "ffmpeg", "-y", "-v", "error",
                 "-f", "rawvideo", "-vcodec", "rawvideo", "-pix_fmt", "rgb24",
@@ -362,11 +340,109 @@ def build_hybrid_editorial_reel(
             ],
             stdin=subprocess.PIPE,
         )
-        assert proc.stdin is not None
-        for fr in host_frames:
-            proc.stdin.write(fr.tobytes())
-        proc.stdin.close()
-        if proc.wait() != 0:
+        assert host_dec.stdout is not None and enc.stdin is not None
+        fb = W * H * 3
+        fi = 0
+        try:
+            while True:
+                raw_f = _read_exact(host_dec.stdout, fb)
+                if len(raw_f) < fb:
+                    break
+                cur_frame: np.ndarray | None = None
+                if hook_dec is not None and hook_dec.stdout is not None:
+                    raw_h = _read_exact(hook_dec.stdout, fb)
+                    if len(raw_h) == fb:
+                        cur_frame = np.frombuffer(raw_h, dtype=np.uint8).reshape(H, W, 3).copy()
+                    else:
+                        hook_dec.stdout.close()
+                        hook_dec.wait()
+                        hook_dec = None
+                if cur_frame is None:
+                    cur_frame = np.frombuffer(raw_f, dtype=np.uint8).reshape(H, W, 3).copy()
+
+                for cfg in inset_cfgs:
+                    if fi < cfg["f_start"] or fi >= cfg["f_end"]:
+                        if fi >= cfg["f_end"] and cfg["frames"] is not None:
+                            cfg["frames"] = None
+                            cfg["masks"] = None
+                        continue
+                    if cfg["frames"] is None:
+                        _load_inset(cfg)
+                    ins_frames = cfg["frames"]
+                    if not ins_frames:
+                        continue
+                    k = fi - cfg["f_start"]
+                    u = k / max(1, cfg["span"] - 1)
+                    src_idx = k % len(ins_frames)
+                    src_rgb = ins_frames[src_idx]
+                    tx, ty, tw, th = cfg["box"]
+                    ex0, ey0, ex1, ey1, ew, eh = cfg["exp"]
+                    in_box = cfg["in_box"]
+
+                    sc = max(ew / float(W), eh / float(H)) * (1.0 + 0.03 * u)
+                    rw, rh = max(ew, int(round(W * sc))), max(eh, int(round(H * sc)))
+                    x0, y0 = (rw - ew) // 2, int(round((rh - eh) * 0.44))
+                    p_exp = np.asarray(
+                        Image.fromarray(src_rgb).resize((rw, rh), Image.Resampling.LANCZOS).crop((x0, y0, x0 + ew, y0 + eh)),
+                        dtype=np.uint8,
+                    )
+                    p_box = p_exp[ty - ey0 : ty - ey0 + th, tx - ex0 : tx - ex0 + tw]
+
+                    canvas = apply_paper_light_spill(cur_frame, p_box, (tx, ty, tw, th), strength=cfg["spill"]).copy()
+                    canvas[ty : ty + th, tx : tx + tw] = p_box
+                    border_w = cfg["border_w"]
+                    if border_w > 0:
+                        imc = Image.fromarray(canvas, mode="RGB")
+                        bc = cfg["border_col"]
+                        ImageDraw.Draw(imc).rectangle(
+                            [tx - border_w, ty - border_w, tx + tw + border_w, ty + th + border_w],
+                            outline=(bc[0], bc[1], bc[2]),
+                            width=border_w,
+                        )
+                        canvas = np.asarray(imc, dtype=np.uint8).copy()
+
+                    mask_frames = cfg["masks"]
+                    if cfg["do_breakout"] and mask_frames:
+                        u_m = src_idx / max(1, len(ins_frames) - 1)
+                        mf = u_m * (len(mask_frames) - 1)
+                        m0, m1 = min(len(mask_frames) - 1, int(mf)), min(len(mask_frames) - 1, int(mf) + 1)
+                        raw_m = mask_frames[m0] * (1.0 - (mf - m0)) + mask_frames[m1] * (mf - m0)
+                        m_res = np.asarray(
+                            Image.fromarray(np.clip(raw_m * 255.0, 0, 255).astype(np.uint8)).resize((rw, rh), Image.Resampling.BILINEAR),
+                            dtype=np.float32,
+                        ) / 255.0
+                        m_exp = m_res[y0 : y0 + eh, x0 : x0 + ew]
+                        fg_a = np.clip((m_exp - cfg["cutoff"]) / cfg["soft"] + 0.5, 0.0, 1.0)
+                        br_a = fg_a * (1.0 - in_box)
+                        if float(br_a.max()) > 0.02:
+                            sh_im = Image.fromarray(np.clip(br_a * 255.0, 0, 255).astype(np.uint8)).filter(ImageFilter.GaussianBlur(radius=10))
+                            sh_arr = (np.asarray(sh_im, dtype=np.float32) / 255.0) * 0.26
+                            sh_shift = np.zeros_like(sh_arr)
+                            sh_shift[12:, 8:] = sh_arr[:-12, :-8]
+                            sp3 = (sh_shift * (1.0 - in_box))[:, :, None]
+                            roi = canvas[ey0:ey1, ex0:ex1].astype(np.float32)
+                            canvas[ey0:ey1, ex0:ex1] = np.clip(roi * (1.0 - sp3) + np.array([32.0, 22.0, 14.0]) * sp3, 0, 255).astype(np.uint8)
+                            a3 = br_a[:, :, None]
+                            roi = canvas[ey0:ey1, ex0:ex1].astype(np.float32)
+                            canvas[ey0:ey1, ex0:ex1] = np.clip(roi * (1.0 - a3) + p_exp.astype(np.float32) * a3, 0, 255).astype(np.uint8)
+                    cur_frame = canvas
+
+                enc.stdin.write(cur_frame.tobytes())
+                fi += 1
+        finally:
+            host_dec.stdout.close()
+            host_dec.wait()
+            if hook_dec is not None:
+                if hook_dec.stdout is not None:
+                    hook_dec.stdout.close()
+                hook_dec.terminate()
+                hook_dec.wait()
+            enc.stdin.close()
+
+        if fi == 0:
+            enc.wait()
+            raise RuntimeError(f"Empty host video: {host_video}")
+        if enc.wait() != 0:
             raise RuntimeError(f"FFmpeg encode failed for hybrid editorial master: {out_mp4}")
 
     if out_strip:

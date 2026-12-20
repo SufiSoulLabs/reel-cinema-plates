@@ -1123,6 +1123,42 @@ def blend_vace_over_projection(
     return [_blend_one(i) for i in range(n)]
 
 
+def _clean_binary_mask(
+    m_u8: np.ndarray,
+    max_filt_sz: int,
+    target_size: tuple[int, int] | None = None,
+) -> np.ndarray:
+    """Exact threshold-commuting 3x3 median + separable square max dilation (~7x faster than PIL)."""
+    m = m_u8 > 127
+    if m.any():
+        p = np.pad(m.astype(np.uint8), 1, mode="edge")
+        s3 = (
+            p[:-2, :-2] + p[:-2, 1:-1] + p[:-2, 2:]
+            + p[1:-1, :-2] + p[1:-1, 1:-1] + p[1:-1, 2:]
+            + p[2:, :-2] + p[2:, 1:-1] + p[2:, 2:]
+        )
+        m = s3 >= 5
+        if max_filt_sz >= 3 and m.any():
+            r = max_filt_sz // 2
+            mh, mw = m.shape
+            px = np.pad(m, ((0, 0), (r, r)), mode="edge")
+            mx = m.copy()
+            for dx in range(-r, r + 1):
+                if dx != 0:
+                    mx |= px[:, r + dx : r + dx + mw]
+            py = np.pad(mx, ((r, r), (0, 0)), mode="edge")
+            m = mx.copy()
+            for dy in range(-r, r + 1):
+                if dy != 0:
+                    m |= py[r + dy : r + dy + mh, :]
+    if target_size is not None:
+        tw, th = int(target_size[0]), int(target_size[1])
+        if m.shape != (th, tw):
+            im_m = Image.fromarray(m.astype(np.uint8) * 255, mode="L").resize((tw, th), Image.Resampling.BILINEAR)
+            return (np.asarray(im_m, dtype=np.uint8) > 127).astype(np.float32)
+    return m.astype(np.float32)
+
+
 def load_blendback_layers(
     rig_dir: Path,
     target_n: int,
@@ -1151,35 +1187,6 @@ def load_blendback_layers(
     n_liv = len(living_files)
     max_filt_sz = max(3, int(dilate_mask_px) | 1) if dilate_mask_px >= 3 else 0
 
-    def _clean_binary_mask(m_u8: np.ndarray) -> np.ndarray:
-        """Exact threshold-commuting 3x3 median + separable square max dilation (~7x faster than PIL)."""
-        m = m_u8 > 127
-        if m.any():
-            p = np.pad(m.astype(np.uint8), 1, mode="edge")
-            s3 = (
-                p[:-2, :-2] + p[:-2, 1:-1] + p[:-2, 2:]
-                + p[1:-1, :-2] + p[1:-1, 1:-1] + p[1:-1, 2:]
-                + p[2:, :-2] + p[2:, 1:-1] + p[2:, 2:]
-            )
-            m = s3 >= 5
-            if max_filt_sz >= 3 and m.any():
-                r = max_filt_sz // 2
-                mh, mw = m.shape
-                px = np.pad(m, ((0, 0), (r, r)), mode="edge")
-                mx = m.copy()
-                for dx in range(-r, r + 1):
-                    if dx != 0:
-                        mx |= px[:, r + dx : r + dx + mw]
-                py = np.pad(mx, ((r, r), (0, 0)), mode="edge")
-                m = mx.copy()
-                for dy in range(-r, r + 1):
-                    if dy != 0:
-                        m |= py[r + dy : r + dy + mh, :]
-        if m.shape != (h, w):
-            im_m = Image.fromarray(m.astype(np.uint8) * 255, mode="L").resize((w, h), Image.Resampling.BILINEAR)
-            return (np.asarray(im_m, dtype=np.uint8) > 127).astype(np.float32)
-        return m.astype(np.float32)
-
     # Pre-decode compact uint8 living masks once so 91 frames never re-open the same 49 PNGs
     liv_u8: list[np.ndarray] = []
     for lf in living_files:
@@ -1207,7 +1214,7 @@ def load_blendback_layers(
             m1 = np.asarray(Image.open(src_mask_files[i1]).convert("L"), dtype=np.uint8)
             m_u8 = np.maximum(m0, m1)
 
-        m_arr = _clean_binary_mask(m_u8)
+        m_arr = _clean_binary_mask(m_u8, max_filt_sz, (w, h))
 
         # Merge 3D-tracked LivingMask (flames/rain/smoke) so VACE living motion always shines through!
         if n_liv > 0:
@@ -1340,6 +1347,10 @@ def render_projected_painting(
     clear_stale_pngs(clean_rgb_dir, ("f_*.png",))
     clear_stale_pngs(clean_mask_dir, ("m_*.png",))
 
+    bb_rgbs = sorted(out_dir.glob("blendback_rgb_*.png"))
+    bb_masks = sorted(out_dir.glob("blendback_mask_*.png"))
+    has_native_bb = bool(bb_rgbs and len(bb_rgbs) == len(bb_masks))
+
     mask_fracs: list[float] = []
     living_fracs: list[float] = []
     pure_frames: list[np.ndarray] = []
@@ -1348,11 +1359,8 @@ def render_projected_painting(
 
     for i, (rf, mf) in enumerate(zip(rgb_files, mask_files), start=1):
         rgb = np.asarray(Image.open(rf).convert("RGB"), dtype=np.uint8)
-        m_im = Image.open(mf).convert("L")
-        m_im = m_im.filter(ImageFilter.MedianFilter(size=3))
-        if max_filt_sz >= 3:
-            m_im = m_im.filter(ImageFilter.MaxFilter(size=max_filt_sz))
-        m_arr = (np.asarray(m_im, dtype=np.uint8) > 127).astype(np.uint8) * 255
+        m_raw_u8 = np.asarray(Image.open(mf).convert("L"), dtype=np.uint8)
+        m_arr = (_clean_binary_mask(m_raw_u8, max_filt_sz) > 0.5).astype(np.uint8) * 255
 
         # Exact keyframe anchors stay pixel-locked (mask == 0)
         living_p = out_dir / f"living_mask_{i:04d}.png"
@@ -1386,7 +1394,7 @@ def render_projected_painting(
         Image.fromarray(vace_rgb).save(clean_rgb_dir / f"f_{i:04d}.png")
         m_save_im.save(clean_mask_dir / f"m_{i:04d}.png")
 
-        if pure_blender_out is not None:
+        if pure_blender_out is not None and not has_native_bb:
             pure_frames.append(_inpaint_small_holes_multiscale(rgb, m_bool))
 
     projected_rgb_mp4 = out_dir / "projected_rgb.mp4"
@@ -1403,7 +1411,7 @@ def render_projected_painting(
             check=True,
         )
 
-    bb_count = len(list(out_dir.glob("blendback_rgb_*.png")))
+    bb_count = len(bb_rgbs)
     shaft_count = len(list(out_dir.glob("shaft_*.png")))
     res: dict[str, Any] = {
         "projected_rgb_mp4": projected_rgb_mp4,
@@ -1418,16 +1426,23 @@ def render_projected_painting(
     }
 
     # Optional $0.00-GPU Pure-Blender Living Painting Master (1080x1920 @ 30fps CFR BT.709)
-    if pure_blender_out is not None and pure_frames:
+    if pure_blender_out is not None and (has_native_bb or pure_frames):
         out_w, out_h = 1080, 1920
-        bb_rgbs = sorted(out_dir.glob("blendback_rgb_*.png"))
-        bb_masks = sorted(out_dir.glob("blendback_mask_*.png"))
-        if bb_rgbs and len(bb_rgbs) == len(bb_masks):
-            # Use true native-30fps sub-frame Blender renders (zero 16fps ghosting!)
+        if has_native_bb:
+            # Use true native-30fps sub-frame Blender renders + clean binary masks (zero 16fps ghosting or 1-px specks!)
+            kf1_1080 = (
+                _center_crop_overscan(Image.open(Path(keyframes[1])).convert("RGB"), ov_map.get(1, 1.0), (out_w, out_h))
+                if 1 in keyframes
+                else None
+            )
             interp_frames = []
-            for brf, bmf in zip(bb_rgbs, bb_masks):
+            for k_idx, (brf, bmf) in enumerate(zip(bb_rgbs, bb_masks)):
+                if k_idx == 0 and kf1_1080 is not None:
+                    interp_frames.append(kf1_1080.copy())
+                    continue
                 b_rgb = np.asarray(Image.open(brf).convert("RGB").resize((out_w, out_h), Image.Resampling.LANCZOS), dtype=np.uint8)
-                b_m = np.asarray(Image.open(bmf).convert("L").resize((out_w, out_h), Image.Resampling.NEAREST), dtype=np.uint8) > 127
+                b_m_u8 = np.asarray(Image.open(bmf).convert("L"), dtype=np.uint8)
+                b_m = _clean_binary_mask(b_m_u8, max_filt_sz, (out_w, out_h)) > 0.5
                 interp_frames.append(_inpaint_small_holes_multiscale(b_rgb, b_m) if bool(b_m.any()) else b_rgb)
             target_n = len(interp_frames)
         else:

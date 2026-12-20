@@ -46,9 +46,7 @@ from scripts.composite_helpers import (
     apply_paper_light_spill,
     apply_speed_ramp,
     extract_contact_strip,
-    make_paper_aperture_overlay,
     probe_reel_mp4,
-    render_editorial_breakout_plate,
     render_frame0_hook_overlay,
     render_fullbleed_to_frame_morph,
 )
@@ -65,11 +63,7 @@ from scripts.scene_composer import (
     ALLOWED_STAGES,
     build_composed_blender_script,
     clear_stale_pngs,
-    eval_spec_focus_distance,
-    eval_spec_lens,
     eval_spec_mist_bounds,
-    normalize_depth_sequence,
-    render_composed_scene,
     validate_scene_spec,
 )
 from scripts.soundstage import mix_cinema_soundtrack, run_soundstage
@@ -133,22 +127,12 @@ def test_license_manifest_strictly_commercial_clean(tmp_path: Path) -> None:
         assert "CC-BY-NC-4.0" in str(exc)
 
 
-def test_normalize_depth_sequence_and_depth_loaders(tmp_path: Path) -> None:
+def test_depth_and_normal_loaders(tmp_path: Path) -> None:
     raw = tmp_path / "raw"
     raw.mkdir()
-    # Frame 1-3: static room gradient; Frame 4-5: bright foreground object enters right side.
-    # Clip-global ReShot normalization guarantees static left-wall pixels do NOT breathe!
     for i in range(1, 6):
         grad = np.tile(np.linspace(30, 200, 64, dtype=np.uint8)[:, None], (1, 48))
-        if i >= 4:
-            grad[:, 28:] = 248
         Image.fromarray(grad, mode="L").save(raw / f"depth_{i:04d}.png")
-    out_mp4 = normalize_depth_sequence(raw, tmp_path / "depth_norm.mp4")
-    assert out_mp4.is_file() and out_mp4.stat().st_size > 500
-    d1 = np.asarray(Image.open(raw / "depth_norm" / "d_0001.png").convert("L"))
-    d5 = np.asarray(Image.open(raw / "depth_norm" / "d_0005.png").convert("L"))
-    assert d5.max() > 235 and d1.min() < 30
-    assert np.array_equal(d1[:, :20], d5[:, :20]), "Static background pixels breathed across frames!"
 
     # Verify load_rig_depth_meters and load_rig_normals round-trip cleanly
     zs = load_rig_depth_meters(raw, 0.2, 10.0, target_n=5, target_size=(48, 64))
@@ -246,7 +230,7 @@ def test_breakout_light_spill_speed_ramp_and_host_agnostic_bridge(tmp_path: Path
     assert spilled[410, 500, 2] < paper[410, 500, 2] - 4
     assert np.array_equal(spilled[1880, 20], paper[1880, 20])
 
-    # 2. 3D Out-of-bounds editorial subject break-out + speed ramp
+    # 2. Speed ramp + depth matte fixture for streaming editorial_bridge breakout test
     plate = _make_dummy_reel_mp4(tmp_path / "plate.mp4", frames=15)
     vdepth = tmp_path / "vdepth"
     vdepth.mkdir()
@@ -254,15 +238,6 @@ def test_breakout_light_spill_speed_ramp_and_host_agnostic_bridge(tmp_path: Path
         arr = np.full((64, 36), 30, dtype=np.uint8)
         arr[:, 12:24] = 245
         Image.fromarray(arr, mode="L").save(vdepth / f"vdepth_{i:04d}.png")
-
-    br = render_editorial_breakout_plate(
-        plate, (247, 243, 234), (140, 460, 740, 560), tmp_path / "breakout.mp4",
-        depth_dir=vdepth, depth_cutoff=0.55, breakout_margin_px=90, light_spill=0.16,
-        max_frames=10, out_strip=tmp_path / "breakout_strip.png",
-    )
-    binfo = probe_reel_mp4(br)
-    assert (binfo["width"], binfo["height"]) == (1080, 1920)
-    assert binfo["r_frame_rate"] == "30/1" and binfo["color_space"] == "bt709"
 
     ramped = apply_speed_ramp(plate, tmp_path / "ramped.mp4", keyframes=[(0.0, 0.7), (0.25, 2.0), (0.4, 1.0)], out_duration_s=0.4)
     rinfo = probe_reel_mp4(ramped)
@@ -282,7 +257,7 @@ def test_breakout_light_spill_speed_ramp_and_host_agnostic_bridge(tmp_path: Path
     hv2, ha2, kind2 = resolve_host_episode(episode_dir=ed_dir)
     assert kind2 == "editorial-dossier-studio" and hv2.name == "4_video.mp4" and ha2 is not None
 
-    # 4. End-to-end host-agnostic editorial bridge (hook morph + breakout inset + sidechain-ducked audio cues)
+    # 4. End-to-end streaming host-agnostic editorial bridge (hook morph + breakout inset + sidechain-ducked audio cues)
     foley = _make_dummy_wav(tmp_path / "hook_foley.wav", freq=180, dur=1.2)
     spec = {
         "hook": {"mp4": str(plate), "morph_to_box": [120, 440, 740, 520], "hold_full_frames": 4, "morph_frames": 4, "total_frames": 10},
@@ -309,9 +284,6 @@ def test_soundstage_mix_and_editorial_morph_real_ffmpeg(tmp_path: Path) -> None:
     assert -15.5 <= mix["lufs"] <= -12.5 and mix["true_peak_db"] <= -0.8
     assert mix["j_l_cuts"] == 2
 
-    bg = Image.new("RGBA", (1080, 1920), (247, 243, 234, 255))
-    ov = make_paper_aperture_overlay(bg, (78, 306, 796, 558))
-    assert np.asarray(ov)[400, 300, 3] == 0 and np.asarray(ov)[100, 100, 3] == 255
     morphed = render_fullbleed_to_frame_morph(
         plate, tmp_path / "morphed.mp4", target_box=(78, 306, 796, 558),
         hold_full_frames=2, morph_frames=4, total_out_frames=10,
@@ -320,7 +292,7 @@ def test_soundstage_mix_and_editorial_morph_real_ffmpeg(tmp_path: Path) -> None:
     assert strip.is_file() and Image.open(strip).size == (720, 1280)
 
 
-def test_scene_composer_all_axes_and_real_blender_smoke(tmp_path: Path) -> None:
+def test_scene_composer_all_axes_and_ast(tmp_path: Path) -> None:
     assert len(ALLOWED_STAGES) == 12 and len(ALLOWED_OPENERS) == 7
     assert len(ALLOWED_PHYSICS) == 8 and len(ALLOWED_CAMERAS) == 8
     assert len(ALLOWED_LIGHTING_MOODS) == 4 and len(ALLOWED_KINETIC_ACCENTS) == 3
@@ -328,7 +300,7 @@ def test_scene_composer_all_axes_and_real_blender_smoke(tmp_path: Path) -> None:
     assert "arc_push" in ALLOWED_CAMERAS
     assert "Camera_01" in EDITORIAL_CC0_PROPS
 
-    # Validate script AST + analytical camera/mist evaluators across every stage, opener, physics, mood, accent, and camera
+    # Validate script AST + mist bounds across every stage, opener, physics, mood, accent, and camera
     for st in sorted(ALLOWED_STAGES):
         spec = {"stage": st, "opener": "dilating_iris", "camera": "push_through"}
         assert validate_scene_spec(spec) == []
@@ -351,32 +323,10 @@ def test_scene_composer_all_axes_and_real_blender_smoke(tmp_path: Path) -> None:
         ast.parse(build_composed_blender_script(spec, num_frames=9, width=160, height=288))
         ms, md = eval_spec_mist_bounds(spec)
         assert ms > 0.0 and md > 3.0
-        assert eval_spec_lens(spec, 0.5) >= 18.0 and eval_spec_focus_distance(spec, 0.5) >= 0.2
     for ph in sorted(ALLOWED_PHYSICS):
         spec = {"stage": "chamber", "opener": "none", "camera": "push_through", "props": [{"primitive": "shard_ring", "physics": ph}]}
         assert validate_scene_spec(spec) == []
         ast.parse(build_composed_blender_script(spec, num_frames=9, width=160, height=288))
-
-    # Real headless Blender 4.0.2 fast smoke test (5 frames @ 160x288): verifies painterly_geometry + Kuwahara clay + 16-bit depth/normals
-    smoke_spec = {
-        "stage": "corridor",
-        "opener": "dilating_iris",
-        "camera": "arc_push",
-        "lighting_mood": "hopper_moonlight_slash",
-        "kinetic_accent": "swaying_lamp",
-        "painterly_geometry": True,
-        "clay_frames": [1, 5],
-        "props": [{"primitive": "shard_ring", "loc": [0.0, 3.1, 1.05], "physics": "rigidbody_freeze"}],
-    }
-    res = render_composed_scene(
-        smoke_spec, tmp_path / "blender_smoke", num_frames=5, width=160, height=288,
-        export_normals=True, painterly_clay=True,
-    )
-    assert Path(res["depth_mp4"]).is_file() and Path(res["clay_f01"]).is_file()
-    assert (tmp_path / "blender_smoke" / "depth_0001.png").is_file()
-    assert (tmp_path / "blender_smoke" / "normal_0001.png").is_file()
-    assert _png_bit_depth(tmp_path / "blender_smoke" / "depth_0001.png") == 16
-    assert _png_bit_depth(tmp_path / "blender_smoke" / "normal_0001.png") == 16
 
 
 def test_painted_canvas_finish_matte_ceiling_and_normal_response() -> None:
@@ -655,7 +605,7 @@ def test_v402_audit_hardening_regression(tmp_path: Path, monkeypatch) -> None:
     generate_plates(mf, tmp_path / "kf_out")
     assert captured_kf == {1: kf_a, 2: kf_b, 25: kf_c, 49: kf_a}
 
-    # 3. clear_stale_pngs & render_composed_scene passes --python-exit-code 1
+    # 3. clear_stale_pngs & render_overscan_clay passes --python-exit-code 1
     stale_dir = tmp_path / "stale"
     stale_dir.mkdir()
     (stale_dir / "depth_0050.png").write_bytes(b"old")
@@ -665,9 +615,11 @@ def test_v402_audit_hardening_regression(tmp_path: Path, monkeypatch) -> None:
 
     seen_cmd: list[str] = []
     with monkeypatch.context() as mp:
-        mp.setattr(sc_mod.subprocess, "run", lambda cmd, **kw: seen_cmd.extend(cmd))
-        mp.setattr(sc_mod, "normalize_depth_sequence", lambda d, o: o)
-        sc_mod.render_composed_scene({"stage": "chamber", "opener": "none", "camera": "push_through"}, stale_dir, num_frames=5)
+        def _fake_blender(cmd, **kw):
+            seen_cmd.extend(cmd)
+            Image.new("RGB", (16, 16), (40, 40, 40)).save(stale_dir / "clay_f01_overscan.png")
+        mp.setattr(bp_mod.subprocess, "run", _fake_blender)
+        bp_mod.render_overscan_clay({"stage": "chamber", "opener": "none", "camera": "push_through"}, stale_dir, num_frames=5)
     assert "--python-exit-code" in seen_cmd and "1" in seen_cmd
 
     # 4. Non-1080p MP4 scales cleanly instead of scrambling byte stride
@@ -1309,6 +1261,98 @@ def test_v501_zero_loss_speedups(tmp_path: Path, monkeypatch) -> None:
     Image.new("RGB", (32, 32), (40, 50, 60)).save(kf)
     src = build_projector_blender_script({"stage": "chamber", "volumetric_shaft": True}, {1: str(kf)}, num_frames=17, native_30fps_blendback=True, blendback_size=(720, 1280))
     assert "compression = 1" in src and "_shutil.copyfile" in src and "max(64, W // 2)" in src
+
+
+def test_v502_audit_fixes(tmp_path: Path, monkeypatch) -> None:
+    import inspect
+    import wave
+    import pytest
+    from scripts.cinema_worker import finish_noir_painted_plate
+
+    # 1. Soundstage preserves true stereo at pan=0.0 and fails loudly on missing local WAV
+    stereo_wav = tmp_path / "stereo_L_only.wav"
+    sr = 48000
+    t = np.arange(sr, dtype=np.float32) / sr
+    left = (np.sin(2.0 * np.pi * 440.0 * t) * 14000.0).astype(np.int16)
+    right = np.zeros_like(left)
+    interleaved = np.column_stack([left, right]).ravel()
+    with wave.open(str(stereo_wav), "wb") as wf:
+        wf.setnchannels(2)
+        wf.setsampwidth(2)
+        wf.setframerate(sr)
+        wf.writeframes(interleaved.tobytes())
+    master_wav = tmp_path / "stereo_master.wav"
+    mix_cinema_soundtrack(
+        [], None, master_wav, total_duration_s=1.0,
+        sfx_cues=[{"wav": stereo_wav, "start_s": 0.0, "dur": 1.0, "pan": 0.0}],
+    )
+    with wave.open(str(master_wav), "rb") as wf:
+        pcm = np.frombuffer(wf.readframes(wf.getnframes()), dtype=np.int16).reshape(-1, 2).astype(np.float32)
+    l_rms = float(np.sqrt(np.mean(pcm[:, 0] ** 2)))
+    r_rms = float(np.sqrt(np.mean(pcm[:, 1] ** 2)))
+    assert l_rms > 5.0 * max(1.0, r_rms), f"Stereo cue collapsed to mono: L_rms={l_rms:.1f}, R_rms={r_rms:.1f}"
+
+    with pytest.raises(FileNotFoundError, match="Missing sfx_cues WAV"):
+        mix_cinema_soundtrack([], None, tmp_path / "fail.wav", total_duration_s=1.0, sfx_cues=[{"wav": tmp_path / "nope.wav", "start_s": 0.0, "dur": 1.0}])
+
+    # 2. generate_plates fails fast on missing palette_ref_image / backdrop_image before touching Modal, and warm_cache defaults False
+    assert inspect.signature(generate_plates).parameters["warm_cache"].default is False
+    hero = tmp_path / "h.png"
+    Image.new("RGB", (64, 96), (50, 60, 70)).save(hero)
+    bad_mf = tmp_path / "bad_pal.json"
+    bad_mf.write_text(json.dumps({"shots": [{
+        "key": "s_pal", "mode": "i2v_a14b", "hero_image": str(hero),
+        "palette_ref_image": str(tmp_path / "does_not_exist.png"), "prompt": "Painted room",
+    }]}), encoding="utf-8")
+    monkeypatch.setattr("scripts.cinema_worker._dispatch_modal_batch", lambda *a, **kw: (_ for _ in ()).throw(AssertionError("Modal should not run")))
+    with pytest.raises(FileNotFoundError, match="palette_ref_image"):
+        generate_plates(bad_mf, tmp_path / "bad_out")
+
+    # 3. vace_3d_photo emits exact native-30fps bb_warped/bb_mask + real finish_noir_painted_plate runs end-to-end (photo3d + rig dir)
+    w, h = 64, 96
+    rng = np.random.default_rng(21)
+    hero_arr = rng.integers(40, 170, size=(h, w, 3), dtype=np.uint8)
+    Image.fromarray(hero_arr).save(hero)
+    depth_ov = np.linspace(0.2, 0.9, h, dtype=np.float32)[:, None] * np.ones((1, w), dtype=np.float32)
+    p3d = render_photo_3d_trajectory(
+        hero, tmp_path / "p3d_bb", preset="dolly_push_3d",
+        num_frames=5, width=w, height=h, depth_override=depth_ov, native_30fps_blendback=True,
+    )
+    assert p3d["bb_warped_mp4"] is not None and Path(p3d["bb_warped_mp4"]).is_file()
+    assert p3d["bb_mask_mp4"] is not None and Path(p3d["bb_mask_mp4"]).is_file()
+
+    # Create a matching 9-frame raw MP4 and run REAL finish_noir_painted_plate() on the photo3d fixture
+    raw9 = tmp_path / "raw_9f.mp4"
+    subprocess.run([
+        "ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", f"testsrc2=size={w}x{h}:rate=30",
+        "-frames:v", "9", "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", str(raw9),
+    ], check=True)
+    fin_p3d = finish_noir_painted_plate(
+        raw9, tmp_path / "fin_p3d.mp4",
+        {"key": "p3d_s1", "mode": "vace_3d_photo", "blendback": True, "brush_strength": 0.0},
+        z_maps_npy=Path(p3d["z_maps_npy"]),
+    )
+    info_p3d = probe_reel_mp4(fin_p3d)
+    assert (info_p3d["width"], info_p3d["height"]) == (w, h) and info_p3d["color_space"] == "bt709"
+
+    # Also run REAL finish_noir_painted_plate() on a Blender rig dir with blendback + depth + normal + palette_ref_image
+    rig_d = tmp_path / "mini_rig"
+    rig_d.mkdir()
+    for i in range(1, 10):
+        Image.fromarray(hero_arr).save(rig_d / f"blendback_rgb_{i:04d}.png")
+        Image.new("L", (w, h), 0).save(rig_d / f"blendback_mask_{i:04d}_{i:04d}.png")
+    for i in range(1, 6):
+        Image.new("L", (w, h), 140).save(rig_d / f"depth_{i:04d}.png")
+        Image.new("RGB", (w, h), (128, 128, 255)).save(rig_d / f"normal_{i:04d}.png")
+    pal_ref = tmp_path / "pal_ref.png"
+    Image.new("RGB", (w, h), (120, 95, 70)).save(pal_ref)
+    fin_rig = finish_noir_painted_plate(
+        raw9, tmp_path / "fin_rig.mp4",
+        {"key": "rig_s1", "mode": "vace_3d_project", "blendback": True, "palette_ref_image": str(pal_ref)},
+        rig_dir=rig_d,
+    )
+    info_rig = probe_reel_mp4(fin_rig)
+    assert (info_rig["width"], info_rig["height"]) == (w, h) and info_rig["color_space"] == "bt709"
 
 
 

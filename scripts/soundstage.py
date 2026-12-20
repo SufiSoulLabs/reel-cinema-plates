@@ -37,7 +37,10 @@ acestep_image = (
 moss_sfx_image = (
     modal.Image.debian_slim(python_version="3.12")
     .apt_install("git", "ffmpeg", "libsndfile1")
-    .run_commands("git clone --depth 1 https://github.com/OpenMOSS/MOSS-TTS.git /opt/moss-tts")
+    .run_commands(
+        "git clone https://github.com/OpenMOSS/MOSS-TTS.git /opt/moss-tts "
+        "&& git -C /opt/moss-tts checkout 6d24d68d3cb785c9ce8b627e18e1ae83c162c7f0"
+    )
     .pip_install(
         "torch==2.9.0",
         "torchaudio==2.9.0",
@@ -302,7 +305,7 @@ def mix_cinema_soundtrack(
         for cue in (sfx_cues or []):
             wp = Path(cue["wav"])
             if not wp.is_file():
-                continue
+                raise FileNotFoundError(f"Missing sfx_cues WAV: {wp}")
             start_s = max(0.0, float(cue.get("start_s", 0.0)))
             if start_s >= total_duration_s:
                 continue
@@ -310,8 +313,12 @@ def mix_cinema_soundtrack(
             cue_dur = min(rem_s, float(cue.get("dur", cue.get("duration", rem_s))))
             cue_gain = float(cue.get("gain", 0.90))
             pan = max(-1.0, min(1.0, float(cue.get("pan", 0.0))))
-            l_w = round(0.5 * (1.0 - pan), 3)
-            r_w = round(0.5 * (1.0 + pan), 3)
+            if abs(pan) >= 1e-3:
+                l_g = round(min(1.0, 1.0 - pan), 3)
+                r_g = round(min(1.0, 1.0 + pan), 3)
+                pan_chain = f",pan=stereo|c0={l_g}*c0|c1={r_g}*c1"
+            else:
+                pan_chain = ""
             fade_in = min(cue_dur * 0.35, max(0.02, float(cue.get("fade_in_s", 0.08))))
             fade_out = min(cue_dur * 0.35, max(0.02, float(cue.get("fade_out_s", 0.14))))
             delay_ms = int(round(start_s * 1000.0))
@@ -322,8 +329,7 @@ def mix_cinema_soundtrack(
             fc.append(
                 f"[{in_idx}:a]aresample=48000,aformat=channel_layouts=stereo,"
                 f"atrim=0:{cue_dur:.3f},asetpts=PTS-STARTPTS"
-                f"{lp_chain},"
-                f"pan=stereo|c0={l_w}*c0+{l_w}*c1|c1={r_w}*c0+{r_w}*c1,"
+                f"{lp_chain}{pan_chain},"
                 f"afade=t=in:st=0:d={fade_in:.3f},"
                 f"afade=t=out:st={max(0.0, cue_dur - fade_out):.3f}:d={fade_out:.3f},"
                 f"volume={cue_gain:.3f},adelay={delay_ms}|{delay_ms},apad=whole_dur={total_duration_s:.3f},"
@@ -413,6 +419,8 @@ def run_soundstage(spec_path: Path, out_dir: Path) -> dict[str, Any]:
         wp = Path(cl["wav"])
         if not wp.is_absolute():
             wp = base / wp
+        if not wp.is_file():
+            raise FileNotFoundError(f"Missing sfx_segments WAV: {wp}")
         segs.append({
             "wav": wp,
             "dur": float(cl["dur"]),
@@ -435,6 +443,8 @@ def run_soundstage(spec_path: Path, out_dir: Path) -> dict[str, Any]:
             wp = Path(cue["wav"])
             if not wp.is_absolute():
                 wp = base / wp
+            if not wp.is_file():
+                raise FileNotFoundError(f"Missing sfx_cues WAV: {wp}")
             cue_entry["wav"] = wp
             resolved_cues.append(cue_entry)
         elif cue.get("prompt"):
