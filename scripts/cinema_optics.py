@@ -7,13 +7,24 @@ edge breakup, 15fps on-twos impasto boil + depth-occluded dust/rain, and Belgian
 """
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 import glob
 import math
+import os
 import subprocess
 from pathlib import Path
 
 import numpy as np
 from PIL import Image, ImageFilter
+
+# Precomputed LUTs (zero quality loss: exact on uint8, <1.5e-4 max error on float32 gamma 1.18)
+_GAMMA_118_LUT = np.power(np.linspace(0.0, 1.0, 4096, dtype=np.float32), 1.18).astype(np.float32)
+_SRGB_U8_GRID = np.linspace(0.0, 1.0, 256, dtype=np.float32)
+_SRGB_TO_LIN_U8_LUT = np.where(
+    _SRGB_U8_GRID <= 0.04045,
+    _SRGB_U8_GRID / 12.92,
+    np.power((_SRGB_U8_GRID + 0.055) / 1.055, 2.4),
+).astype(np.float32)
 
 
 def _png_bit_depth(path: str | Path) -> int:
@@ -80,32 +91,50 @@ def load_rig_normals(
     w, h = int(target_size[0]), int(target_size[1])
     raw_n: list[np.ndarray] = []
     if _png_bit_depth(files[0]) == 16:
-        sw, sh = Image.open(files[0]).size
-        frame_bytes = sw * sh * 3 * 2
+        frame_bytes = w * h * 3 * 2
         buf = subprocess.check_output(
             [
                 "ffmpeg", "-v", "error", "-pattern_type", "glob",
                 "-i", str(rig_dir / "normal_*.png"),
+                "-vf", f"scale={w}:{h}:flags=bilinear",
                 "-f", "rawvideo", "-pix_fmt", "rgb48le", "-",
             ]
         )
         if len(buf) == len(files) * frame_bytes:
-            arr_all = np.frombuffer(buf, dtype="<u2").reshape(len(files), sh, sw, 3)
-            for idx in range(len(files)):
-                arr = (arr_all[idx].astype(np.float32) / 32767.5) - 1.0
-                norm = np.linalg.norm(arr, axis=-1, keepdims=True)
-                raw_n.append(arr / np.maximum(norm, 1e-4))
-        else:
-            for f in files:
-                fsw, fsh = Image.open(f).size
-                fb = subprocess.check_output(["ffmpeg", "-v", "error", "-i", str(f), "-f", "rawvideo", "-pix_fmt", "rgb48le", "-"])
-                arr = (np.frombuffer(fb, dtype="<u2").reshape(fsh, fsw, 3).astype(np.float32) / 32767.5) - 1.0
-                norm = np.linalg.norm(arr, axis=-1, keepdims=True)
-                raw_n.append(arr / np.maximum(norm, 1e-4))
+            arr_all = np.frombuffer(buf, dtype="<u2").reshape(len(files), h, w, 3)
+            n_src = len(files)
+            inv_half = np.float32(1.0 / 32767.5)
+
+            def _decode_n(k: int) -> np.ndarray:
+                pos = (k / max(1, target_n - 1)) * (n_src - 1)
+                i0 = min(n_src - 1, int(pos))
+                i1 = min(n_src - 1, i0 + 1)
+                frac = np.float32(pos - i0)
+                if frac < 1e-6 or i0 == i1:
+                    bl = arr_all[i0].astype(np.float32)
+                else:
+                    bl = arr_all[i0].astype(np.float32) * (np.float32(1.0) - frac) + arr_all[i1].astype(np.float32) * frac
+                bl *= inv_half
+                bl -= np.float32(1.0)
+                nrm = np.sqrt(bl[..., 0] * bl[..., 0] + bl[..., 1] * bl[..., 1] + bl[..., 2] * bl[..., 2])
+                bl /= np.maximum(nrm, np.float32(1e-4))[..., None]
+                return bl
+
+            workers = min(2, os.cpu_count() or 1)
+            if workers > 1 and target_n >= 4:
+                with ThreadPoolExecutor(max_workers=workers) as pool:
+                    return list(pool.map(_decode_n, range(int(target_n))))
+            return [_decode_n(k) for k in range(int(target_n))]
+        for f in files:
+            fsw, fsh = Image.open(f).size
+            fb = subprocess.check_output(["ffmpeg", "-v", "error", "-i", str(f), "-f", "rawvideo", "-pix_fmt", "rgb48le", "-"])
+            arr = (np.frombuffer(fb, dtype="<u2").reshape(fsh, fsw, 3).astype(np.float32) / 32767.5) - 1.0
+            norm = np.sqrt(arr[..., 0] * arr[..., 0] + arr[..., 1] * arr[..., 1] + arr[..., 2] * arr[..., 2])[..., None]
+            raw_n.append(arr / np.maximum(norm, 1e-4))
     else:
         for f in files:
             arr = (np.asarray(Image.open(f).convert("RGB"), dtype=np.float32) / 127.5) - 1.0
-            norm = np.linalg.norm(arr, axis=-1, keepdims=True)
+            norm = np.sqrt(arr[..., 0] * arr[..., 0] + arr[..., 1] * arr[..., 1] + arr[..., 2] * arr[..., 2])[..., None]
             raw_n.append(arr / np.maximum(norm, 1e-4))
     n_src = len(raw_n)
     out: list[np.ndarray] = []
@@ -114,14 +143,18 @@ def load_rig_normals(
         i0 = min(n_src - 1, int(pos))
         i1 = min(n_src - 1, i0 + 1)
         frac = pos - i0
-        bl = raw_n[i0] * (1.0 - frac) + raw_n[i1] * frac
-        # Resize per channel via PIL float images -> fast & smooth
-        chans = [
-            np.asarray(Image.fromarray(bl[..., c].astype(np.float32), mode="F").resize((w, h), Image.Resampling.BILINEAR), dtype=np.float32)
-            for c in range(3)
-        ]
-        n_rs = np.stack(chans, axis=-1)
-        n_rs /= np.maximum(np.linalg.norm(n_rs, axis=-1, keepdims=True), 1e-4)
+        bl = raw_n[i0] if frac < 1e-6 or i0 == i1 else (raw_n[i0] * (1.0 - frac) + raw_n[i1] * frac)
+        if bl.shape[:2] == (h, w):
+            n_rs = bl.astype(np.float32, copy=False)
+        else:
+            chans = [
+                np.asarray(Image.fromarray(bl[..., c].astype(np.float32), mode="F").resize((w, h), Image.Resampling.BILINEAR), dtype=np.float32)
+                for c in range(3)
+            ]
+            n_rs = np.stack(chans, axis=-1)
+        if frac >= 1e-6 or bl.shape[:2] != (h, w):
+            nrm = np.sqrt(n_rs[..., 0] * n_rs[..., 0] + n_rs[..., 1] * n_rs[..., 1] + n_rs[..., 2] * n_rs[..., 2])[..., None]
+            n_rs = n_rs / np.maximum(nrm, 1e-4)
         out.append(n_rs)
     return out
 
@@ -151,9 +184,12 @@ def load_rig_shafts(
 
 
 def srgb_to_oklab(rgb: np.ndarray) -> np.ndarray:
-    """Convert float32 sRGB [0, 1] (..., 3) to perceptual OKLab (L in [0,1], a, b)."""
-    c = np.clip(rgb.astype(np.float32), 0.0, 1.0)
-    lin = np.where(c <= 0.04045, c / 12.92, np.power((c + 0.055) / 1.055, 2.4))
+    """Convert uint8 [0, 255] or float32 sRGB [0, 1] (..., 3) to perceptual OKLab (L in [0,1], a, b)."""
+    if rgb.dtype == np.uint8:
+        lin = _SRGB_TO_LIN_U8_LUT[rgb]
+    else:
+        c = np.clip(rgb.astype(np.float32), 0.0, 1.0)
+        lin = np.where(c <= 0.04045, c / 12.92, np.power((c + 0.055) / 1.055, 2.4))
     r, g, b = lin[..., 0], lin[..., 1], lin[..., 2]
     l = np.cbrt(np.maximum(0.0, 0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b))
     m = np.cbrt(np.maximum(0.0, 0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b))
@@ -189,8 +225,8 @@ def match_shot_palette(
     if not frames or strength <= 1e-4:
         return frames
     s = float(np.clip(strength, 0.0, 1.0))
-    ref_f = ref_rgb.astype(np.float32) / 255.0 if ref_rgb.dtype == np.uint8 else np.clip(ref_rgb.astype(np.float32), 0.0, 1.0)
-    ref_lab = srgb_to_oklab(ref_f[::2, ::2] if min(ref_f.shape[:2]) >= 256 else ref_f)
+    ref_sub = ref_rgb[::2, ::2] if min(ref_rgb.shape[:2]) >= 256 else ref_rgb
+    ref_lab = srgb_to_oklab(ref_sub)
     r_mean = ref_lab.reshape(-1, 3).mean(axis=0)
     r_std = np.maximum(ref_lab.reshape(-1, 3).std(axis=0), 1e-3)
 
@@ -199,8 +235,8 @@ def match_shot_palette(
     src_labs = []
     for si in sample_idx:
         fr = frames[si]
-        fr_f = fr.astype(np.float32) / 255.0 if fr.dtype == np.uint8 else np.clip(fr.astype(np.float32), 0.0, 1.0)
-        src_labs.append(srgb_to_oklab(fr_f[::2, ::2] if min(fr_f.shape[:2]) >= 256 else fr_f).reshape(-1, 3))
+        fr_sub = fr[::2, ::2] if min(fr.shape[:2]) >= 256 else fr
+        src_labs.append(srgb_to_oklab(fr_sub).reshape(-1, 3))
     cat = np.concatenate(src_labs, axis=0)
     s_mean = cat.mean(axis=0)
     s_std = np.maximum(cat.std(axis=0), 1e-3)
@@ -209,8 +245,7 @@ def match_shot_palette(
     out: list[np.ndarray] = []
     for fr in frames:
         is_u8 = fr.dtype == np.uint8
-        fr_f = fr.astype(np.float32) / 255.0 if is_u8 else np.clip(fr.astype(np.float32), 0.0, 1.0)
-        lab = srgb_to_oklab(fr_f)
+        lab = srgb_to_oklab(fr)
         matched = (lab - s_mean) * gain + r_mean
         blended = lab * (1.0 - s) + matched * s
         rgb_out = oklab_to_srgb(blended)
@@ -420,22 +455,31 @@ def _apply_depth_silhouette_breakup(
     # Soft 1.2px brush feather on silhouette band
     sil_u8 = (sil * 255.0).round().astype(np.uint8)
     sil_soft = np.asarray(Image.fromarray(sil_u8, mode="L").filter(ImageFilter.GaussianBlur(radius=1.1)), dtype=np.float32) / 255.0
-    if yy is None or xx is None:
-        yy, xx = np.mgrid[0:h, 0:w].astype(np.float32)
+    edge = sil_soft > 0.0
+    if not bool(edge.any()):
+        return rgb
+    ys_i, xs_i = np.nonzero(edge)
+    s_e = sil_soft[ys_i, xs_i]
+    ys_f = ys_i.astype(np.float32)
+    xs_f = xs_i.astype(np.float32)
     ph = float((step_phase * 1.37 + seed * 0.19) % math.tau)
     # Bristle-scale anisotropic micro-displacement strictly on silhouette edges (±1.4px at 1080p)
     amp = max(0.6, min(1.8, min(h, w) / 720.0)) * s
-    dx = np.round(np.sin(yy * 0.19 + xx * 0.07 + ph) * amp * sil_soft).astype(np.int32)
-    dy = np.round(np.cos(xx * 0.17 - yy * 0.09 + ph * 0.7) * amp * sil_soft).astype(np.int32)
-    sy = np.clip(np.arange(h)[:, None] + dy, 0, h - 1)
-    sx = np.clip(np.arange(w)[None, :] + dx, 0, w - 1)
-    warped = rgb[sy, sx]
-    out = rgb * (1.0 - sil_soft[..., None] * 0.72) + warped * (sil_soft[..., None] * 0.72)
+    dx = np.round(np.sin(ys_f * 0.19 + xs_f * 0.07 + ph) * amp * s_e).astype(np.int32)
+    dy = np.round(np.cos(xs_f * 0.17 - ys_f * 0.09 + ph * 0.7) * amp * s_e).astype(np.int32)
+    sy = np.clip(ys_i + dy, 0, h - 1)
+    sx = np.clip(xs_i + dx, 0, w - 1)
+    base_e = rgb[ys_i, xs_i]
+    warped_e = rgb[sy, sx]
+    w_warp = (s_e * 0.72)[..., None]
+    blended_e = base_e * (1.0 - w_warp) + warped_e * w_warp
     # Whisper-soft muted raw-umber dry-brush contact tint (zero heavy cartoon black outline!)
-    dry_mask = sil_soft * np.clip(0.55 + 0.45 * np.sin(xx * 0.31 + yy * 0.27 + ph), 0.0, 1.0)
-    umber_darken = dry_mask * (0.11 * s)
+    dry_mask = s_e * np.clip(0.55 + 0.45 * np.sin(xs_f * 0.31 + ys_f * 0.27 + ph), 0.0, 1.0)
+    umber_darken = (dry_mask * (0.11 * s))[..., None]
     raw_umber = np.array([0.11, 0.085, 0.068], dtype=np.float32)
-    return out * (1.0 - umber_darken[..., None]) + raw_umber * umber_darken[..., None]
+    out = rgb.copy()
+    out[ys_i, xs_i] = blended_e * (1.0 - umber_darken) + raw_umber * umber_darken
+    return out
 
 
 def _render_3band_atmosphere(
@@ -578,9 +622,9 @@ def apply_painted_canvas_finish(
     brush_r = max(1, min(4, int(round(min(h, w) / 340.0))))
     cadence = max(1, int(step_cadence))
 
-    pre_palette_frames: list[np.ndarray] = []
-    out: list[np.ndarray] = []
-    for idx in range(n):
+    want_palette = palette_ref_rgb is not None and palette_lock_strength > 1e-4
+
+    def _process_frame(idx: int) -> np.ndarray:
         t = idx / max(1, n - 1)
         step_idx = idx // cadence
         step_t = min(1.0, (step_idx * cadence) / max(1, n - 1))
@@ -708,7 +752,7 @@ def apply_painted_canvas_finish(
         rgb[..., 1] += excess_b * 0.14
         lum2 = (0.2126 * rgb[..., 0] + 0.7152 * rgb[..., 1] + 0.0722 * rgb[..., 2])[..., None]
         rgb = lum2 + (rgb - lum2) * 0.80
-        rgb = 0.024 + 0.820 * np.power(np.clip(rgb, 0.0, 1.0), 1.18)
+        rgb = 0.024 + 0.820 * _GAMMA_118_LUT[(np.clip(rgb, 0.0, 1.0) * 4095.0 + 0.5).astype(np.int32)]
 
         if mist_strength > 1e-4:
             far_veil = np.clip((z - 3.6) / 5.5, 0.0, 1.0) * float(mist_strength)
@@ -729,15 +773,22 @@ def apply_painted_canvas_finish(
             tooth_w = 0.35 + 0.65 * np.clip(lum3, 0.0, 1.0)
             rgb = rgb + (lt * tooth_w * float(linen_strength))[..., None]
 
-        if palette_ref_rgb is not None and palette_lock_strength > 1e-4:
-            pre_palette_frames.append(np.clip(rgb, 0.0, 1.0).astype(np.float32))
-        else:
-            out.append(np.clip(rgb * 255.0, 0.0, 255.0).round().astype(np.uint8))
+        if want_palette:
+            return np.clip(rgb, 0.0, 1.0).astype(np.float32)
+        return np.clip(rgb * 255.0, 0.0, 255.0).round().astype(np.uint8)
 
-    if palette_ref_rgb is not None and palette_lock_strength > 1e-4:
-        matched = match_shot_palette(pre_palette_frames, palette_ref_rgb, strength=palette_lock_strength)
-        out = [np.clip(fr * 255.0, 0.0, 255.0).round().astype(np.uint8) for fr in matched]
-    return out
+    workers = min(2, os.cpu_count() or 1)
+    if workers > 1 and n >= 4:
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            results = list(pool.map(_process_frame, range(n)))
+    else:
+        results = [_process_frame(idx) for idx in range(n)]
+
+    if want_palette:
+        assert palette_ref_rgb is not None
+        matched = match_shot_palette(results, palette_ref_rgb, strength=palette_lock_strength)
+        return [np.clip(fr * 255.0, 0.0, 255.0).round().astype(np.uint8) for fr in matched]
+    return results
 
 
 

@@ -459,18 +459,13 @@ def run_soundstage(spec_path: Path, out_dir: Path) -> dict[str, Any]:
         else:
             raise ValueError(f"sfx_cues[{ci}] requires either 'wav' (local CC0) or 'prompt' (MOSS-SoundEffect-v2.0)")
 
-    if pending_moss:
-        sfx_res = _dispatch_sfx_modal(pending_moss)
-        sfx_elapsed_s = float(sfx_res.get("elapsed_s", 0.0))
-        for ckey, wav_bytes in (sfx_res.get("wavs") or {}).items():
-            (out_dir / f"sfx_{ckey}.wav").write_bytes(wav_bytes)
-            cache[f"sfx:{ckey}"] = moss_hashes[ckey]
-        mf_p.write_text(json.dumps(cache, indent=2, sort_keys=True) + "\n", encoding="utf-8")
-
     score_cfg = spec.get("score")
     score_wav: Path | None = None
     score_elapsed_s = 0.0
     score_cached = False
+    sc_payload: dict[str, Any] | None = None
+    sc_hash = ""
+    need_score = False
     if score_cfg:
         sc_payload = {
             "prompt": str(score_cfg["prompt"]),
@@ -483,16 +478,51 @@ def run_soundstage(spec_path: Path, out_dir: Path) -> dict[str, Any]:
         if cache.get("score") == sc_hash and score_wav.is_file():
             score_cached = True
         else:
-            score_res = _dispatch_score_modal(
+            need_score = True
+
+    sfx_res: dict[str, Any] | None = None
+    score_res: dict[str, Any] | None = None
+    if pending_moss and need_score:
+        from concurrent.futures import ThreadPoolExecutor
+
+        assert sc_payload is not None
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            f_sfx = pool.submit(_dispatch_sfx_modal, pending_moss)
+            f_score = pool.submit(
+                _dispatch_score_modal,
                 sc_payload["prompt"],
                 duration=sc_payload["duration"],
                 lyrics=sc_payload["lyrics"],
                 seed=sc_payload["seed"],
             )
-            score_wav.write_bytes(score_res["wav_bytes"])
-            score_elapsed_s = float(score_res.get("elapsed_s", 0.0))
-            cache["score"] = sc_hash
-            mf_p.write_text(json.dumps(cache, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+            sfx_res = f_sfx.result()
+            score_res = f_score.result()
+    elif pending_moss:
+        sfx_res = _dispatch_sfx_modal(pending_moss)
+    elif need_score:
+        assert sc_payload is not None
+        score_res = _dispatch_score_modal(
+            sc_payload["prompt"],
+            duration=sc_payload["duration"],
+            lyrics=sc_payload["lyrics"],
+            seed=sc_payload["seed"],
+        )
+
+    cache_dirty = False
+    if sfx_res is not None:
+        sfx_elapsed_s = float(sfx_res.get("elapsed_s", 0.0))
+        for ckey, wav_bytes in (sfx_res.get("wavs") or {}).items():
+            (out_dir / f"sfx_{ckey}.wav").write_bytes(wav_bytes)
+            cache[f"sfx:{ckey}"] = moss_hashes[ckey]
+        cache_dirty = True
+    if score_res is not None:
+        assert score_wav is not None
+        score_wav.write_bytes(score_res["wav_bytes"])
+        score_elapsed_s = float(score_res.get("elapsed_s", 0.0))
+        cache["score"] = sc_hash
+        cache_dirty = True
+    if cache_dirty:
+        mf_p.write_text(json.dumps(cache, indent=2, sort_keys=True) + "\n", encoding="utf-8")
 
     cue_max_end = max((float(c.get("start_s", 0.0)) + float(c.get("dur", c.get("duration", 4.0))) for c in resolved_cues), default=0.0)
     total_dur = float(

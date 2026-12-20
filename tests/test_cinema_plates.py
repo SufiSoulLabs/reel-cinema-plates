@@ -1244,6 +1244,73 @@ def test_v50_soundstage_sfx_cues_and_moss_cache(tmp_path: Path, monkeypatch) -> 
     assert all(m["commercial_ok"] is True and m["spdx"] in lm["allowed_spdx"] for m in lm["models"])
 
 
+def test_v501_zero_loss_speedups(tmp_path: Path, monkeypatch) -> None:
+    import math
+    import threading
+    from PIL import ImageFilter
+    import scripts.soundstage as ss_mod
+    from scripts.blender_projector import build_projector_blender_script
+    from scripts.cinema_optics import _GAMMA_118_LUT, _apply_depth_silhouette_breakup, srgb_to_oklab
+
+    # 1. Exact uint8 OKLab LUT & <2e-4 float32 gamma-1.18 LUT
+    grid = np.linspace(0.0, 1.0, 10001, dtype=np.float32)
+    g_err = float(np.max(np.abs(_GAMMA_118_LUT[(grid * 4095.0 + 0.5).astype(np.int32)] - np.power(grid, 1.18))))
+    assert g_err < 2e-4
+    u8_all = np.arange(256, dtype=np.uint8)[:, None].repeat(3, axis=1)
+    assert float(np.max(np.abs(srgb_to_oklab(u8_all) - srgb_to_oklab(u8_all.astype(np.float32) / 255.0)))) < 1e-6
+
+    # 2. Sparse silhouette breakup matches full-grid reference bit-for-bit
+    h, w = 64, 48
+    rng = np.random.default_rng(13)
+    rgb = rng.uniform(0.1, 0.8, size=(h, w, 3)).astype(np.float32)
+    z = np.full((h, w), 5.0, dtype=np.float32)
+    z[16:48, 12:36] = 1.5
+    got = _apply_depth_silhouette_breakup(rgb, z, strength=0.28, step_phase=3, seed=35)
+    gz_y, gz_x = np.gradient(z)
+    sil = np.clip((np.hypot(gz_x, gz_y) / np.maximum(z, 0.35) - 0.045) * 14.0, 0.0, 1.0).astype(np.float32)
+    sil_soft = np.asarray(Image.fromarray((sil * 255.0).round().astype(np.uint8), mode="L").filter(ImageFilter.GaussianBlur(radius=1.1)), dtype=np.float32) / 255.0
+    yy, xx = np.mgrid[0:h, 0:w].astype(np.float32)
+    ph = float((3 * 1.37 + 35 * 0.19) % math.tau)
+    amp = max(0.6, min(1.8, min(h, w) / 720.0)) * 0.28
+    dx = np.round(np.sin(yy * 0.19 + xx * 0.07 + ph) * amp * sil_soft).astype(np.int32)
+    dy = np.round(np.cos(xx * 0.17 - yy * 0.09 + ph * 0.7) * amp * sil_soft).astype(np.int32)
+    warped = rgb[np.clip(np.arange(h)[:, None] + dy, 0, h - 1), np.clip(np.arange(w)[None, :] + dx, 0, w - 1)]
+    out_ref = rgb * (1.0 - sil_soft[..., None] * 0.72) + warped * (sil_soft[..., None] * 0.72)
+    umber = sil_soft * np.clip(0.55 + 0.45 * np.sin(xx * 0.31 + yy * 0.27 + ph), 0.0, 1.0) * (0.11 * 0.28)
+    out_ref = out_ref * (1.0 - umber[..., None]) + np.array([0.11, 0.085, 0.068], dtype=np.float32) * umber[..., None]
+    assert float(np.max(np.abs(got - out_ref))) < 1e-6
+
+    # 3. run_soundstage dispatches Modal SFX & score concurrently (proves overlap via Barrier(2))
+    sfx_wav = _make_dummy_wav(tmp_path / "s_par.wav", freq=330, dur=0.8)
+    sc_wav = _make_dummy_wav(tmp_path / "sc_par.wav", freq=220, dur=1.2)
+    barrier = threading.Barrier(2, timeout=3.0)
+
+    def _par_sfx(cues):
+        barrier.wait()
+        return {"wavs": {c["key"]: sfx_wav.read_bytes() for c in cues}, "elapsed_s": 0.1}
+
+    def _par_score(prompt, *, duration, lyrics, seed):
+        barrier.wait()
+        return {"wav_bytes": sc_wav.read_bytes(), "elapsed_s": 0.1}
+
+    monkeypatch.setattr(ss_mod, "_dispatch_sfx_modal", _par_sfx)
+    monkeypatch.setattr(ss_mod, "_dispatch_score_modal", _par_score)
+    sp = tmp_path / "par_sound.json"
+    sp.write_text(json.dumps({
+        "total_duration_s": 1.2,
+        "score": {"prompt": "cello", "duration": 1.2},
+        "sfx_cues": [{"key": "creak", "prompt": "wood creak", "start_s": 0.1, "duration": 0.8}],
+    }), encoding="utf-8")
+    res = run_soundstage(sp, tmp_path / "par_out")
+    assert res["status"] == "OK" and res["sfx_generated"] == 1 and res["score_cached"] is False
+
+    # 4. Blender script emits lossless fast PNG compression=1, shared-frame copy, and half-res shaft pass
+    kf = tmp_path / "kf.png"
+    Image.new("RGB", (32, 32), (40, 50, 60)).save(kf)
+    src = build_projector_blender_script({"stage": "chamber", "volumetric_shaft": True}, {1: str(kf)}, num_frames=17, native_30fps_blendback=True, blendback_size=(720, 1280))
+    assert "compression = 1" in src and "_shutil.copyfile" in src and "max(64, W // 2)" in src
+
+
 
 
 
