@@ -39,7 +39,12 @@ Produce scroll-stopping **5–10 second `1080×1920 @ 30fps CFR BT.709`** multi-
 ## Strict 100% Commercial-Clean SPDX Lock
 Every model weight in `references/license_manifest.json` MUST remain `commercial_ok: true` (`Apache-2.0`, `MIT`, `BSD-3-Clause`, `CC0-1.0`). Blender (`bpy==4.5.0`) runs strictly as an external renderer whose rendered outputs are 100% commercially unrestricted.
 
+## Living Craft & Engineering Handbook (`HANDBOOK.md`)
+- Read `HANDBOOK.md` for the accumulated best practices, *why* each decision exists, and the Graveyard of retired traps.
+- **Evolution Rule:** Whenever a session discovers a new reusable, shot-agnostic high-ROI technique, hits a non-obvious failure mode worth preventing permanently, or retires a low-ROI practice, update `HANDBOOK.md` (and its Evolution Ledger) in the same commit before pushing and syncing the skill.
+
 ## Bundled Scripts & References
+- `HANDBOOK.md` — Living craft & engineering best practices, engine guide, Graveyard, and Evolution Ledger.
 - `scripts/hero_director.py` — Constrained schema validator, concurrent L4+H100+L40S orchestrator, and editable Rough/Fine Cut EDL assembler.
 - `scripts/blender_worker.py` — Deployed Modal L4 `bpy==4.5.0` Cycles GPU farm (Persistent Data, Adaptive Sampling, GPU OIDN, AgX, GPU Compositor).
 - `scripts/cinema_worker.py` — Deployed Modal H100 `CinemaH100Worker` (TF32, `i2v_a14b`, `vace_depth_style`, `vace_matchcut`, `vace_3d_project`, `vace_3d_photo`, MIT RIFE v4.26, in-container PyTorch GPU look finish).

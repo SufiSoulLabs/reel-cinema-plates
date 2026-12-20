@@ -1,38 +1,43 @@
-# `reel-cinema-plates` (`v5.0` — Living Brushstroke Cinema for Editorial Reels)
+# `reel-cinema-plates` (`v6.0` — Directed Multi-Beat 3D & AI Hero Cinema)
 
-Decoupled, **100% commercial-clean** (`Apache-2.0` / `MIT` / `BSD-3-Clause` / `CC0-1.0`) **1080×1920 @ 30fps CFR BT.709** living-painting hero studio designed to drop cleanly into **`SufiSoulLabs/exhibit-b`**, **`SufiSoulLabs/editorial-dossier-studio`**, or any editorial Reel MP4 with zero repo coupling.
+Decoupled, **100% commercial-clean** (`Apache-2.0` / `MIT` / `BSD-3-Clause` / `CC0-1.0`) **1080×1920 @ 30fps CFR BT.709** multi-beat hero cinema studio designed for standalone 5–10s hero sequences or drop-in accompaniment for **`SufiSoulLabs/exhibit-b`** and **`SufiSoulLabs/editorial-dossier-studio`** with zero repo coupling.
 
-- **Single Aesthetic (`look="noir_painted"`):** Matte opaque gouache with dry oil on rough woven linen; visible hog-bristle texture; muted Edward Hopper nocturnal chiaroscuro moved by a real 3D camera through real light and depth (never photographic, never glossy/plastic CG, never studio animation).
+> **Start Here — Living Best Practices:** Read **[`HANDBOOK.md`](HANDBOOK.md)** for the evolving craft & engineering constitution: *why* every architectural decision exists, which engine to pick per beat, and the Graveyard of traps we tested and retired.
 
-## 4 Living-Painting Engines (One Warm Modal H100 Boot)
-All weights cache on Modal Volume `blender-vace-model-cache` (memory-snapshotted `CinemaH100Worker`, optional `--warm-cache` CPU primer), and every shot is SHA-256 cached locally (`$0.00` on re-runs):
+## Open Aesthetic Presets (Default: `graphic_twilight`)
+- **`graphic_twilight` (Default, `exhibit_b_safe=True` auto-enforced):** Luminous mid-century matte gouache / silkscreen / watercolor twilight in Prussian-slate, banker's-lamp green, archival paper, warm brass, and crimson. Automatically blocks `exhibit-b` bans (`venetian_drift` slats/gobos, room-tone hiss beds, stacked whooshes, hands, cute props).
+- **`optical_nocturne`:** Stained-glass jewel light beams, obsidian mirror reflections, bioluminescent/Aerochrome accents.
+- **`noir_painted`:** Matte opaque gouache & dry oil on rough linen (v6.0 non-destructive curve).
+- **`custom`:** Neutral pass-through preserving 100% of any user-chosen aesthetic via reference keyframes + `style_suffix`.
 
-| Mode | `noir_painted` Pipeline | License | Cost / Shot | Editorial Role |
-| --- | --- | --- | ---: | --- |
-| `vace_3d_project` *(Flagship)* | **Blender 4.0.2 Multi-Camera 3D Painting Projection** (`scripts/blender_projector.py`, Sticky-UV & Rest-Position deforming meshes, `BackdropVista` 0%-mask dome, `1.15×` overscan, EXR bleed guard) -> **Native-30fps Pixel-Space Blend-Back + OKLab seam lock** -> `Wan2.1-VACE-14B` (`cs=0.95`, `NAG=3.5`) + RIFE 30fps + `$0.00` `apply_painted_canvas_finish()` | `Apache-2.0` / `MIT` / `CC0-1.0` | `~$0.08–$0.11` *(or `$0.00` pure-Blender)* | Zero-drift living-painting impossible camera hero shots across 12 architectural worlds |
-| `vace_matchcut` | **Paint-Locked Portal Match-Cut Bridge** (`reference_images=[img_a, img_b]`, `Wan2.1-VACE-14B` + `LightX2V` 6-step + `MIT NAG`) | `Apache-2.0` / `MIT` | `~$0.05` | Continuous-illusion fly-through portals (mirrors, windows, picture frames) linking two worlds |
-| `vace_3d_photo` | **Single-Painting-to-3D Impossible Camera** (`5` curves incl. Vertigo warp, sky-aware Apache-2.0 `Depth-Anything-3 Mono Large` ONNX, native-30fps blend-back) -> `Wan2.1-VACE-14B` inpaint | `Apache-2.0` / `MIT` | `~$0.07` | Any non-Blender painted scene on Earth (ocean storm, rainy boulevard, alpine ridge) |
-| `i2v_a14b` *(Default: `framed_plate`)* | `Wan2.2-I2V-A14B` (27B MoE) + `LightX2V` 4-step + `PainterI2V` motion boost + `MIT NAG` (`480p` framed default) | `Apache-2.0` / `MIT` | `~$0.03` | Cheap living painted B-roll inside editorial apertures |
+## Concurrent Multi-Engine Architecture (`~2–4 min` End-to-End)
+`scripts/hero_director.py` validates multi-beat film grammar (`references/cinematography_patterns.json`) and fans out all three Modal GPU tiers **concurrently**:
 
-## `$0.00` Local Blender Studio, Painted Canvas Finish & Host-Agnostic Bridge
-- **[`scripts/blender_projector.py`](scripts/blender_projector.py):** True 3D Multi-Camera Painting Projection in headless Blender 4.0.2 with Native-30fps Pixel-Space Blend-Back + OKLab boundary seam lock, Sticky Object-Space & `rcp_rest_pos` deforming projection, `BackdropVista` curved horizon dome (`0%` sky mask), analytical `plan_projection_keyframes()`, `1.15×` overscan, Cascaded Project-Then-Paint, EXR silhouette bleed guard, 3D occlusion-aware `living_zones` & `volumetric_shafts`, 16-bit linear depth/normals, and `$0.00`-GPU `pure_blender_out`.
-- **[`scripts/scene_composer.py`](scripts/scene_composer.py) + [`scripts/polyhaven_cache.py`](scripts/polyhaven_cache.py):** 12 architectural stages, 7 openers, 522+ live `CC0` Poly Haven photogrammetry GLTFs (auto `1k->2k->4k` fallback) + procedural `curtain` / `water_plane`, 8 physics (`cloth_breeze`, `water_ripple`, `sway_pendulum`, `float_drift`, `rigidbody_freeze`), 8 PACE cameras, 4 `camera_ease` profiles (`breach_settle`, `slow_surge`, `pendulum_breath`), `show_pedestal=False` 3-plane dressing, and 4 chiaroscuro moods.
-- **[`scripts/cinema_optics.py`](scripts/cinema_optics.py):** `apply_painted_canvas_finish()` (`$0.00` CPU pure NumPy/PIL, multi-threaded LUT/sparse pipeline) — vectorized bright-outlier despeckling, Cody Gindy faceted brushstroke normals, signed `light_event` chiaroscuro sweeps + 3D occluded volumetric shafts, 16-bit silhouette edge breakup, 15fps on-twos tangent-aligned impasto + 3-band depth-occluded `dust_motes`/`rain_streaks`, surface-anchored Belgian-linen tooth, and cross-shot `OKLab` palette lock (`palette_ref_image`).
-- **[`scripts/composite_helpers.py`](scripts/composite_helpers.py), [`scripts/depth_title.py`](scripts/depth_title.py) & [`scripts/editorial_bridge.py`](scripts/editorial_bridge.py):** Matte `apply_charcoal_wash_transition()`, universal `render_video_depth_title()` (`bokeh_radius=0.0`), Frame-0 muted hook overlays, and low-RAM streaming 1-command host-agnostic `--episode-dir` / `--host-video` compositing.
-- **[`scripts/soundstage.py`](scripts/soundstage.py):** 100% commercial-clean `MIT ACE-Step-1.5` 48kHz stereo film score + `Apache-2.0 MOSS-SoundEffect-v2.0` 48kHz diegetic Foley (`sfx_cues` with stereo pan, `lowpass_hz`, SHA-256 cache, concurrent Modal dispatch) + `-14.0 LUFS` two-pass loudnorm local mixer.
+| Engine / Tier | Stack | License | Best For |
+| :--- | :--- | :---: | :--- |
+| **`vace_depth_style`** *(L4 → H100)* | Modal L4 `bpy==4.5.0` 3D animated Mist depth (`~15s`) → H100 `Wan2.1-VACE-14B` + styled Frame-1 reference + RIFE 30fps + PyTorch GPU finish | `Apache-2.0` / `MIT` | Bold 3D camera moves (fly-throughs, swinging gates, rising crane orbits) rendered in 100% cohesive illustrated/painted style |
+| **`i2v_a14b`** *(H100)* | `Wan2.2-I2V-A14B` + `LightX2V 4-step` + `PainterI2V` + `MIT NAG` + RIFE 30fps + PyTorch GPU finish | `Apache-2.0` / `MIT` | Single-beat organic living motion (igniting lamps, gliding trains, water ripples) |
+| **`blender_native`** *(L4)* | Modal L4 `bpy==4.5.0` Cycles GPU (`OPTIX`/`CUDA`, `Persistent Data`, Adaptive `0.015`, GPU OIDN `RGB_ALBEDO_NORMAL`, `AgX`, GPU Compositor) | `GPL` tool (unrestricted output) | Physically exact 3D optics, mirrors, volumetric lighting, and mechanical geometry |
+| **`vace_matchcut` / `vace_3d_project` / `vace_3d_photo`** *(H100)* | Paint-locked portal morphs, static-set Native-30fps Pixel-Space Blend-Back, or sky-aware `DA3MONO-LARGE` single-painting 3D moves | `Apache-2.0` / `MIT` / `CC0-1.0` | Portal bridges, locked matte-painting set extensions, non-Blender 3D parallax |
+| **Soundstage** *(L40S)* | `MIT ACE-Step-1.5` chamber score + `Apache-2.0 MOSS-SoundEffect-v2.0` 48 kHz stereo Foley (`-14.0 LUFS`, auto `video_dur + 0.5s` pad guard) | `MIT` / `Apache-2.0` | 3-scale beat-locked stereo score + diegetic Foley |
 
 ## Quickstart
 ```bash
 python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
 .venv/bin/pytest tests/ -q
 
-# 1. Generate 1080p@30fps 3D-projected living-painting hero shots & editorial plates (SHA-256 cached)
-.venv/bin/python scripts/cinema_worker.py shots.json --out-dir outputs/
+# 1. Direct a multi-beat hero sequence (concurrent L4 + H100 + L40S + Rough Cut + tempo_gate QA)
+.venv/bin/python scripts/hero_director.py hero_sequence.json --out-dir outputs/hero
 
-# 2. Composite hook + 3D breakout framed plates onto exhibit-b OR editorial-dossier-studio ($0.00 CPU)
-.venv/bin/python scripts/editorial_bridge.py --episode-dir path/to/episodes/ep005 \
-  --bridge-spec cinema_bridge.json --out-mp4 outputs/hybrid_master.mp4 --out-strip outputs/hybrid_strip.png
+# 2. Fast <2s CPU Fine Cut after inspecting sheet_beats.png & watching the Rough Cut MP4
+.venv/bin/python scripts/hero_director.py outputs/hero/edl.json --reassemble --out-dir outputs/hero
+
+# 3. Standalone QA on any rendered MP4 ($0.00 CPU, pure FFmpeg + NumPy + PIL)
+.venv/bin/python scripts/tempo_gate.py outputs/hero/hero_master.mp4 --out-dir outputs/hero/qa
 ```
 
-## 100% Commercial-Clean License Audit
-Every single model, 3D asset API & inference algorithm in [`references/license_manifest.json`](references/license_manifest.json) is verified `commercial_ok: true` (`Apache-2.0`, `MIT`, `BSD-3-Clause`, `CC0-1.0`).
+## Documentation & License Hygiene
+- **[`HANDBOOK.md`](HANDBOOK.md):** Living craft & engineering best practices, engine selection guide, Graveyard of retired traps, and version evolution ledger.
+- **[`SKILL.md`](SKILL.md):** Agent execution contract (Stage 0 → Stage 1 → Stage 2 mandatory review).
+- **[`references/cinematography_patterns.json`](references/cinematography_patterns.json):** 6 curated multi-shot film-grammar patterns.
+- **[`references/license_manifest.json`](references/license_manifest.json):** 100% commercial-clean SPDX ledger (`Apache-2.0`, `MIT`, `BSD-3-Clause`, `CC0-1.0`), enforced by `tests/test_cinema_plates.py`.
