@@ -343,8 +343,11 @@ def shot_sha256(shot: dict[str, Any], asset_hashes: list[str]) -> str:
         "edge_breakup": float(shot.get("edge_breakup", 0.26)),
         "step_cadence": int(shot.get("step_cadence", 2)),
         "atmosphere": str(shot.get("atmosphere", "dust_motes")),
+        "blendback": bool(shot.get("blendback", True)),
+        "surface_locked_linen": bool(shot.get("surface_locked_linen", True)),
+        "palette_lock_strength": float(shot.get("palette_lock_strength", 0.55 if shot.get("palette_ref_image") else 0.0)),
         "asset_hashes": asset_hashes,
-        "pipeline_ver": "rcp-v4.4-living-brushstroke-cinema",
+        "pipeline_ver": "rcp-v5.0-living-brushstroke-cinema",
     }
     return hashlib.sha256(json.dumps(payload, sort_keys=True).encode("utf-8")).hexdigest()
 
@@ -813,8 +816,9 @@ def finish_noir_painted_plate(
     rig_dir: Path | None = None,
     z_maps_npy: Path | None = None,
     work_dir: Path | None = None,
+    base_dir: Path | None = None,
 ) -> Path:
-    """Apply $0.00 local CPU `apply_painted_canvas_finish()` to any rendered `noir_painted` MP4 plate."""
+    """Apply $0.00 local CPU Pixel-Space Blend-Back + `apply_painted_canvas_finish()` to any rendered `noir_painted` plate."""
     import subprocess
     import numpy as np
     from PIL import Image
@@ -822,7 +826,13 @@ def finish_noir_painted_plate(
     root = Path(__file__).resolve().parent.parent
     if str(root) not in sys.path:
         sys.path.insert(0, str(root))
-    from scripts.cinema_optics import apply_painted_canvas_finish, load_rig_depth_meters, load_rig_normals
+    from scripts.blender_projector import blend_vace_over_projection, load_blendback_layers
+    from scripts.cinema_optics import (
+        apply_painted_canvas_finish,
+        load_rig_depth_meters,
+        load_rig_normals,
+        load_rig_shafts,
+    )
     from scripts.composite_helpers import probe_reel_mp4
     from scripts.scene_composer import eval_spec_mist_bounds
 
@@ -840,8 +850,48 @@ def finish_noir_painted_plate(
         for i in range(n)
     ]
 
+    # v5.0 Pixel-Space Blend-Back: keep 90-95% locked brushwork 100% razor-sharp (zero VAE blur / RIFE shimmer!)
+    if bool(shot.get("blendback", True)):
+        if rig_dir is not None:
+            bb = load_blendback_layers(
+                rig_dir,
+                target_n=n,
+                target_size=(w, h),
+                living_mask_boxes=shot.get("living_mask_boxes"),
+            )
+            if bb is not None:
+                frames = blend_vace_over_projection(frames, bb[0], bb[1])
+        elif z_maps_npy is not None and z_maps_npy.is_file():
+            stem = z_maps_npy.name.replace("_z_maps.npy", "")
+            w_mp4 = z_maps_npy.parent / f"{stem}_warped.mp4"
+            m_mp4 = z_maps_npy.parent / f"{stem}_mask.mp4"
+            if w_mp4.is_file() and m_mp4.is_file():
+                w_info = probe_reel_mp4(w_mp4)
+                ww, wh = int(w_info["width"]), int(w_info["height"])
+                wb = subprocess.check_output(["ffmpeg", "-v", "error", "-i", str(w_mp4), "-f", "rawvideo", "-pix_fmt", "rgb24", "-"])
+                mb = subprocess.check_output(["ffmpeg", "-v", "error", "-i", str(m_mp4), "-f", "rawvideo", "-pix_fmt", "gray", "-"])
+                wn = len(wb) // (ww * wh * 3)
+                mn = len(mb) // (ww * wh)
+                if wn > 0 and wn == mn:
+                    w_src = [np.frombuffer(wb[i * ww * wh * 3 : (i + 1) * ww * wh * 3], dtype=np.uint8).reshape((wh, ww, 3)) for i in range(wn)]
+                    m_src = [np.frombuffer(mb[i * ww * wh : (i + 1) * ww * wh], dtype=np.uint8).reshape((wh, ww)) for i in range(mn)]
+                    p_proj: list[np.ndarray] = []
+                    p_mask: list[np.ndarray] = []
+                    for k in range(n):
+                        pos = (k / max(1, n - 1)) * (wn - 1)
+                        i0, i1 = min(wn - 1, int(pos)), min(wn - 1, int(pos) + 1)
+                        frac = pos - i0
+                        r0 = np.asarray(Image.fromarray(w_src[i0]).resize((w, h), Image.Resampling.LANCZOS), dtype=np.float32)
+                        r1 = np.asarray(Image.fromarray(w_src[i1]).resize((w, h), Image.Resampling.LANCZOS), dtype=np.float32)
+                        p_proj.append((r0 * (1.0 - frac) + r1 * frac).round().astype(np.uint8))
+                        m0 = np.asarray(Image.fromarray(m_src[i0], mode="L").resize((w, h), Image.Resampling.BILINEAR), dtype=np.float32) / 255.0
+                        m1 = np.asarray(Image.fromarray(m_src[i1], mode="L").resize((w, h), Image.Resampling.BILINEAR), dtype=np.float32) / 255.0
+                        p_mask.append(np.maximum(m0, m1))
+                    frames = blend_vace_over_projection(frames, p_proj, p_mask)
+
     z_maps: list[np.ndarray] | None = None
     n_maps: list[np.ndarray] | None = None
+    s_maps: list[np.ndarray] | None = None
 
     if rig_dir is not None and any(rig_dir.glob("depth_*.png")):
         if shot.get("scene_spec") is not None:
@@ -851,6 +901,7 @@ def finish_noir_painted_plate(
         z_maps = load_rig_depth_meters(rig_dir, ms, md, target_n=n, target_size=(w, h))
         if any(rig_dir.glob("normal_*.png")):
             n_maps = load_rig_normals(rig_dir, target_n=n, target_size=(w, h))
+        s_maps = load_rig_shafts(rig_dir, target_n=n, target_size=(w, h))
     elif z_maps_npy is not None and z_maps_npy.is_file():
         z_src = np.load(str(z_maps_npy))
         n_src = len(z_src)
@@ -863,7 +914,7 @@ def finish_noir_painted_plate(
             zb = z_src[i0].astype(np.float32) * (1.0 - frac) + z_src[i1].astype(np.float32) * frac
             z_maps.append(np.asarray(Image.fromarray(zb, mode="F").resize((w, h), Image.Resampling.BILINEAR), dtype=np.float32))
     else:
-        # Universal $0.00 CPU Apache-2.0 Depth-Anything-V2-Small fallback (i2v_a14b / vace_matchcut / pre-baked depth)
+        # Universal $0.00 CPU Apache-2.0 Depth-Anything fallback (i2v_a14b / vace_matchcut / pre-baked depth)
         from scripts.video_depth import extract_video_depth_maps
 
         vd_dir = (work_dir or out_mp4.parent) / f"_vdepth_{shot['key']}"
@@ -882,17 +933,29 @@ def finish_noir_painted_plate(
             zm = (1.0 / np.maximum(inv_z, 1e-4)).astype(np.float32)
             z_maps.append(np.asarray(Image.fromarray(zm, mode="F").resize((w, h), Image.Resampling.BILINEAR), dtype=np.float32))
 
+    pal_ref_rgb: np.ndarray | None = None
+    pal_ref_raw = shot.get("palette_ref_image")
+    if pal_ref_raw:
+        prp = Path(pal_ref_raw)
+        if not prp.is_absolute() and base_dir is not None:
+            prp = base_dir / prp
+        if prp.is_file():
+            pal_ref_rgb = np.asarray(Image.open(prp).convert("RGB"), dtype=np.uint8)
+    pal_strength = float(shot.get("palette_lock_strength", 0.55 if pal_ref_rgb is not None else 0.0))
+
     lp = shot.get("light_pos_xy")
     light_xy = (float(lp[0]), float(lp[1])) if isinstance(lp, (list, tuple)) and len(lp) == 2 else (0.50, 0.56)
     finished = apply_painted_canvas_finish(
         frames,
         z_maps,
         normal_maps=n_maps,
+        shaft_maps=s_maps,
         light_pos_xy=light_xy,
         breathe_strength=float(shot.get("breathe_strength", 0.12)),
         brush_strength=resolve_brush_strength(shot),
         impasto_strength=float(shot.get("impasto_strength", 0.16)),
         linen_strength=float(shot.get("linen_strength", 0.014)),
+        surface_locked_linen=bool(shot.get("surface_locked_linen", True)),
         mist_strength=float(shot.get("mist_strength", 0.12)),
         light_event=str(shot.get("light_event", "passing_lantern")),
         event_strength=float(shot.get("event_strength", 0.24)),
@@ -900,6 +963,8 @@ def finish_noir_painted_plate(
         edge_breakup=float(shot.get("edge_breakup", 0.26)),
         step_cadence=int(shot.get("step_cadence", 2)),
         atmosphere=str(shot.get("atmosphere", "dust_motes")),
+        palette_ref_rgb=pal_ref_rgb,
+        palette_lock_strength=pal_strength,
         seed=int(shot.get("seed", 42)),
     )
 
@@ -977,7 +1042,7 @@ def generate_plates(manifest_path: Path, out_dir: Path) -> dict[str, Any]:
                 _resolve(s.get("hero_image")), _resolve(s.get("last_image")),
                 _resolve(s.get("frame_start")), _resolve(s.get("frame_end")),
                 _resolve(s.get("projected_rgb_mp4")), _resolve(s.get("disocclusion_mask_mp4")),
-                _resolve(s.get("backdrop_image")),
+                _resolve(s.get("backdrop_image")), _resolve(s.get("palette_ref_image")),
             ]
             if p
         ]
@@ -1003,7 +1068,7 @@ def generate_plates(manifest_path: Path, out_dir: Path) -> dict[str, Any]:
             z_cand = out_dir / f"_photo3d_{key}" / f"{s.get('photo_rig') or 'dolly_push_3d'}_z_maps.npy"
             finish_noir_painted_plate(
                 raw_resume, out_dir / f"{key}.mp4", s,
-                rig_dir=r_dir, z_maps_npy=z_cand if z_cand.is_file() else None, work_dir=out_dir,
+                rig_dir=r_dir, z_maps_npy=z_cand if z_cand.is_file() else None, work_dir=out_dir, base_dir=base_dir,
             )
             raw_resume.unlink(missing_ok=True)
             cache.pop(f"_raw:{key}", None)
@@ -1077,6 +1142,7 @@ def generate_plates(manifest_path: Path, out_dir: Path) -> dict[str, Any]:
                     living_mask_boxes=s.get("living_mask_boxes"),
                     painterly_geometry=True,
                     backdrop_image=bd_p,
+                    native_30fps_blendback=bool(s.get("blendback", True)),
                 )
                 pr_p = Path(proj_res["projected_rgb_mp4"])
                 pm_p = Path(proj_res["disocclusion_mask_mp4"])
@@ -1133,7 +1199,7 @@ def generate_plates(manifest_path: Path, out_dir: Path) -> dict[str, Any]:
     for key, raw_mp4 in raw_paths.items():
         dst_mp4 = out_dir / f"{key}.mp4"
         s_meta, r_dir, z_npy = finish_meta[key]
-        finish_noir_painted_plate(raw_mp4, dst_mp4, s_meta, rig_dir=r_dir, z_maps_npy=z_npy, work_dir=out_dir)
+        finish_noir_painted_plate(raw_mp4, dst_mp4, s_meta, rig_dir=r_dir, z_maps_npy=z_npy, work_dir=out_dir, base_dir=base_dir)
         raw_mp4.unlink(missing_ok=True)
         finished_painted.append(key)
         cache.pop(f"_raw:{key}", None)

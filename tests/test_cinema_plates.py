@@ -107,7 +107,7 @@ def _make_dummy_wav(path: Path, *, freq: int = 220, dur: float = 2.0) -> Path:
 def test_license_manifest_strictly_commercial_clean(tmp_path: Path) -> None:
     mf = json.loads((ROOT / "references" / "license_manifest.json").read_text(encoding="utf-8"))
     allowed = set(mf["allowed_spdx"])
-    assert len(mf["models"]) == 11
+    assert len(mf["models"]) == 13
     ids = {m["id"] for m in mf["models"]}
     # Non-commercial MMAudio and purged photo/5B/upscaler models must not be listed
     for banned in (
@@ -322,7 +322,7 @@ def test_soundstage_mix_and_editorial_morph_real_ffmpeg(tmp_path: Path) -> None:
 
 def test_scene_composer_all_axes_and_real_blender_smoke(tmp_path: Path) -> None:
     assert len(ALLOWED_STAGES) == 12 and len(ALLOWED_OPENERS) == 7
-    assert len(ALLOWED_PHYSICS) == 6 and len(ALLOWED_CAMERAS) == 8
+    assert len(ALLOWED_PHYSICS) == 8 and len(ALLOWED_CAMERAS) == 8
     assert len(ALLOWED_LIGHTING_MOODS) == 4 and len(ALLOWED_KINETIC_ACCENTS) == 3
     assert {"rain_alley", "spiral_stairwell", "attic_skylight", "night_train_car", "observatory_dome"}.issubset(ALLOWED_STAGES)
     assert "arc_push" in ALLOWED_CAMERAS
@@ -1044,6 +1044,205 @@ def test_v441_audit_fixes(tmp_path: Path, monkeypatch) -> None:
     # 5. render_projected_painting exposes light_event & atmosphere matching cinema_worker defaults
     sig = inspect.signature(render_projected_painting).parameters
     assert sig["light_event"].default == "passing_lantern" and sig["atmosphere"].default == "dust_motes"
+
+
+def test_v50_pixel_space_blendback_exact_lock_and_oklab_seam() -> None:
+    from scripts.blender_projector import blend_vace_over_projection
+
+    h, w = 96, 64
+    rng = np.random.default_rng(7)
+    # Crisp textured painting (high-frequency brushwork) vs slightly blurred & warm-shifted VACE output
+    proj = rng.integers(45, 165, size=(h, w, 3), dtype=np.uint8)
+    vace = np.clip(proj.astype(np.float32) * 0.85 + 24.0, 0, 255).astype(np.uint8)
+
+    # Frame 0: 0% mask -> MUST be bit-for-bit identical to proj (MAE = 0.0!)
+    m0 = np.zeros((h, w), dtype=np.float32)
+    # Frame 1: small central disocclusion patch (mask == 1 in 20x20 box)
+    m1 = np.zeros((h, w), dtype=np.float32)
+    m1[38:58, 22:42] = 1.0
+
+    out = blend_vace_over_projection([vace, vace], [proj, proj], [m0, m1], ring_px=10, feather_px=2.5)
+    assert len(out) == 2
+    assert np.array_equal(out[0], proj), "0%-mask frame must stay bit-for-bit identical to Blender projection"
+    # Far outside the feathered mask (top 20 rows), pixels MUST stay bit-for-bit identical to proj!
+    assert np.array_equal(out[1][:20, :], proj[:20, :]), "Unmasked brushwork pixels must stay untouched"
+    # Inside the masked patch, local OKLab matching should align mean brightness closely to proj (not raw shifted vace)
+    patch_mae_to_proj = float(np.abs(out[1][42:54, 26:38].astype(np.float32).mean() - proj[42:54, 26:38].astype(np.float32).mean()))
+    raw_vace_err = float(np.abs(vace[42:54, 26:38].astype(np.float32).mean() - proj[42:54, 26:38].astype(np.float32).mean()))
+    assert patch_mae_to_proj < raw_vace_err + 1.0
+
+
+def test_v50_living_world_blender_cloth_water_shaft_and_blendback(tmp_path: Path) -> None:
+    spec = {
+        "stage": "chamber",
+        "opener": "none",
+        "camera": "push_through",
+        "camera_ease": "breach_settle",
+        "show_pedestal": False,
+        "volumetric_shaft": True,
+        "props": [
+            {"primitive": "curtain", "loc": [-0.85, 2.2, 0.2], "height_m": 2.0, "width_m": 0.9, "physics": "cloth_breeze"},
+            {"primitive": "water_plane", "loc": [0.0, 2.0, 0.02], "width_m": 2.4, "depth_m": 2.8, "physics": "water_ripple"},
+        ],
+    }
+    assert validate_scene_spec(spec) == []
+    kf1 = tmp_path / "kf1.png"
+    rng = np.random.default_rng(19)
+    Image.fromarray(rng.integers(35, 175, size=(256, 160, 3), dtype=np.uint8)).save(kf1)
+
+    out_dir = tmp_path / "v50_proj"
+    res = render_projected_painting(
+        spec,
+        {1: kf1},
+        out_dir,
+        num_frames=5,
+        width=160,
+        height=256,
+        native_30fps_blendback=True,
+        blendback_size=(160, 256),
+    )
+    assert res["blendback_frames"] == 9, f"Expected 9 native-30fps blendback frames for 5@16fps, got {res['blendback_frames']}"
+    assert res["shaft_frames"] == 5, f"Expected 5 3D volumetric shaft frames, got {res['shaft_frames']}"
+    shaft_arr = np.asarray(Image.open(out_dir / "shaft_0001.png").convert("L"), dtype=np.uint8)
+    assert int(shaft_arr.max()) > 20, "3D volumetric light shaft pass should emit non-zero occluded beam"
+    # Verify load_rig_shafts and load_blendback_layers decode seamlessly
+    from scripts.blender_projector import load_blendback_layers
+    from scripts.cinema_optics import load_rig_shafts
+
+    s_maps = load_rig_shafts(out_dir, target_n=9, target_size=(160, 256))
+    assert s_maps is not None and len(s_maps) == 9 and float(s_maps[0].max()) > 0.08
+    bb = load_blendback_layers(out_dir, target_n=9, target_size=(160, 256))
+    assert bb is not None and len(bb[0]) == 9 and len(bb[1]) == 9
+
+
+def test_v50_surface_locked_linen_tangent_impasto_and_oklab_palette_lock() -> None:
+    from scripts.cinema_optics import apply_painted_canvas_finish, match_shot_palette, srgb_to_oklab
+
+    h, w = 96, 64
+    base = np.full((h, w, 3), (92, 86, 80), dtype=np.uint8)
+    z_grad = np.linspace(1.2, 8.5, h, dtype=np.float32)[:, None] * np.ones((1, w), dtype=np.float32)
+    n_slanted = np.zeros((h, w, 3), dtype=np.float32)
+    n_slanted[..., 0] = 0.6
+    n_slanted[..., 2] = 0.8
+    shaft = [np.full((h, w), 0.75, dtype=np.float32) for _ in range(3)]
+
+    f_locked = apply_painted_canvas_finish(
+        [base, base, base], [z_grad, z_grad, z_grad],
+        normal_maps=[n_slanted, n_slanted, n_slanted],
+        shaft_maps=shaft,
+        brush_strength=0.0, linen_strength=0.04, surface_locked_linen=True, seed=11,
+    )
+    f_screen = apply_painted_canvas_finish(
+        [base, base, base], [z_grad, z_grad, z_grad],
+        normal_maps=[n_slanted, n_slanted, n_slanted],
+        shaft_maps=shaft,
+        brush_strength=0.0, linen_strength=0.04, surface_locked_linen=False, seed=11,
+    )
+    assert not np.array_equal(f_locked[-1], f_screen[-1]), "Surface-locked linen should parallax-warp relative to static 2D screen tooth"
+
+    # Cross-shot OKLab palette lock pulls cool blue-shifted clip closer to warm ochre reference painting
+    cool_clip = [np.full((64, 48, 3), (55, 72, 118), dtype=np.uint8) for _ in range(3)]
+    warm_ref = np.full((64, 48, 3), (126, 98, 68), dtype=np.uint8)
+    matched = match_shot_palette(cool_clip, warm_ref, strength=0.8)
+    d_before = float(np.linalg.norm(srgb_to_oklab(cool_clip[0] / 255.0).mean(axis=(0, 1)) - srgb_to_oklab(warm_ref / 255.0).mean(axis=(0, 1))))
+    d_after = float(np.linalg.norm(srgb_to_oklab(matched[0] / 255.0).mean(axis=(0, 1)) - srgb_to_oklab(warm_ref / 255.0).mean(axis=(0, 1))))
+    assert d_after < d_before * 0.35, f"Expected OKLab palette lock to cut delta sharply: before={d_before:.4f} after={d_after:.4f}"
+
+
+def test_v50_photo3d_sky_mask_clamping_and_da3_path(tmp_path: Path, monkeypatch) -> None:
+    import scripts.video_depth as vd_mod
+    from scripts.photo_3d_cam import _estimate_depth_and_sky_meters
+
+    # Synthetic painted harbor: top 40% is night sky (sky_mask=True), bottom 60% is foreground buildings
+    h, w = 96, 64
+    img_p = tmp_path / "harbor.png"
+    Image.new("RGB", (w, h), (42, 54, 72)).save(img_p)
+    depth_ov = np.linspace(0.1, 1.0, h, dtype=np.float32)[:, None] * np.ones((1, w), dtype=np.float32)
+    sky_ov = np.zeros((h, w), dtype=bool)
+    sky_ov[:36, :] = True
+
+    z_m, sm = _estimate_depth_and_sky_meters(
+        np.full((h, w, 3), 80, dtype=np.uint8),
+        depth_range_m=(1.3, 8.5),
+        depth_override=depth_ov,
+        sky_mask_override=sky_ov,
+    )
+    assert bool(sm[:36, :].all()) and not bool(sm[36:, :].any())
+    assert float(np.abs(z_m[:36, :] - 8.5).max()) < 1e-4, "Detected sky pixels must clamp cleanly to z_far=8.5m"
+
+    res = render_photo_3d_trajectory(
+        img_p, tmp_path / "p3d_sky", preset="dolly_push_3d", num_frames=5, width=64, height=96,
+        depth_override=depth_ov, sky_mask_override=sky_ov,
+    )
+    assert res["sky_frac"] > 0.30
+
+    # Verify DA3 ONNX path in predict_depth_and_sky parses baked sky=0 cleanly with float16 input
+    class _FakeIn:
+        name = "image"
+        type = "tensor(float16)"
+
+    class _FakeDA3:
+        def get_inputs(self):
+            return [_FakeIn()]
+
+        def run(self, _o, feed):
+            arr = feed["image"]
+            assert arr.dtype == np.float16 and arr.shape == (1, 3, 518, 518)
+            out = np.full((1, 1, 518, 518), 2.5, dtype=np.float16)
+            out[:, :, :180, :] = 0.0  # baked sky-segmentation head sets sky disparity == 0
+            return [out]
+
+    monkeypatch.setattr(vd_mod, "load_da3_session", lambda *_a, **_kw: _FakeDA3())
+    disp, sky_m = vd_mod.predict_depth_and_sky(np.full((96, 64, 3), 90, dtype=np.uint8), backend="da3", infer_size=518)
+    assert disp.shape == (96, 64) and float(sky_m[:25, :].mean()) > 0.95 and float(sky_m[50:, :].mean()) < 0.05
+
+
+def test_v50_soundstage_sfx_cues_and_moss_cache(tmp_path: Path, monkeypatch) -> None:
+    import scripts.soundstage as ss_mod
+
+    rain_wav = _make_dummy_wav(tmp_path / "rain.wav", freq=180, dur=1.5)
+    creak_wav = _make_dummy_wav(tmp_path / "creak.wav", freq=420, dur=0.6)
+    score_wav = _make_dummy_wav(tmp_path / "score.wav", freq=260, dur=1.8)
+
+    calls = {"sfx": 0, "score": 0}
+
+    def _fake_sfx(cues):
+        calls["sfx"] += 1
+        return {"wavs": {c["key"]: creak_wav.read_bytes() for c in cues}, "elapsed_s": 0.5}
+
+    def _fake_score(prompt, *, duration, lyrics, seed):
+        calls["score"] += 1
+        return {"wav_bytes": score_wav.read_bytes(), "elapsed_s": 0.3}
+
+    monkeypatch.setattr(ss_mod, "_dispatch_sfx_modal", _fake_sfx)
+    monkeypatch.setattr(ss_mod, "_dispatch_score_modal", _fake_score)
+
+    spec_p = tmp_path / "sound_v50.json"
+    spec_p.write_text(
+        json.dumps({
+            "total_duration_s": 1.8,
+            "score": {"prompt": "muted solo cello noir", "duration": 1.8, "seed": 11},
+            "sfx_cues": [
+                {"key": "rain_bed", "wav": str(rain_wav), "start_s": 0.0, "dur": 1.8, "gain": 0.7, "pan": -0.25},
+                {"key": "door_creak", "prompt": "slow wooden door creaking open in quiet hallway", "start_s": 0.4, "duration": 0.6, "gain": 0.9, "pan": 0.35, "lowpass_hz": 2400},
+            ],
+        }),
+        encoding="utf-8",
+    )
+    out_dir = tmp_path / "audio_v50"
+    r1 = run_soundstage(spec_p, out_dir)
+    r2 = run_soundstage(spec_p, out_dir)
+    assert calls["sfx"] == 1 and calls["score"] == 1
+    assert r1["sfx_generated"] == 1 and r1["sfx_cached"] == 0 and r1["mix"]["sfx_cues"] == 2
+    assert r2["sfx_generated"] == 0 and r2["sfx_cached"] == 1 and r2["score_cached"] is True
+    assert r1["mix"]["lufs"] is not None and -16.0 <= r1["mix"]["lufs"] <= -12.0
+    # Verify license_manifest.json includes both new Apache-2.0 models and stays 100% commercial-clean
+    lm = json.loads((Path(__file__).resolve().parent.parent / "references" / "license_manifest.json").read_text(encoding="utf-8"))
+    ids = {m["id"] for m in lm["models"]}
+    assert "OpenMOSS-Team/MOSS-SoundEffect-v2.0" in ids
+    assert any("DA3MONO-LARGE" in mid for mid in ids)
+    assert all(m["commercial_ok"] is True and m["spdx"] in lm["allowed_spdx"] for m in lm["models"])
+
 
 
 

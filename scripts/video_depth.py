@@ -17,6 +17,12 @@ from PIL import Image
 
 MODEL_URL = "https://huggingface.co/onnx-community/depth-anything-v2-small/resolve/main/onnx/model_int8.onnx"
 DEFAULT_CACHE = Path.home() / ".cache" / "reel_cinema_plates" / "depth_anything_v2_small_int8.onnx"
+DA3_MODEL_URL = (
+    "https://huggingface.co/Jens-Duttke/Depth-Anything-3-MONO-ONNX/resolve/main/"
+    "da-v3-mono-large_q4f16_opset21_optimized.onnx"
+)
+DA3_CACHE = Path.home() / ".cache" / "reel_cinema_plates" / "da_v3_mono_large_q4f16.onnx"
+DA3_SUPPORTED_SIZES = (252, 364, 518, 728, 1036)
 IMAGENET_MEAN = np.array([0.485, 0.456, 0.406], dtype=np.float32).reshape(1, 3, 1, 1)
 IMAGENET_STD = np.array([0.229, 0.224, 0.225], dtype=np.float32).reshape(1, 3, 1, 1)
 
@@ -31,11 +37,29 @@ def ensure_depth_onnx(cache_path: Path = DEFAULT_CACHE) -> Path:
     return cache_path
 
 
+def ensure_da3_onnx(cache_path: Path = DA3_CACHE) -> Path:
+    """Download Apache-2.0 Depth-Anything-3 Mono Large Q4F16 ONNX (~336 MB, baked sky head) once to local cache."""
+    if not cache_path.is_file() or cache_path.stat().st_size < 100_000_000:
+        cache_path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = cache_path.with_suffix(".tmp")
+        urllib.request.urlretrieve(DA3_MODEL_URL, str(tmp))
+        tmp.replace(cache_path)
+    return cache_path
+
+
 def load_depth_session(onnx_path: Path = DEFAULT_CACHE):
     """Load cached Apache-2.0 Depth-Anything-V2-Small INT8 ONNX session on local CPU."""
     import onnxruntime as ort
 
     model_file = ensure_depth_onnx(onnx_path)
+    return ort.InferenceSession(str(model_file), providers=["CPUExecutionProvider"])
+
+
+def load_da3_session(onnx_path: Path = DA3_CACHE):
+    """Load cached Apache-2.0 Depth-Anything-3 Mono Large Q4F16 ONNX session on local CPU."""
+    import onnxruntime as ort
+
+    model_file = ensure_da3_onnx(onnx_path)
     return ort.InferenceSession(str(model_file), providers=["CPUExecutionProvider"])
 
 
@@ -50,6 +74,45 @@ def predict_depth_frame(sess, rgb_u8: np.ndarray, *, infer_size: int = 392) -> n
     pred = sess.run(None, {in_name: inp})[0]
     d = np.squeeze(pred).astype(np.float32)
     return np.asarray(Image.fromarray(d, mode="F").resize((w, h), Image.Resampling.BILINEAR), dtype=np.float32)
+
+
+def predict_depth_and_sky(
+    rgb_u8: np.ndarray,
+    *,
+    backend: str = "da3",
+    infer_size: int = 518,
+    sky_thresh: float = 0.04,
+) -> tuple[np.ndarray, np.ndarray]:
+    """Predict sky-aware inverse disparity (higher = nearer) + boolean sky mask ($0.00 local CPU).
+
+    Uses Apache-2.0 `Depth-Anything-3 Mono Large` (with baked sky-segmentation head where sky/far == 0)
+    by default, gracefully falling back to Apache-2.0 `Depth-Anything-V2-Small` if unavailable.
+    """
+    h, w = rgb_u8.shape[:2]
+    use_da3 = str(backend).strip().lower() in ("da3", "da3mono", "auto")
+    if use_da3:
+        try:
+            sess = load_da3_session()
+            # Snap to nearest supported DA3 ONNX resolution {252, 364, 518, 728, 1036}
+            sz = min(DA3_SUPPORTED_SIZES, key=lambda s: abs(s - int(infer_size)))
+            in_meta = sess.get_inputs()[0]
+            im = Image.fromarray(np.asarray(rgb_u8, dtype=np.uint8)).resize((sz, sz), Image.Resampling.BILINEAR)
+            arr = np.asarray(im, dtype=np.float32) / 255.0
+            inp = (arr.transpose(2, 0, 1)[None, ...] - IMAGENET_MEAN) / IMAGENET_STD
+            if "float16" in str(in_meta.type).lower():
+                inp = inp.astype(np.float16)
+            pred = sess.run(None, {in_meta.name: inp})[0]
+            d = np.squeeze(pred).astype(np.float32)
+            if d.ndim == 2 and np.isfinite(d).all():
+                disp = np.asarray(Image.fromarray(d, mode="F").resize((w, h), Image.Resampling.BILINEAR), dtype=np.float32)
+                sky_mask = disp <= float(sky_thresh)
+                return np.maximum(disp, 0.0), sky_mask
+        except Exception:
+            if str(backend).strip().lower() == "da3mono":
+                raise
+    sess = load_depth_session()
+    inv_d = predict_depth_frame(sess, rgb_u8, infer_size=min(392, int(infer_size)))
+    return inv_d, np.zeros((h, w), dtype=bool)
 
 
 

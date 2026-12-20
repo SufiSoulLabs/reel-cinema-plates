@@ -126,6 +126,101 @@ def load_rig_normals(
     return out
 
 
+def load_rig_shafts(
+    rig_dir: Path,
+    target_n: int,
+    target_size: tuple[int, int],
+) -> list[np.ndarray] | None:
+    """Load optional Blender 3D depth-occluded `shaft_*.png` volumetric light-beam masks in [0, 1]."""
+    files = sorted(glob.glob(str(rig_dir / "shaft_*.png")))
+    if not files:
+        return None
+    w, h = int(target_size[0]), int(target_size[1])
+    raw_s = [np.asarray(Image.open(f).convert("L"), dtype=np.float32) / 255.0 for f in files]
+    n_src = len(raw_s)
+    out: list[np.ndarray] = []
+    for k in range(int(target_n)):
+        pos = (k / max(1, target_n - 1)) * (n_src - 1)
+        i0 = min(n_src - 1, int(pos))
+        i1 = min(n_src - 1, i0 + 1)
+        frac = pos - i0
+        bl = raw_s[i0] * (1.0 - frac) + raw_s[i1] * frac
+        im = Image.fromarray(bl.astype(np.float32), mode="F").resize((w, h), Image.Resampling.BILINEAR)
+        out.append(np.clip(np.asarray(im, dtype=np.float32), 0.0, 1.0))
+    return out
+
+
+def srgb_to_oklab(rgb: np.ndarray) -> np.ndarray:
+    """Convert float32 sRGB [0, 1] (..., 3) to perceptual OKLab (L in [0,1], a, b)."""
+    c = np.clip(rgb.astype(np.float32), 0.0, 1.0)
+    lin = np.where(c <= 0.04045, c / 12.92, np.power((c + 0.055) / 1.055, 2.4))
+    r, g, b = lin[..., 0], lin[..., 1], lin[..., 2]
+    l = np.cbrt(np.maximum(0.0, 0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b))
+    m = np.cbrt(np.maximum(0.0, 0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b))
+    s = np.cbrt(np.maximum(0.0, 0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b))
+    L = 0.2104542553 * l + 0.7936177850 * m - 0.0040720468 * s
+    A = 1.9779984951 * l - 2.4285922050 * m + 0.4505937099 * s
+    B = 0.0259040371 * l + 0.7827717662 * m - 0.8086757660 * s
+    return np.stack([L, A, B], axis=-1).astype(np.float32)
+
+
+def oklab_to_srgb(lab: np.ndarray) -> np.ndarray:
+    """Convert perceptual OKLab (..., 3) back to clipped float32 sRGB [0, 1]."""
+    L, A, B = lab[..., 0], lab[..., 1], lab[..., 2]
+    l_ = L + 0.3963377774 * A + 0.2158037573 * B
+    m_ = L - 0.1055613458 * A - 0.0638541728 * B
+    s_ = L - 0.0894841775 * A - 1.2914855480 * B
+    l, m, s = l_ * l_ * l_, m_ * m_ * m_, s_ * s_ * s_
+    r = +4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s
+    g = -1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s
+    b = -0.0041960863 * l - 0.7034186147 * m + 1.7076147010 * s
+    lin = np.clip(np.stack([r, g, b], axis=-1), 0.0, 1.0)
+    srgb = np.where(lin <= 0.0031308, lin * 12.92, 1.055 * np.power(lin, 1.0 / 2.4) - 0.055)
+    return np.clip(srgb, 0.0, 1.0).astype(np.float32)
+
+
+def match_shot_palette(
+    frames: list[np.ndarray],
+    ref_rgb: np.ndarray,
+    *,
+    strength: float = 0.65,
+) -> list[np.ndarray]:
+    """Harmonize a shot sequence's OKLab pigment board (shadow floor, ceiling, chroma) to a reference painting."""
+    if not frames or strength <= 1e-4:
+        return frames
+    s = float(np.clip(strength, 0.0, 1.0))
+    ref_f = ref_rgb.astype(np.float32) / 255.0 if ref_rgb.dtype == np.uint8 else np.clip(ref_rgb.astype(np.float32), 0.0, 1.0)
+    ref_lab = srgb_to_oklab(ref_f[::2, ::2] if min(ref_f.shape[:2]) >= 256 else ref_f)
+    r_mean = ref_lab.reshape(-1, 3).mean(axis=0)
+    r_std = np.maximum(ref_lab.reshape(-1, 3).std(axis=0), 1e-3)
+
+    # Compute clip-global source stats across sampled frames so within-shot lighting dynamics never flicker!
+    sample_idx = sorted(set([0, len(frames) // 2, len(frames) - 1]))
+    src_labs = []
+    for si in sample_idx:
+        fr = frames[si]
+        fr_f = fr.astype(np.float32) / 255.0 if fr.dtype == np.uint8 else np.clip(fr.astype(np.float32), 0.0, 1.0)
+        src_labs.append(srgb_to_oklab(fr_f[::2, ::2] if min(fr_f.shape[:2]) >= 256 else fr_f).reshape(-1, 3))
+    cat = np.concatenate(src_labs, axis=0)
+    s_mean = cat.mean(axis=0)
+    s_std = np.maximum(cat.std(axis=0), 1e-3)
+    gain = np.clip(r_std / s_std, 0.78, 1.30).astype(np.float32)
+
+    out: list[np.ndarray] = []
+    for fr in frames:
+        is_u8 = fr.dtype == np.uint8
+        fr_f = fr.astype(np.float32) / 255.0 if is_u8 else np.clip(fr.astype(np.float32), 0.0, 1.0)
+        lab = srgb_to_oklab(fr_f)
+        matched = (lab - s_mean) * gain + r_mean
+        blended = lab * (1.0 - s) + matched * s
+        rgb_out = oklab_to_srgb(blended)
+        if is_u8:
+            out.append(np.clip(rgb_out * 255.0, 0.0, 255.0).round().astype(np.uint8))
+        else:
+            out.append(rgb_out)
+    return out
+
+
 def _normals_from_depth(z_m: np.ndarray) -> np.ndarray:
     """Compute smooth 3D surface normals directly from a linear meter Z-map ($0.00 CPU fallback)."""
     h, w = z_m.shape[:2]
@@ -167,6 +262,30 @@ def _build_linen_weave(h: int, w: int, seed: int = 35) -> np.ndarray:
     tooth = (soft - 0.5) * 2.0
     std = float(tooth.std())
     return (tooth / max(std, 1e-4)).astype(np.float32)
+
+
+def _sample_surface_locked_linen(
+    linen_tooth: np.ndarray,
+    z_m: np.ndarray,
+    nrm: np.ndarray,
+    yy: np.ndarray,
+    xx: np.ndarray,
+    *,
+    t: float,
+    step_idx: int,
+    cadence: int,
+) -> np.ndarray:
+    """Warp linen weave by 3D depth-parallax & surface normal so canvas grain sticks to surfaces (zero shower-door effect)."""
+    h, w = linen_tooth.shape[:2]
+    inv_z = 1.0 / np.maximum(z_m.astype(np.float32), 0.65)
+    # Parallax drift scales inversely with depth; surface normals bend weave around curved geometry
+    px_shift = nrm[..., 0] * 14.0 + inv_z * (22.0 * float(t)) + ((step_idx % 2) if cadence > 1 else 0)
+    py_shift = nrm[..., 1] * 14.0 + inv_z * (9.0 * float(t)) + (((step_idx // 2) % 2) if cadence > 1 else 0)
+    sx = np.mod(np.rint(xx + px_shift).astype(np.int32), w)
+    sy = np.mod(np.rint(yy + py_shift).astype(np.int32), h)
+    # Distant painted backgrounds show softer tooth than close foreground brushwork
+    dist_atten = 1.0 / (1.0 + 0.14 * np.clip(z_m - 1.5, 0.0, 12.0))
+    return (linen_tooth[sy, sx] * dist_atten).astype(np.float32)
 
 
 def _despeckle_bright_outliers(rgb: np.ndarray, thresh: float = 0.09) -> np.ndarray:
@@ -401,11 +520,13 @@ def apply_painted_canvas_finish(
     depth_maps_m: list[np.ndarray],
     *,
     normal_maps: list[np.ndarray] | None = None,
+    shaft_maps: list[np.ndarray] | None = None,
     light_pos_xy: tuple[float, float] = (0.50, 0.56),
     breathe_strength: float = 0.14,
     brush_strength: float = 0.45,
     impasto_strength: float = 0.20,
     linen_strength: float = 0.016,
+    surface_locked_linen: bool = True,
     mist_strength: float = 0.15,
     light_event: str = "hearth_breath",
     event_strength: float = 0.24,
@@ -413,17 +534,20 @@ def apply_painted_canvas_finish(
     edge_breakup: float = 0.26,
     step_cadence: int = 2,
     atmosphere: str = "none",
+    palette_ref_rgb: np.ndarray | None = None,
+    palette_lock_strength: float = 0.0,
     seed: int = 35,
 ) -> list[np.ndarray]:
     """Finish a painted noir sequence into matte opaque gouache & dry oil on rough linen ($0.00 CPU, pure NumPy+PIL).
 
-    v4.2 Living Brushstroke Cinema passes (all strictly non-photographic, zero-specular):
+    v5.0 Living Brushstroke Cinema passes (all strictly non-photographic, zero-specular):
       1. Bright-Lint Outlier Despeckle + optional O(N) Flat-Bristle Gouache Kuwahara Pass.
       2. Cody Gindy Faceted Brushstroke Normals: quantizes 16-bit CG normals into flat bristle planes before relighting.
-      3. Signed Light-Event Sweep (MengTo/Skills): sweeps one motivated light across faceted normals (`+warm ochre` / `-cool Prussian`).
-      4. 16-Bit Depth-Silhouette Edge Breakup + Dry-Brush Contact Accents: softens hard 3D mesh boundaries organically.
-      5. Split-Cadence On-Twos (15fps) Impasto Boil + 3-Band Depth-Occluded Painted Atmosphere (`dust_motes` / `rain_streaks`).
-      6. Muted Bohemian Pigment Curve + Prussian-Midnight Aerial Depth Veil + Whispering Belgian-Linen Tooth.
+      3. Signed Light-Event Sweep + optional 3D Depth-Occluded Blender Volumetric Shafts (`shaft_maps`).
+      4. 16-Bit Depth-Silhouette Edge Breakup + Dry-Brush Contact Accents.
+      5. Split-Cadence On-Twos (15fps) Tangent-Aligned Impasto Boil + 3-Band Depth-Occluded Atmosphere.
+      6. Muted Bohemian Pigment Curve + Prussian-Midnight Aerial Veil + Optional Cross-Shot OKLab Palette Lock.
+      7. Surface-Anchored Belgian-Linen Canvas Tooth (zero 2D shower-door drag) + Hopper Vignette.
     """
     if not frames:
         return []
@@ -444,8 +568,9 @@ def apply_painted_canvas_finish(
     warm_ochre = np.array([1.08, 0.90, 0.66], dtype=np.float32)
     cool_prussian = np.array([0.84, 0.90, 1.06], dtype=np.float32)
     aerial_midnight = np.array([0.062, 0.078, 0.106], dtype=np.float32)
+    shaft_ochre = np.array([0.84, 0.69, 0.45], dtype=np.float32)
 
-    # Whispering woven linen tooth (shifted subtly on twos for tactile living-canvas feel!)
+    # Whispering woven linen tooth (anchored to 3D surfaces when surface_locked_linen=True)
     linen_tooth = _build_linen_weave(h, w, seed=seed) if linen_strength > 1e-5 else None
     rad2 = ((xn - 0.50) / 0.58) ** 2 + ((yn - 0.48) / 0.62) ** 2
     vignette = (1.0 - 0.18 * np.clip(rad2, 0.0, 1.4) / 1.4).astype(np.float32)
@@ -453,6 +578,7 @@ def apply_painted_canvas_finish(
     brush_r = max(1, min(4, int(round(min(h, w) / 340.0))))
     cadence = max(1, int(step_cadence))
 
+    pre_palette_frames: list[np.ndarray] = []
     out: list[np.ndarray] = []
     for idx in range(n):
         t = idx / max(1, n - 1)
@@ -474,6 +600,16 @@ def apply_painted_canvas_finish(
             ]
             nrm = np.stack(chans, axis=-1)
             nrm /= np.maximum(np.linalg.norm(nrm, axis=-1, keepdims=True), 1e-4)
+
+        shaft: np.ndarray | None = None
+        if shaft_maps is not None and idx < len(shaft_maps):
+            shaft = shaft_maps[idx]
+            if shaft.shape != (h, w):
+                shaft = np.asarray(
+                    Image.fromarray(shaft.astype(np.float32), mode="F").resize((w, h), Image.Resampling.BILINEAR),
+                    dtype=np.float32,
+                )
+            shaft = np.clip(shaft, 0.0, 1.0)
 
         # 0) Despeckle isolated 1-2px bright white scratch/lint artifacts in dark/midtone regions
         if min(h, w) >= 32:
@@ -540,16 +676,26 @@ def apply_painted_canvas_finish(
                 rgb = rgb * (1.0 + pos_l[..., None] * lcol_p)
                 rgb = rgb * (1.0 - neg_l[..., None] * (1.0 - cool_prussian * 0.68))
 
+        # 3B) Real 3D Depth-Occluded Blender Volumetric Light Shafts (breaks cleanly behind foreground 3D objects!)
+        if shaft is not None and float(shaft.max()) > 1e-3:
+            s_pulse = 0.88 + 0.12 * math.sin(math.tau * step_t * 1.5 + 0.3)
+            s_alpha = np.clip(shaft * 0.17 * float(s_pulse), 0.0, 0.24)
+            rgb = rgb * (1.0 - s_alpha[..., None] * 0.30) + shaft_ochre * s_alpha[..., None]
+            beam_mask = np.maximum(beam_mask, shaft) if beam_mask is not None else shaft
+
         # 4) 16-Bit Depth-Silhouette Edge Breakup + Dry-Brush Contact Marks
         if edge_breakup > 1e-4 and min(h, w) >= 32:
             rgb = _apply_depth_silhouette_breakup(rgb, z, strength=edge_breakup, step_phase=step_idx, seed=seed, yy=yy, xx=xx)
 
-        # 5) 3D-Surface-Locked Impasto Micro-Relief (stepped subtle boil on twos!)
+        # 5) 3D Tangent-Aligned Impasto Micro-Relief (follows curved surface contours, stepped on twos!)
         if impasto_strength > 1e-4:
             lum = 0.2126 * rgb[..., 0] + 0.7152 * rgb[..., 1] + 0.0722 * rgb[..., 2]
             gy, gx = np.gradient(lum)
             ang_b = 0.78 + 0.10 * math.sin(step_idx * 1.13 + seed)
-            ridge = np.clip(math.cos(ang_b) * gx - math.sin(ang_b) * gy, -0.16, 0.16)
+            tx = -nrm_lit[..., 1] + 0.45 * math.cos(ang_b)
+            ty = nrm_lit[..., 0] - 0.45 * math.sin(ang_b)
+            t_len = np.maximum(np.hypot(tx, ty), 1e-4)
+            ridge = np.clip((tx / t_len) * gx + (ty / t_len) * gy, -0.16, 0.16)
             nz_weight = 0.35 + 0.65 * np.clip(nrm_lit[..., 2], 0.0, 1.0)
             mid_weight = np.clip(4.0 * lum * (1.0 - lum), 0.12, 1.0)
             rgb = rgb + (ridge * nz_weight * mid_weight * float(impasto_strength))[..., None]
@@ -572,15 +718,25 @@ def apply_painted_canvas_finish(
         if atmosphere != "none" and min(h, w) >= 32:
             rgb = _render_3band_atmosphere(rgb, z, mode=atmosphere, step_t=step_t, beam_mask=beam_mask, seed=seed)
 
-        # 8) Whispering Belgian-Linen Canvas Tooth (subtle on-twos phase micro-shift) + Hopper Vignette
+        # 8) Surface-Anchored Belgian-Linen Canvas Tooth (zero shower-door effect!) + Hopper Vignette
         rgb = rgb * vignette[..., None]
         if linen_tooth is not None:
-            lt = np.roll(linen_tooth, shift=(step_idx % 2, (step_idx // 2) % 2), axis=(0, 1)) if cadence > 1 else linen_tooth
+            if surface_locked_linen:
+                lt = _sample_surface_locked_linen(linen_tooth, z, nrm_lit, yy, xx, t=t, step_idx=step_idx, cadence=cadence)
+            else:
+                lt = np.roll(linen_tooth, shift=(step_idx % 2, (step_idx // 2) % 2), axis=(0, 1)) if cadence > 1 else linen_tooth
             lum3 = 0.2126 * rgb[..., 0] + 0.7152 * rgb[..., 1] + 0.0722 * rgb[..., 2]
             tooth_w = 0.35 + 0.65 * np.clip(lum3, 0.0, 1.0)
             rgb = rgb + (lt * tooth_w * float(linen_strength))[..., None]
 
-        out.append(np.clip(rgb * 255.0, 0.0, 255.0).round().astype(np.uint8))
+        if palette_ref_rgb is not None and palette_lock_strength > 1e-4:
+            pre_palette_frames.append(np.clip(rgb, 0.0, 1.0).astype(np.float32))
+        else:
+            out.append(np.clip(rgb * 255.0, 0.0, 255.0).round().astype(np.uint8))
+
+    if palette_ref_rgb is not None and palette_lock_strength > 1e-4:
+        matched = match_shot_palette(pre_palette_frames, palette_ref_rgb, strength=palette_lock_strength)
+        out = [np.clip(fr * 255.0, 0.0, 255.0).round().astype(np.uint8) for fr in matched]
     return out
 
 

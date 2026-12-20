@@ -112,6 +112,8 @@ ALLOWED_PHYSICS = frozenset({
     "orbit_ring",
     "sway_pendulum",
     "float_drift",
+    "cloth_breeze",
+    "water_ripple",
 })
 ALLOWED_CAMERAS = frozenset({
     "push_through",
@@ -202,6 +204,16 @@ def validate_scene_spec(spec: dict[str, Any]) -> list[str]:
         loc = lz.get("loc")
         if not (isinstance(loc, (list, tuple)) and len(loc) == 3):
             errs.append(f"living_zones[{idx}]: requires 3D 'loc' [x, y, z]")
+    for idx, vs in enumerate(spec.get("volumetric_shafts") or []):
+        if not isinstance(vs, dict):
+            errs.append(f"volumetric_shafts[{idx}] must be a dict")
+            continue
+        loc = vs.get("loc")
+        if not (isinstance(loc, (list, tuple)) and len(loc) == 3):
+            errs.append(f"volumetric_shafts[{idx}]: requires 3D 'loc' [x, y, z]")
+        tgt = vs.get("target")
+        if tgt is not None and not (isinstance(tgt, (list, tuple)) and len(tgt) == 3):
+            errs.append(f"volumetric_shafts[{idx}]: 'target' must be a 3D [x, y, z] list")
     return errs
 
 
@@ -466,6 +478,17 @@ def build_composed_blender_script(
     p_geom = bool(painterly_geometry or spec.get("painterly_geometry", False))
     use_clay_frames = tuple(int(f) for f in (spec.get("clay_frames") or clay_frames))
     living_zones = [dict(lz) for lz in (spec.get("living_zones") or [])]
+    volumetric_shafts = [dict(vs) for vs in (spec.get("volumetric_shafts") or [])]
+    if not volumetric_shafts and bool(spec.get("volumetric_shaft", False)):
+        volumetric_shafts = [
+            {
+                "loc": [hx - 1.45, hy - 0.55, hz + 1.85],
+                "target": [hx + 0.35, hy + 0.35, max(0.0, hz - 0.70)],
+                "radius_top": 0.22,
+                "radius_bottom": 1.15,
+                "intensity": 0.78,
+            }
+        ]
     props_list: list[dict[str, Any]] = []
     gltfs = resolved_gltfs or {}
     for idx, pr in enumerate(spec.get("props") or []):
@@ -499,6 +522,7 @@ PAINTERLY_GEOM = {p_geom!r}
 STOP_BEFORE_RENDER = {bool(stop_before_render)!r}
 PROPS = {props_list!r}
 LIVING_ZONES = {living_zones!r}
+VOLUMETRIC_SHAFTS = {volumetric_shafts!r}
 
 bpy.ops.wm.read_factory_settings(use_empty=True)
 scene = bpy.context.scene
@@ -826,6 +850,34 @@ for idx, pr in enumerate(PROPS):
         prim = str(pr.get("primitive", "brass_prism"))
         if prim == "gear":
             obj = add_gear(f"PropGear_{{idx}}", loc, th * 0.5, th * 0.25, 18, th * 0.14, m_brass)
+        elif prim == "curtain":
+            cw = float(pr.get("width_m", max(0.75, th * 0.55)))
+            bpy.ops.mesh.primitive_grid_add(x_subdivisions=20, y_subdivisions=28, size=1.0, location=(loc[0], loc[1], loc[2] + th * 0.5))
+            obj = bpy.context.active_object
+            obj.name = f"PropCurtain_{{idx}}"
+            obj.scale = (cw, th, 1.0)
+            obj.rotation_euler = (math.radians(90.0 + rot_deg[0]), math.radians(rot_deg[1]), math.radians(rot_deg[2]))
+            bpy.ops.object.transform_apply(location=False, rotation=True, scale=True)
+            # Soft vertical drapery pleats baked into rest mesh
+            for _v in obj.data.vertices:
+                _u = (_v.co.x - loc[0]) / max(0.1, cw)
+                _v.co.y += 0.045 * math.sin(_u * math.tau * 3.5)
+            obj.data.update()
+            obj.data.materials.append(m_stone)
+            for _p in obj.data.polygons:
+                _p.use_smooth = True
+        elif prim == "water_plane":
+            ww = float(pr.get("width_m", 3.6))
+            wd = float(pr.get("depth_m", 4.8))
+            bpy.ops.mesh.primitive_grid_add(x_subdivisions=28, y_subdivisions=36, size=1.0, location=(loc[0], loc[1], loc[2]))
+            obj = bpy.context.active_object
+            obj.name = f"PropWater_{{idx}}"
+            obj.scale = (ww, wd, 1.0)
+            obj.rotation_euler = tuple(math.radians(a) for a in rot_deg)
+            bpy.ops.object.transform_apply(location=False, rotation=True, scale=True)
+            obj.data.materials.append(m_stone)
+            for _p in obj.data.polygons:
+                _p.use_smooth = True
         elif prim == "shard_ring":
             obj = bpy.data.objects.new(f"ShardRing_{{idx}}", None)
             scene.collection.objects.link(obj)
@@ -926,6 +978,46 @@ for idx, pr in enumerate(PROPS):
             )
             obj.keyframe_insert("location", frame=f)
             obj.keyframe_insert("rotation_euler", frame=f)
+    elif phys in ("cloth_breeze", "water_ripple"):
+        # Organic deforming world motion with VFX Rest-Position pinning (zero texture sliding!)
+        _targets = [obj] if obj.type == "MESH" else [o for o in scene.objects if o.type == "MESH" and o.parent == obj]
+        _wind_emp = bpy.data.objects.new(f"DeformDriver_{{idx}}", None)
+        scene.collection.objects.link(_wind_emp)
+        _speed = float(pr.get("speed", 1.2 if phys == "cloth_breeze" else 0.9))
+        for f in range(1, N_FRAMES + 1):
+            t = (f - 1) / max(1, N_FRAMES - 1)
+            if phys == "cloth_breeze":
+                _wind_emp.location = (0.85 * _speed * t, 0.25 * math.sin(t * math.tau), -0.55 * _speed * t)
+            else:
+                _wind_emp.location = (0.45 * _speed * t, 0.55 * _speed * t, 0.12 * math.sin(t * math.tau))
+            _wind_emp.keyframe_insert("location", frame=f)
+        _tex = bpy.data.textures.new(f"DeformTex_{{idx}}", type="CLOUDS")
+        _tex.noise_scale = float(pr.get("noise_scale", 0.72 if phys == "cloth_breeze" else 0.42))
+        _amp = float(pr.get("amplitude_m", 0.085 if phys == "cloth_breeze" else 0.024))
+        for _mo in _targets:
+            _mo["rcp_deforming"] = phys
+            # Store world rest positions before displacement so painted brushwork bends WITH cloth/water!
+            _mw = _mo.matrix_world.copy()
+            _rest = _mo.data.attributes.get("rcp_rest_pos") or _mo.data.attributes.new("rcp_rest_pos", "FLOAT_VECTOR", "POINT")
+            _zs = [(_mw @ _v.co).z for _v in _mo.data.vertices]
+            _zmin, _zmax = (min(_zs), max(_zs)) if _zs else (0.0, 1.0)
+            _vg = _mo.vertex_groups.new(name="BreezeWeight") if phys == "cloth_breeze" else None
+            for _vi, _v in enumerate(_mo.data.vertices):
+                _wp = _mw @ _v.co
+                _rest.data[_vi].vector = _wp
+                if _vg is not None:
+                    # Top rod pinned (0.0), bottom hem flows freely (1.0)
+                    _w_pin = max(0.0, min(1.0, (_zmax - _wp.z) / max(0.05, _zmax - _zmin)))
+                    _vg.add([_vi], _w_pin ** 1.25, "REPLACE")
+            _dm = _mo.modifiers.new("WorldDeform", "DISPLACE")
+            _dm.texture = _tex
+            _dm.texture_coords = "OBJECT"
+            _dm.texture_coords_object = _wind_emp
+            _dm.direction = "NORMAL" if phys == "cloth_breeze" else "Z"
+            _dm.strength = _amp
+            _dm.mid_level = 0.5
+            if _vg is not None:
+                _dm.vertex_group = _vg.name
 
 # --- 3B) ORGANIC PAINTERLY GEOMETRY BREAKUP (eliminates ruler-straight CAD walls & edges) ---
 if PAINTERLY_GEOM:
@@ -970,6 +1062,28 @@ for _lzi, _lz in enumerate(LIVING_ZONES):
     _lo["rcp_living_zone"] = _lkind
     _lo.hide_render = True
     _lo.hide_viewport = True
+
+# --- 3D) 3D DEPTH-OCCLUDED VOLUMETRIC LIGHT SHAFTS (rendered in separate $0.00 Cycles holdout pass) ---
+for _vsi, _vs in enumerate(VOLUMETRIC_SHAFTS):
+    _vloc = Vector(tuple(float(v) for v in _vs["loc"]))
+    _vtgt = Vector(tuple(float(v) for v in (_vs.get("target") or (HERO_POS.x, HERO_POS.y, max(0.0, HERO_POS.z - 0.65)))))
+    _vdir = _vtgt - _vloc
+    _vlen = max(0.4, _vdir.length)
+    _vmid = (_vloc + _vtgt) * 0.5
+    _r_top = float(_vs.get("radius_top", 0.22))
+    _r_bot = float(_vs.get("radius_bottom", 1.15))
+    bpy.ops.mesh.primitive_cone_add(
+        vertices=24, radius1=_r_bot, radius2=_r_top, depth=_vlen, end_fill_type="NOTHING", location=_vmid
+    )
+    _vo = bpy.context.active_object
+    _vo.rotation_euler = (-_vdir.normalized()).to_track_quat("Z", "Y").to_euler()
+    for _p in _vo.data.polygons:
+        _p.use_smooth = True
+    _vo.name = f"VolumetricShaft_{{_vsi}}"
+    _vo["rcp_volumetric_shaft"] = True
+    _vo["rcp_shaft_intensity"] = float(_vs.get("intensity", 0.78))
+    _vo.hide_render = True
+    _vo.hide_viewport = True
 
 # --- 4) LIGHTING MOODS, KINETIC ACCENTS & CAMERA ---
 world = bpy.data.worlds.new("W"); scene.world = world; world.use_nodes = True

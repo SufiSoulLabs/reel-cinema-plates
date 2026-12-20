@@ -31,7 +31,14 @@ from typing import Any
 import numpy as np
 from PIL import Image, ImageFilter
 
-from scripts.cinema_optics import apply_painted_canvas_finish, load_rig_depth_meters, load_rig_normals
+from scripts.cinema_optics import (
+    apply_painted_canvas_finish,
+    load_rig_depth_meters,
+    load_rig_normals,
+    load_rig_shafts,
+    oklab_to_srgb,
+    srgb_to_oklab,
+)
 from scripts.polyhaven_cache import ensure_cc0_gltf
 from scripts.scene_composer import (
     _camera_curve_for_spec,
@@ -268,6 +275,8 @@ def build_projector_blender_script(
     render_guide_clay: bool = False,
     painterly_geometry: bool = False,
     backdrop_image: Path | str | None = None,
+    native_30fps_blendback: bool = False,
+    blendback_size: tuple[int, int] = (1080, 1920),
 ) -> str:
     """Build a self-contained Blender 4.0.2 script that builds `spec` and projects `keyframes` in 3D."""
     base_script = build_composed_blender_script(
@@ -285,9 +294,10 @@ def build_projector_blender_script(
     kf_sorted = [(int(k), str(Path(v).resolve()), ov_map.get(int(k), 1.0)) for k, v in sorted(keyframes.items())]
     r_frames = sorted({max(1, min(int(num_frames), int(f))) for f in render_frames}) if render_frames else None
     bd_path = str(Path(backdrop_image).resolve()) if backdrop_image else ""
+    bb_w, bb_h = int(blendback_size[0]), int(blendback_size[1])
     proj_suffix = f'''
 
-# --- 5) MULTI-CAMERA 3D PAINTING PROJECTION + EXR SILHOUETTE BLEED GUARD + LIVINGMASK ---
+# --- 5) MULTI-CAMERA 3D PAINTING PROJECTION + EXR SILHOUETTE BLEED GUARD + LIVINGMASK + SHAFTS ---
 import numpy as _np
 
 KEYFRAMES = {kf_sorted!r}
@@ -298,6 +308,8 @@ BLEED_JUMP = {float(bleed_jump_m)!r}
 RENDER_FRAMES = {r_frames!r}
 RENDER_GUIDE_CLAY = {bool(render_guide_clay)!r}
 BACKDROP_IMG = {bd_path!r}
+NATIVE_30FPS_BLENDBACK = {bool(native_30fps_blendback)!r}
+BLENDBACK_W, BLENDBACK_H = {bb_w!r}, {bb_h!r}
 
 def _build_dist_mat(cam_pos):
     m = bpy.data.materials.new("ProjDistMat")
@@ -372,9 +384,13 @@ def _compute_bleed_guard_png(dist_exr_path, out_bleed_png, rad_px, jump_m):
     im_b.save()
     bpy.data.images.remove(im_b)
 
-# Collect real scene meshes (excluding invisible LivingZone_* and shadow-only GoboSlat_*)
-mesh_objs = [o for o in scene.objects if o.type == "MESH" and not o.get("rcp_living_zone") and not o.get("rcp_gobo_only")]
+# Collect real scene meshes (excluding invisible LivingZone_*, VolumetricShaft_*, and shadow-only GoboSlat_*)
+mesh_objs = [
+    o for o in scene.objects
+    if o.type == "MESH" and not o.get("rcp_living_zone") and not o.get("rcp_gobo_only") and not o.get("rcp_volumetric_shaft")
+]
 living_objs = [o for o in scene.objects if o.type == "MESH" and o.get("rcp_living_zone")]
+shaft_objs = [o for o in scene.objects if o.type == "MESH" and o.get("rcp_volumetric_shaft")]
 
 # Optional Step 5-0A: Render matte clay reference on guide frames (for Cascaded Project-Then-Paint)
 if RENDER_GUIDE_CLAY and RENDER_FRAMES:
@@ -387,9 +403,12 @@ if RENDER_GUIDE_CLAY and RENDER_FRAMES:
         bpy.ops.render.render(write_still=True)
 
 scene.cycles.samples = 1
+scene.cycles.use_denoising = False
+scene.cycles.use_adaptive_sampling = False
 scene.cycles.max_bounces = 0
 scene.cycles.diffuse_bounces = 0
 scene.cycles.glossy_bounces = 0
+scene.render.use_persistent_data = True
 scene.view_settings.view_transform = "Standard"
 scene.view_settings.look = "None"
 scene.use_nodes = False
@@ -470,12 +489,16 @@ aov = scene.view_layers[0].aovs.add()
 aov.name = "DisoccMask"
 aov.type = "VALUE"
 
-def _build_proj_material(mat_name, ref_mats_by_kf=None):
+def _build_proj_material(mat_name, ref_mats_by_kf=None, use_rest_pos=False):
     mat = bpy.data.materials.new(mat_name)
     mat.use_nodes = True
     nt = mat.node_tree
     nt.nodes.clear()
     geom = nt.nodes.new("ShaderNodeNewGeometry")
+    rest_attr = None
+    if use_rest_pos:
+        rest_attr = nt.nodes.new("ShaderNodeAttribute")
+        rest_attr.attribute_name = "rcp_rest_pos"
     tc = nt.nodes.new("ShaderNodeTexCoord") if ref_mats_by_kf is not None else None
     n_to_obj = None
     if ref_mats_by_kf is not None:
@@ -546,6 +569,9 @@ def _build_proj_material(mat_name, ref_mats_by_kf=None):
             pos_sock = _mat4_mul_point(m_ref, tc.outputs["Object"])
             n_ref_m3 = m_ref.to_3x3().inverted_safe().transposed()
             norm_sock = _mat3_mul_norm(n_ref_m3, n_to_obj.outputs["Vector"])
+        elif rest_attr is not None:
+            pos_sock = rest_attr.outputs["Vector"]
+            norm_sock = geom.outputs["Normal"]
         else:
             pos_sock = geom.outputs["Position"]
             norm_sock = geom.outputs["Normal"]
@@ -667,6 +693,7 @@ def _build_proj_material(mat_name, ref_mats_by_kf=None):
     return mat
 
 proj_mat = _build_proj_material("MultiCamPaintedProj", ref_mats_by_kf=None)
+deform_proj_mat = None
 anim_set = set(anim_ref_mats.keys())
 for o in mesh_objs:
     if o.name in anim_set:
@@ -675,6 +702,11 @@ for o in mesh_objs:
         smat = _build_proj_material(f"StickyProj_{{o.name}}", ref_mats_by_kf=anim_ref_mats[o.name])
         o.data.materials.clear()
         o.data.materials.append(smat)
+    elif o.get("rcp_deforming"):
+        if deform_proj_mat is None:
+            deform_proj_mat = _build_proj_material("DeformRestPaintedProj", use_rest_pos=True)
+        o.data.materials.clear()
+        o.data.materials.append(deform_proj_mat)
     else:
         o.data.materials.clear()
         o.data.materials.append(proj_mat)
@@ -799,25 +831,50 @@ else:
     scene.render.filepath = str(OUT_DIR / "proj_rgb_")
     bpy.ops.render.render(animation=True)
 
-# Step 5C: Optional 3D-Tracked Occlusion-Aware LivingMask Pass (1 sample, <0.05s/frame!)
-if living_objs and RENDER_FRAMES is None:
-    black_m = bpy.data.materials.new("LivingHoldoutBlack")
+# Step 5B-2: Optional Native-30fps High-Res Pixel-Space Blend-Back Pass (exact RIFE timestamps, 1-sample Emission!)
+if NATIVE_30FPS_BLENDBACK and RENDER_FRAMES is None and BLENDBACK_W > 0 and BLENDBACK_H > 0:
+    scene.render.resolution_x = BLENDBACK_W
+    scene.render.resolution_y = BLENDBACK_H
+    # Keep only DisoccMask output slot active so we don't duplicate 16-bit depth/normal files on subframes
+    cnt.nodes.remove(fout)
+    bb_out = cnt.nodes.new("CompositorNodeOutputFile")
+    bb_out.base_path = str(OUT_DIR)
+    bb_out.format.file_format = "PNG"
+    bb_out.file_slots[0].use_node_format = False
+    bb_out.file_slots[0].format.file_format = "PNG"
+    bb_out.file_slots[0].format.color_mode = "BW"
+    bb_out.file_slots[0].format.color_depth = "8"
+    bb_out.file_slots[0].format.color_management = "OVERRIDE"
+    bb_out.file_slots[0].format.view_settings.view_transform = "Raw"
+    bb_out.file_slots[0].format.view_settings.look = "None"
+    if BACKDROP_IMG:
+        cnt.links.new(rl.outputs["DisoccMask"], bb_out.inputs[0])
+    else:
+        cnt.links.new(mask_max.outputs["Value"], bb_out.inputs[0])
+
+    n_out_30 = int(round(((N_FRAMES - 1) / 16.0) * 30.0)) + 1
+    for _ki in range(n_out_30):
+        _f_ex = 1.0 + min(float(N_FRAMES - 1), (_ki / 30.0) * 16.0)
+        _fi = int(_f_ex)
+        _fsub = _f_ex - _fi
+        scene.frame_set(_fi, subframe=_fsub)
+        bb_out.file_slots[0].path = f"blendback_mask_{{_ki + 1:04d}}_"
+        scene.render.filepath = str(OUT_DIR / f"blendback_rgb_{{_ki + 1:04d}}.png")
+        bpy.ops.render.render(write_still=True)
+    # Restore base 16fps working resolution for LivingMask / VolumetricShaft holdout passes
+    scene.render.resolution_x = W
+    scene.render.resolution_y = H
+
+# Step 5C & 5D: Optional 3D-Tracked Occlusion-Aware LivingMask & VolumetricShaft Passes (1 sample, <0.05s/frame!)
+if (living_objs or shaft_objs) and RENDER_FRAMES is None:
+    black_m = bpy.data.materials.new("HoldoutBlack")
     black_m.use_nodes = True; bnt = black_m.node_tree; bnt.nodes.clear()
     bem = bnt.nodes.new("ShaderNodeEmission"); bem.inputs["Color"].default_value = (0.0, 0.0, 0.0, 1.0)
     bout = bnt.nodes.new("ShaderNodeOutputMaterial"); bnt.links.new(bem.outputs["Emission"], bout.inputs["Surface"])
 
-    white_m = bpy.data.materials.new("LivingZoneWhite")
-    white_m.use_nodes = True; wnt = white_m.node_tree; wnt.nodes.clear()
-    wem = wnt.nodes.new("ShaderNodeEmission"); wem.inputs["Color"].default_value = (1.0, 1.0, 1.0, 1.0)
-    wout = wnt.nodes.new("ShaderNodeOutputMaterial"); wnt.links.new(wem.outputs["Emission"], wout.inputs["Surface"])
-
     for o in mesh_objs:
         o.data.materials.clear()
         o.data.materials.append(black_m)
-    for lo in living_objs:
-        lo.hide_render = False
-        lo.data.materials.clear()
-        lo.data.materials.append(white_m)
     world.node_tree.nodes.get("Background").inputs["Color"].default_value = (0.0, 0.0, 0.0, 1.0)
     scene.use_nodes = False
     scene.render.image_settings.file_format = "PNG"
@@ -825,8 +882,46 @@ if living_objs and RENDER_FRAMES is None:
     scene.render.image_settings.color_depth = "8"
     scene.view_settings.view_transform = "Raw"
     scene.view_settings.look = "None"
-    scene.render.filepath = str(OUT_DIR / "living_mask_")
-    bpy.ops.render.render(animation=True)
+
+    if living_objs:
+        white_m = bpy.data.materials.new("LivingZoneWhite")
+        white_m.use_nodes = True; wnt = white_m.node_tree; wnt.nodes.clear()
+        wem = wnt.nodes.new("ShaderNodeEmission"); wem.inputs["Color"].default_value = (1.0, 1.0, 1.0, 1.0)
+        wout = wnt.nodes.new("ShaderNodeOutputMaterial"); wnt.links.new(wem.outputs["Emission"], wout.inputs["Surface"])
+        for lo in living_objs:
+            lo.hide_render = False
+            lo.data.materials.clear()
+            lo.data.materials.append(white_m)
+        scene.render.filepath = str(OUT_DIR / "living_mask_")
+        bpy.ops.render.render(animation=True)
+        for lo in living_objs:
+            lo.hide_render = True
+
+    if shaft_objs:
+        # Fresnel-feathered 3D light-beam cone emission (occluded cleanly behind foreground furniture/columns!)
+        for so in shaft_objs:
+            sm = bpy.data.materials.new(f"ShaftEmit_{{so.name}}")
+            sm.use_nodes = True; snt = sm.node_tree; snt.nodes.clear()
+            lw = snt.nodes.new("ShaderNodeLayerWeight"); lw.inputs["Blend"].default_value = 0.5
+            inv_f = snt.nodes.new("ShaderNodeMath"); inv_f.operation = "SUBTRACT"; inv_f.use_clamp = True
+            inv_f.inputs[0].default_value = 1.0
+            snt.links.new(lw.outputs["Facing"], inv_f.inputs[1])
+            pow_f = snt.nodes.new("ShaderNodeMath"); pow_f.operation = "POWER"; pow_f.use_clamp = True
+            pow_f.inputs[1].default_value = 2.0
+            snt.links.new(inv_f.outputs["Value"], pow_f.inputs[0])
+            mul_f = snt.nodes.new("ShaderNodeMath"); mul_f.operation = "MULTIPLY"; mul_f.use_clamp = True
+            mul_f.inputs[1].default_value = float(so.get("rcp_shaft_intensity", 0.78))
+            snt.links.new(pow_f.outputs["Value"], mul_f.inputs[0])
+            sem = snt.nodes.new("ShaderNodeEmission")
+            sem.inputs["Color"].default_value = (1.0, 1.0, 1.0, 1.0)
+            snt.links.new(mul_f.outputs["Value"], sem.inputs["Strength"])
+            sout = snt.nodes.new("ShaderNodeOutputMaterial")
+            snt.links.new(sem.outputs["Emission"], sout.inputs["Surface"])
+            so.hide_render = False
+            so.data.materials.clear()
+            so.data.materials.append(sm)
+        scene.render.filepath = str(OUT_DIR / "shaft_")
+        bpy.ops.render.render(animation=True)
 '''
     return base_script + proj_suffix
 
@@ -900,6 +995,172 @@ def render_projected_guide(
     return guides
 
 
+def blend_vace_over_projection(
+    vace_frames: list[np.ndarray],
+    proj_frames: list[np.ndarray],
+    mask_frames: list[np.ndarray],
+    *,
+    ring_px: int = 12,
+    feather_px: float = 3.5,
+) -> list[np.ndarray]:
+    """Pixel-Space Blend-Back + Local OKLab Boundary Seam Lock ($0.00 CPU, pure NumPy+PIL).
+
+    Preserves 100% razor-sharp unblurred Blender projected brushwork on all `mask == 0` pixels
+    (eliminating AutoencoderKLWan VAE blur and RIFE shimmer on the 90–95% pixel-locked canvas),
+    while locally color-matching VACE's inpainted holes & living zones in perceptual OKLab space
+    against a `ring_px` border ring around the mask before feathered alpha compositing.
+    """
+    n = len(vace_frames)
+    if n == 0:
+        return []
+    if len(proj_frames) != n or len(mask_frames) != n:
+        raise ValueError(f"Length mismatch: vace={n}, proj={len(proj_frames)}, mask={len(mask_frames)}")
+
+    out: list[np.ndarray] = []
+    for v_fr, p_fr, m_fr in zip(vace_frames, proj_frames, mask_frames):
+        h, w = v_fr.shape[:2]
+        if p_fr.shape[:2] != (h, w):
+            p_u8 = np.asarray(Image.fromarray(p_fr).resize((w, h), Image.Resampling.LANCZOS), dtype=np.uint8)
+        else:
+            p_u8 = p_fr.astype(np.uint8, copy=False)
+
+        m_f = m_fr.astype(np.float32)
+        if m_f.max() > 1.0:
+            m_f = m_f / 255.0
+        if m_f.shape != (h, w):
+            m_f = np.asarray(Image.fromarray(m_f, mode="F").resize((w, h), Image.Resampling.BILINEAR), dtype=np.float32)
+        m_f = np.clip(m_f, 0.0, 1.0)
+
+        # Exact keyframe / 0%-mask frames stay bit-for-bit untouched (MAE = 0.0, PSNR = inf)!
+        if float(m_f.max()) < 1e-3:
+            out.append(p_u8.copy())
+            continue
+
+        m_bin = m_f > 0.05
+        # Soft feather on the composite alpha so hole edges dissolve invisibly into brushwork
+        if feather_px >= 0.5:
+            m_u8 = (m_f * 255.0).round().astype(np.uint8)
+            alpha = np.asarray(Image.fromarray(m_u8, mode="L").filter(ImageFilter.GaussianBlur(radius=float(feather_px))), dtype=np.float32) / 255.0
+            # Keep hard-zero floor far outside the mask so untouched 92% pixels stay bit-exact!
+            alpha = np.where(alpha < (1.0 / 255.0), 0.0, alpha)
+        else:
+            alpha = m_f
+
+        active = alpha > 0.0
+        if not bool(active.any()):
+            out.append(p_u8.copy())
+            continue
+
+        # Fast 4x-strided dilation for the boundary ring (~500x faster than full-res PIL MaxFilter(25)!)
+        ds = 4 if min(h, w) >= 256 else 1
+        dw, dh = max(16, w // ds), max(16, h // ds)
+        r_ds = max(3, (int(round(ring_px / ds)) * 2 + 1) | 1)
+        m_small = Image.fromarray((m_bin.astype(np.uint8) * 255), mode="L")
+        if ds > 1:
+            m_small = m_small.resize((dw, dh), Image.Resampling.NEAREST)
+        dil_small = m_small.filter(ImageFilter.MaxFilter(r_ds))
+        if ds > 1:
+            dil_small = dil_small.resize((w, h), Image.Resampling.NEAREST)
+        ring = (np.asarray(dil_small, dtype=np.uint8) > 127) & (~m_bin)
+
+        # Sparse OKLab color-match strictly on ring & active pixels (skips 92%+ locked pixels completely!)
+        comp_u8 = p_u8.copy()
+        v_act = v_fr[active].astype(np.float32) / 255.0
+        p_act = p_u8[active].astype(np.float32) / 255.0
+        if int(ring.sum()) >= 32:
+            v_ring_lab = srgb_to_oklab(v_fr[ring].astype(np.float32) / 255.0)
+            p_ring_lab = srgb_to_oklab(p_u8[ring].astype(np.float32) / 255.0)
+            v_mean, p_mean = v_ring_lab.mean(axis=0), p_ring_lab.mean(axis=0)
+            v_std = np.maximum(v_ring_lab.std(axis=0), 1e-3)
+            p_std = np.maximum(p_ring_lab.std(axis=0), 1e-3)
+            gain = np.clip(p_std / v_std, 0.75, 1.35).astype(np.float32)
+            v_act_matched = oklab_to_srgb((srgb_to_oklab(v_act) - v_mean) * gain + p_mean)
+        else:
+            v_act_matched = v_act
+
+        a_act = alpha[active][..., None]
+        blended = p_act * (1.0 - a_act) + v_act_matched * a_act
+        comp_u8[active] = np.clip(blended * 255.0, 0.0, 255.0).round().astype(np.uint8)
+        out.append(comp_u8)
+    return out
+
+
+def load_blendback_layers(
+    rig_dir: Path,
+    target_n: int,
+    target_size: tuple[int, int],
+    *,
+    dilate_mask_px: int = 5,
+    living_mask_boxes: list[tuple[float, float, float, float]] | None = None,
+) -> tuple[list[np.ndarray], list[np.ndarray]] | None:
+    """Load native-30fps Blender blend-back RGB + combined disocclusion/living masks from `rig_dir`."""
+    bb_rgbs = sorted(rig_dir.glob("blendback_rgb_*.png"))
+    bb_masks = sorted(rig_dir.glob("blendback_mask_*.png"))
+    if bb_rgbs and len(bb_rgbs) == len(bb_masks):
+        src_rgb_files, src_mask_files = bb_rgbs, bb_masks
+        is_native = True
+    else:
+        pr_rgbs = sorted(rig_dir.glob("proj_rgb_*.png"))
+        pr_masks = sorted(rig_dir.glob("proj_mask_*.png"))
+        if not pr_rgbs or len(pr_rgbs) != len(pr_masks):
+            return None
+        src_rgb_files, src_mask_files = pr_rgbs, pr_masks
+        is_native = False
+
+    w, h = int(target_size[0]), int(target_size[1])
+    n_src = len(src_rgb_files)
+    living_files = sorted(rig_dir.glob("living_mask_*.png"))
+    n_liv = len(living_files)
+    max_filt_sz = max(3, int(dilate_mask_px) | 1) if dilate_mask_px >= 3 else 0
+
+    proj_out: list[np.ndarray] = []
+    mask_out: list[np.ndarray] = []
+    for k in range(int(target_n)):
+        if is_native and n_src == target_n:
+            rgb_im = Image.open(src_rgb_files[k]).convert("RGB")
+            m_im = Image.open(src_mask_files[k]).convert("L")
+            if rgb_im.size != (w, h):
+                rgb_im = rgb_im.resize((w, h), Image.Resampling.LANCZOS)
+            if m_im.size != (w, h):
+                m_im = m_im.resize((w, h), Image.Resampling.BILINEAR)
+            rgb_arr = np.asarray(rgb_im, dtype=np.uint8)
+        else:
+            pos = (k / max(1, target_n - 1)) * (n_src - 1)
+            i0 = min(n_src - 1, int(pos))
+            i1 = min(n_src - 1, i0 + 1)
+            frac = pos - i0
+            r0 = np.asarray(Image.open(src_rgb_files[i0]).convert("RGB").resize((w, h), Image.Resampling.LANCZOS), dtype=np.float32)
+            r1 = np.asarray(Image.open(src_rgb_files[i1]).convert("RGB").resize((w, h), Image.Resampling.LANCZOS), dtype=np.float32)
+            rgb_arr = (r0 * (1.0 - frac) + r1 * frac).round().astype(np.uint8)
+            m0 = np.asarray(Image.open(src_mask_files[i0]).convert("L").resize((w, h), Image.Resampling.BILINEAR), dtype=np.float32)
+            m1 = np.asarray(Image.open(src_mask_files[i1]).convert("L").resize((w, h), Image.Resampling.BILINEAR), dtype=np.float32)
+            m_im = Image.fromarray(np.maximum(m0, m1).round().astype(np.uint8), mode="L")
+
+        m_im = m_im.filter(ImageFilter.MedianFilter(size=3))
+        if max_filt_sz >= 3:
+            m_im = m_im.filter(ImageFilter.MaxFilter(size=max_filt_sz))
+        m_arr = (np.asarray(m_im, dtype=np.uint8) > 127).astype(np.float32)
+
+        # Merge 3D-tracked LivingMask (flames/rain/smoke) so VACE living motion always shines through!
+        if n_liv > 0:
+            lpos = (k / max(1, target_n - 1)) * (n_liv - 1)
+            li0 = min(n_liv - 1, int(lpos))
+            li1 = min(n_liv - 1, li0 + 1)
+            l0 = np.asarray(Image.open(living_files[li0]).convert("L").resize((w, h), Image.Resampling.BILINEAR), dtype=np.float32) / 255.0
+            l1 = np.asarray(Image.open(living_files[li1]).convert("L").resize((w, h), Image.Resampling.BILINEAR), dtype=np.float32) / 255.0
+            m_arr = np.maximum(m_arr, np.maximum(l0, l1))
+
+        for bx0, by0, bx1, by1 in (living_mask_boxes or []):
+            x0, x1 = max(0, int(round(bx0 * w))), min(w, int(round(bx1 * w)))
+            y0, y1 = max(0, int(round(by0 * h))), min(h, int(round(by1 * h)))
+            if x1 > x0 and y1 > y0:
+                m_arr[y0:y1, x0:x1] = 1.0
+
+        proj_out.append(rgb_arr)
+        mask_out.append(np.clip(m_arr, 0.0, 1.0).astype(np.float32))
+    return proj_out, mask_out
+
+
 def render_projected_painting(
     spec: dict[str, Any],
     keyframes: dict[int, Path | str],
@@ -918,6 +1179,8 @@ def render_projected_painting(
     living_mask_boxes: list[tuple[float, float, float, float]] | None = None,
     painterly_geometry: bool = False,
     backdrop_image: Path | str | None = None,
+    native_30fps_blendback: bool = True,
+    blendback_size: tuple[int, int] | None = None,
     pure_blender_out: Path | None = None,
     light_pos_xy: tuple[float, float] = (0.50, 0.56),
     light_event: str = "passing_lantern",
@@ -925,10 +1188,12 @@ def render_projected_painting(
 ) -> dict[str, Any]:
     """Project 1-5 painted keyframes onto Blender 3D geometry ($0.00 CPU) and emit VACE-ready RGB + Mask videos.
 
-    Capabilities:
+    Capabilities (v5.0):
+      - `native_30fps_blendback`: Renders crisp native-30fps emission pass at exact RIFE timestamps for 100%
+        pixel-locked brushwork blend-back (`blend_vace_over_projection`, zero VAE blur / RIFE shimmer!).
       - `keyframe_overscans`: e.g. `{1: 1.15}` projects a 1.15x overscan Frame 1 painting beyond frame borders.
       - `bleed_guard_px`: EXR depth-discontinuity guard eliminating ghost prop/wire outlines behind foreground objects.
-      - `spec["living_zones"]`: 3D-tracked occlusion-aware `LivingMask` pass for flames, rain panes, smoke & dust.
+      - `spec["living_zones"]` & `spec["volumetric_shafts"]`: 3D-tracked occlusion-aware `LivingMask` & `shaft_*` passes.
       - `backdrop_image`: 18m curved Painted Horizon Vista Dome (0% sky mask, real 3D parallax behind piers/windows).
       - `feather_mask_px`: Soft Gaussian feathering on `disocclusion_mask.mp4` for invisible VACE brushstroke blends.
       - `pure_blender_out`: Optional `$0.00`-GPU broadcast `1080x1920 @ 30fps CFR BT.709` export.
@@ -940,10 +1205,18 @@ def render_projected_painting(
         raise ValueError("keyframes must contain at least one {frame_1idx: image_path} entry")
 
     out_dir.mkdir(parents=True, exist_ok=True)
-    clear_stale_pngs(out_dir, ("proj_rgb_*.png", "proj_mask_*.png", "depth_*.png", "normal_*.png", "living_mask_*.png"))
+    clear_stale_pngs(
+        out_dir,
+        (
+            "proj_rgb_*.png", "proj_mask_*.png", "depth_*.png", "normal_*.png",
+            "living_mask_*.png", "shaft_*.png", "blendback_rgb_*.png", "blendback_mask_*.png",
+        ),
+    )
     resolved_gltfs = _resolve_spec_gltfs(spec)
     kf_str = {int(k): str(Path(v).resolve()) for k, v in keyframes.items()}
     ov_map = {int(k): max(1.0, float(v)) for k, v in (keyframe_overscans or {}).items()}
+    # Default to native shot resolution (720x1280 for hero, 480x832 for framed) for fast $0 CPU blendback (zero Wan VAE blur!)
+    bb_sz = blendback_size if blendback_size is not None else (int(width), int(height))
     script_p = out_dir / "project_scene.py"
     script_p.write_text(
         build_projector_blender_script(
@@ -960,6 +1233,8 @@ def render_projected_painting(
             keyframe_overscans=ov_map,
             painterly_geometry=painterly_geometry,
             backdrop_image=backdrop_image,
+            native_30fps_blendback=native_30fps_blendback,
+            blendback_size=bb_sz,
         ),
         encoding="utf-8",
     )
@@ -1055,11 +1330,15 @@ def render_projected_painting(
             check=True,
         )
 
+    bb_count = len(list(out_dir.glob("blendback_rgb_*.png")))
+    shaft_count = len(list(out_dir.glob("shaft_*.png")))
     res: dict[str, Any] = {
         "projected_rgb_mp4": projected_rgb_mp4,
         "disocclusion_mask_mp4": disocclusion_mask_mp4,
         "rig_dir": out_dir,
         "frames": n,
+        "blendback_frames": bb_count,
+        "shaft_frames": shaft_count,
         "mean_mask_frac": round(float(np.mean(mask_fracs)), 4),
         "max_mask_frac": round(float(np.max(mask_fracs)), 4),
         "mean_living_frac": round(float(np.mean(living_fracs)), 4),
@@ -1067,25 +1346,38 @@ def render_projected_painting(
 
     # Optional $0.00-GPU Pure-Blender Living Painting Master (1080x1920 @ 30fps CFR BT.709)
     if pure_blender_out is not None and pure_frames:
-        target_n = max(12, int(round((n / 16.0) * 30.0)))
         out_w, out_h = 1080, 1920
-        interp_frames: list[np.ndarray] = []
-        for k in range(target_n):
-            pos = (k / max(1, target_n - 1)) * (n - 1)
-            i0 = min(n - 1, int(pos))
-            i1 = min(n - 1, i0 + 1)
-            frac = pos - i0
-            bl = (pure_frames[i0].astype(np.float32) * (1.0 - frac) + pure_frames[i1].astype(np.float32) * frac).round().astype(np.uint8)
-            rs = np.asarray(Image.fromarray(bl).resize((out_w, out_h), Image.Resampling.LANCZOS), dtype=np.uint8)
-            interp_frames.append(rs)
+        bb_rgbs = sorted(out_dir.glob("blendback_rgb_*.png"))
+        bb_masks = sorted(out_dir.glob("blendback_mask_*.png"))
+        if bb_rgbs and len(bb_rgbs) == len(bb_masks):
+            # Use true native-30fps sub-frame Blender renders (zero 16fps ghosting!)
+            interp_frames = []
+            for brf, bmf in zip(bb_rgbs, bb_masks):
+                b_rgb = np.asarray(Image.open(brf).convert("RGB").resize((out_w, out_h), Image.Resampling.LANCZOS), dtype=np.uint8)
+                b_m = np.asarray(Image.open(bmf).convert("L").resize((out_w, out_h), Image.Resampling.NEAREST), dtype=np.uint8) > 127
+                interp_frames.append(_inpaint_small_holes_multiscale(b_rgb, b_m) if bool(b_m.any()) else b_rgb)
+            target_n = len(interp_frames)
+        else:
+            target_n = max(12, int(round((n / 16.0) * 30.0)))
+            interp_frames = []
+            for k in range(target_n):
+                pos = (k / max(1, target_n - 1)) * (n - 1)
+                i0 = min(n - 1, int(pos))
+                i1 = min(n - 1, i0 + 1)
+                frac = pos - i0
+                bl = (pure_frames[i0].astype(np.float32) * (1.0 - frac) + pure_frames[i1].astype(np.float32) * frac).round().astype(np.uint8)
+                rs = np.asarray(Image.fromarray(bl).resize((out_w, out_h), Image.Resampling.LANCZOS), dtype=np.uint8)
+                interp_frames.append(rs)
 
         ms, md = eval_spec_mist_bounds(spec)
         z_maps = load_rig_depth_meters(out_dir, ms, md, target_n=target_n, target_size=(out_w, out_h))
         n_maps = load_rig_normals(out_dir, target_n=target_n, target_size=(out_w, out_h))
+        s_maps = load_rig_shafts(out_dir, target_n=target_n, target_size=(out_w, out_h))
         finished = apply_painted_canvas_finish(
             interp_frames,
             z_maps,
             normal_maps=n_maps,
+            shaft_maps=s_maps,
             light_pos_xy=light_pos_xy,
             breathe_strength=0.12,
             brush_strength=0.0,

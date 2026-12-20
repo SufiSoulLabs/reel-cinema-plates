@@ -25,30 +25,73 @@ ALLOWED_PHOTO_RIGS = frozenset({
 })
 
 
-def _estimate_depth_meters(
+def _estimate_depth_and_sky_meters(
     rgb_u8: np.ndarray,
     *,
     depth_range_m: tuple[float, float] = (1.3, 8.5),
     depth_override: np.ndarray | None = None,
-) -> np.ndarray:
-    """Estimate smooth metric depth Z (meters) from a single RGB image using cached Depth-Anything-V2."""
+    sky_mask_override: np.ndarray | None = None,
+    depth_backend: str = "da3",
+) -> tuple[np.ndarray, np.ndarray]:
+    """Estimate smooth metric depth Z (meters) + boolean sky mask from a single painting ($0.00 CPU).
+
+    Uses Apache-2.0 `Depth-Anything-3 Mono Large` (with baked sky segmentation) by default,
+    falling back to `Depth-Anything-V2-Small` cleanly if offline. Clamps detected sky pixels to `z_far`
+    so painted skies never tear or warp against foreground rooflines or masts during 3D dollies.
+    """
     h, w = rgb_u8.shape[:2]
     if depth_override is not None:
         d = np.asarray(depth_override, dtype=np.float32)
         if d.shape != (h, w):
             d = np.asarray(Image.fromarray(d, mode="F").resize((w, h), Image.Resampling.BILINEAR), dtype=np.float32)
-        lo, hi = float(np.percentile(d, 2.0)), float(np.percentile(d, 98.0))
+        sky_mask = (
+            np.asarray(sky_mask_override, dtype=bool)
+            if sky_mask_override is not None
+            else np.zeros((h, w), dtype=bool)
+        )
+        if sky_mask.shape != (h, w):
+            sky_mask = np.asarray(
+                Image.fromarray(sky_mask.astype(np.uint8) * 255, mode="L").resize((w, h), Image.Resampling.NEAREST),
+                dtype=np.uint8,
+            ) > 127
+        fg = ~sky_mask
+        vals = d[fg] if bool(fg.any()) else d.ravel()
+        lo, hi = float(np.percentile(vals, 2.0)), float(np.percentile(vals, 98.0))
         norm = np.clip((d - lo) / max(1e-5, hi - lo), 0.0, 1.0)
     else:
-        from scripts.video_depth import load_depth_session, predict_depth_frame
-        sess = load_depth_session()
-        inv_d = predict_depth_frame(sess, rgb_u8).astype(np.float32)  # higher = nearer
-        lo, hi = float(np.percentile(inv_d, 2.0)), float(np.percentile(inv_d, 98.0))
+        from scripts.video_depth import predict_depth_and_sky
+
+        inv_d, sky_mask = predict_depth_and_sky(rgb_u8, backend=depth_backend)
+        fg = ~sky_mask
+        vals = inv_d[fg] if bool(fg.any()) else inv_d.ravel()
+        lo, hi = float(np.percentile(vals, 2.0)), float(np.percentile(vals, 98.0))
         norm = np.clip((inv_d - lo) / max(1e-5, hi - lo), 0.0, 1.0)
-    # Map normalized nearness [0=far, 1=near] to inverse-linear metric depth in meters
+    if bool(sky_mask.any()):
+        norm = np.where(sky_mask, 0.0, norm)
+    # Map normalized nearness [0=far/sky, 1=near] to inverse-linear metric depth in meters
     z_near, z_far = float(depth_range_m[0]), float(depth_range_m[1])
     inv_z = (1.0 / z_far) + norm * ((1.0 / z_near) - (1.0 / z_far))
-    return (1.0 / np.maximum(inv_z, 1e-4)).astype(np.float32)
+    z_m = (1.0 / np.maximum(inv_z, 1e-4)).astype(np.float32)
+    if bool(sky_mask.any()):
+        z_m[sky_mask] = z_far
+    return z_m, sky_mask
+
+
+def _estimate_depth_meters(
+    rgb_u8: np.ndarray,
+    *,
+    depth_range_m: tuple[float, float] = (1.3, 8.5),
+    depth_override: np.ndarray | None = None,
+    depth_backend: str = "v2_small",
+) -> np.ndarray:
+    """Estimate smooth metric depth Z (meters) from a single RGB image (backwards-compatible wrapper)."""
+    z_m, _ = _estimate_depth_and_sky_meters(
+        rgb_u8,
+        depth_range_m=depth_range_m,
+        depth_override=depth_override,
+        depth_backend=depth_backend,
+    )
+    return z_m
 
 
 def eval_photo_rig_pose(
@@ -199,8 +242,10 @@ def render_photo_3d_trajectory(
     depth_range_m: tuple[float, float] = (1.3, 8.5),
     hole_dilate_px: int = 6,
     depth_override: np.ndarray | None = None,
+    sky_mask_override: np.ndarray | None = None,
+    depth_backend: str = "da3",
 ) -> dict[str, Any]:
-    """Lift a single photorealistic hero image into 3D and emit VACE-ready (warped_mp4, mask_mp4, z_maps)."""
+    """Lift a single painted hero image into 3D and emit VACE-ready (warped_mp4, mask_mp4, z_maps)."""
     if preset not in ALLOWED_PHOTO_RIGS:
         raise ValueError(f"Unknown photo_rig {preset!r}; allowed={sorted(ALLOWED_PHOTO_RIGS)}")
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -209,14 +254,22 @@ def render_photo_3d_trajectory(
 
     img = ImageOps.fit(Image.open(hero_image).convert("RGB"), (w, h), method=Image.Resampling.LANCZOS)
     rgb_u8 = np.asarray(img, dtype=np.uint8)
-    z_m = _estimate_depth_meters(rgb_u8, depth_range_m=depth_range_m, depth_override=depth_override)
+    z_m, sky_mask = _estimate_depth_and_sky_meters(
+        rgb_u8,
+        depth_range_m=depth_range_m,
+        depth_override=depth_override,
+        sky_mask_override=sky_mask_override,
+        depth_backend=depth_backend,
+    )
 
-    # Anti-smear depth-discontinuity detector: drop stretched boundary pixels before splatting
+    # Anti-smear depth-discontinuity detector: drop stretched foreground boundary pixels while keeping sky solid
     gx = np.abs(np.diff(z_m, axis=1, prepend=z_m[:, :1]))
     gy = np.abs(np.diff(z_m, axis=0, prepend=z_m[:1, :]))
-    valid_edge = (np.maximum(gx, gy) / np.maximum(z_m, 0.25)) < 0.085
+    valid_edge = ((np.maximum(gx, gy) / np.maximum(z_m, 0.25)) < 0.085) | sky_mask
 
-    pivot_z = float(np.median(z_m[h // 3 : (2 * h) // 3, w // 3 : (2 * w) // 3]))
+    mid_z = z_m[h // 3 : (2 * h) // 3, w // 3 : (2 * w) // 3]
+    mid_fg = ~sky_mask[h // 3 : (2 * h) // 3, w // 3 : (2 * w) // 3]
+    pivot_z = float(np.median(mid_z[mid_fg])) if bool(mid_fg.any()) else float(np.median(mid_z))
     f_base = (28.0 / 36.0) * float(h)
 
     warped_frames: list[np.ndarray] = []
@@ -251,5 +304,6 @@ def render_photo_3d_trajectory(
         "z_maps_npy": out_dir / f"{preset}_z_maps.npy",
         "focus_dists_m": focus_dists,
         "pivot_z_m": pivot_z,
+        "sky_frac": round(float(sky_mask.mean()), 4),
         "mean_mask_frac": float(np.mean([float((m > 127).mean()) for m in mask_frames[1:]])),
     }

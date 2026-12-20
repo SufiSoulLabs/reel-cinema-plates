@@ -1,7 +1,10 @@
 #!/usr/bin/env python3
-"""Standalone Cinema Soundstage (v4.0 — 100% Commercial-Clean MIT + Local $0.00 EBU R128 Mixer):
+"""Standalone Cinema Soundstage (v5.0 — 100% Commercial-Clean MIT + Apache-2.0 + Local $0.00 EBU R128 Mixer):
   1. Custom 48kHz Studio Film Score via `ACE-Music/ACE-Step-1.5` (MIT weights & code) on Modal L40S (~2s, <$0.01)
-  2. Local $0.00 EBU R128 Cinema Mix (`-14.0 LUFS`, `-1.2 dBTP`) blending optional local CC0 SFX + film score cleanly.
+  2. Custom 48kHz Diegetic Foley & Ambience via `OpenMOSS-Team/MOSS-SoundEffect-v2.0` (Apache-2.0 DiT + Flow Matching)
+     on Modal L40S (batched in one container load, SHA-256 WAV cached, ~$0.01/cue)
+  3. Local $0.00 EBU R128 Cinema Mix (`-14.0 LUFS`, `-1.2 dBTP`) blending sequential J/L-cut beds,
+     timestamped stereo-panned `sfx_cues`, and film score cleanly.
 """
 from __future__ import annotations
 
@@ -28,6 +31,43 @@ acestep_image = (
     .uv_pip_install("/opt/ace-step", "hf_transfer==0.1.9", "torchcodec==0.10.0", "torch~=2.10.0")
     .env({"ACESTEP_PROJECT_ROOT": "/opt/ace-step", "HF_HUB_ENABLE_HF_TRANSFER": "1", "PYTHONUNBUFFERED": "1"})
     .entrypoint([])
+)
+
+# Isolated Modal container for Apache-2.0 OpenMOSS-Team/MOSS-SoundEffect-v2.0 (48kHz broadcast Foley & ambience)
+moss_sfx_image = (
+    modal.Image.debian_slim(python_version="3.12")
+    .apt_install("git", "ffmpeg", "libsndfile1")
+    .run_commands("git clone --depth 1 https://github.com/OpenMOSS/MOSS-TTS.git /opt/moss-tts")
+    .pip_install(
+        "torch==2.9.0",
+        "torchaudio==2.9.0",
+        extra_index_url="https://download.pytorch.org/whl/cu128",
+    )
+    .pip_install(
+        "numpy==1.26.4",
+        "einops==0.8.2",
+        "pillow==12.2.0",
+        "tqdm==4.67.3",
+        "safetensors==0.7.0",
+        "transformers==4.57.1",
+        "diffusers==0.37.1",
+        "ftfy==6.3.1",
+        "regex>=2024.11.6",
+        "soundfile==0.13.1",
+        "descript-audiotools==0.7.2",
+        "hf_transfer==0.1.9",
+        "huggingface_hub>=0.28.0",
+    )
+    .pip_install("protobuf>=4.25.0,<6.0")
+    .env(
+        {
+            "PYTHONPATH": "/opt/moss-tts",
+            "HF_HOME": "/opt/audio-cache/moss_sfx_v2_hf",
+            "HF_HUB_ENABLE_HF_TRANSFER": "1",
+            "TORCHDYNAMO_DISABLE": "1",
+            "PYTHONUNBUFFERED": "1",
+        }
+    )
 )
 
 
@@ -84,6 +124,74 @@ def render_score(
     return {"wav_bytes": wav_bytes, "elapsed_s": round(time.perf_counter() - t0, 2)}
 
 
+@app.function(
+    image=moss_sfx_image,
+    gpu="L40S",
+    timeout=600,
+    retries=0,
+    scaledown_window=2,
+    volumes={"/opt/audio-cache": ACESTEP_CACHE_VOL},
+)
+def render_sfx_batch(cues: list[dict[str, Any]]) -> dict[str, Any]:
+    """Generate 1..N custom 48kHz diegetic Foley/ambience WAVs in ONE Modal L40S load via Apache-2.0 MOSS-SoundEffect-v2.0."""
+    import io
+    import os
+    import sys
+
+    import soundfile as sf
+    import torch
+
+    t0 = time.perf_counter()
+    ACESTEP_CACHE_VOL.reload()
+    hf_root = Path("/opt/audio-cache/moss_sfx_v2_hf")
+    hf_root.mkdir(parents=True, exist_ok=True)
+    os.environ["HF_HOME"] = str(hf_root)
+    os.environ["TORCHDYNAMO_DISABLE"] = "1"
+    if "/opt/moss-tts" not in sys.path:
+        sys.path.insert(0, "/opt/moss-tts")
+
+    before_n = sum(1 for _ in hf_root.rglob("*") if _.is_file()) if hf_root.exists() else 0
+
+    from moss_soundeffect_v2 import MossSoundEffectPipeline
+
+    pipe = MossSoundEffectPipeline.from_pretrained(
+        "OpenMOSS-Team/MOSS-SoundEffect-v2.0",
+        torch_dtype=torch.bfloat16,
+        device="cuda",
+    )
+
+    wavs_out: dict[str, bytes] = {}
+    for cue in cues:
+        key = str(cue["key"])
+        prompt = str(cue["prompt"]).strip()
+        seconds = float(max(0.5, min(30.0, float(cue.get("duration", 8.0)))))
+        steps = int(cue.get("steps", 60))
+        cfg_scale = float(cue.get("cfg_scale", 4.0))
+        sigma_shift = float(cue.get("sigma_shift", 5.0))
+        seed = int(cue.get("seed", 42))
+
+        audio = pipe(
+            prompt=prompt,
+            seconds=seconds,
+            num_inference_steps=steps,
+            cfg_scale=cfg_scale,
+            sigma_shift=sigma_shift,
+            seed=seed,
+        )
+        wav_t = audio[0].detach().float().cpu().numpy()
+        if wav_t.ndim == 2:
+            # (C, T) -> (T, C) for soundfile
+            wav_t = wav_t.T
+        buf = io.BytesIO()
+        sf.write(buf, wav_t, int(getattr(pipe, "sample_rate", 48000)), format="WAV", subtype="PCM_16")
+        wavs_out[key] = buf.getvalue()
+
+    after_n = sum(1 for _ in hf_root.rglob("*") if _.is_file()) if hf_root.exists() else 0
+    if after_n != before_n:
+        ACESTEP_CACHE_VOL.commit()
+    return {"wavs": wavs_out, "elapsed_s": round(time.perf_counter() - t0, 2)}
+
+
 def loudnorm_two_pass(pre_wav: Path, out_wav: Path) -> dict[str, float | None]:
     """Two-pass EBU R128 loudnorm (-14.0 LUFS / -1.2 dBTP); skips pass 2 cleanly on pure silence."""
     import math
@@ -130,18 +238,18 @@ def mix_cinema_soundtrack(
     out_wav: Path,
     *,
     total_duration_s: float,
+    sfx_cues: list[dict[str, Any]] | None = None,
     foley_gain: float = 0.88,
     score_gain: float = 0.42,
     crossfade_s: float = 0.16,
     default_j_cut_s: float = 0.0,
     default_l_cut_s: float = 0.0,
 ) -> dict[str, Any]:
-    """Assemble shot-aligned diegetic Foley with optional J-cut / L-cut cinema overlaps + original film score,
+    """Assemble shot-aligned diegetic Foley (J/L-cut overlaps) + timestamped `sfx_cues` + film score,
     then two-pass loudnorm to -14.0 LUFS / -1.2 dBTP ($0.00 local CPU).
 
-    Each item in `foley_segments` can be either `(wav_path, dur_s)` or a dict:
-      {"wav": Path, "dur": float, "lead_s": 0.50, "tail_s": 0.35, "gain": 1.0}
-    where `lead_s` starts the incoming shot's sound early (J-cut) and `tail_s` lets outgoing sound trail (L-cut).
+    - `foley_segments`: sequential bed segments `(wav_path, dur_s)` or `{"wav", "dur", "lead_s", "tail_s", "gain"}`.
+    - `sfx_cues`: timestamped cues `{"wav": Path, "start_s": float, "dur": float, "gain": float, "pan": -1..1, "lowpass_hz": float|None}`.
     """
     out_wav.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory() as td:
@@ -150,6 +258,7 @@ def mix_cinema_soundtrack(
         cmd = ["ffmpeg", "-y", "-v", "error"]
         fc: list[str] = []
         foley_labels: list[str] = []
+        in_idx = 0
 
         cursor_s = 0.0
         j_l_cuts = 0
@@ -179,14 +288,50 @@ def mix_cinema_soundtrack(
 
             cmd.extend(["-stream_loop", "-1", "-i", str(wp)])
             fc.append(
-                f"[{idx}:a]aresample=48000,aformat=channel_layouts=stereo,"
+                f"[{in_idx}:a]aresample=48000,aformat=channel_layouts=stereo,"
                 f"atrim=0:{aud_dur:.3f},asetpts=PTS-STARTPTS,"
                 f"afade=t=in:st=0:d={fade_in:.3f},"
                 f"afade=t=out:st={max(0.0, aud_dur - fade_out):.3f}:d={fade_out:.3f},"
                 f"volume={seg_gain:.3f},adelay={delay_ms}|{delay_ms},apad=whole_dur={total_duration_s:.3f},"
-                f"atrim=0:{total_duration_s:.3f}[f{idx}]"
+                f"atrim=0:{total_duration_s:.3f}[f{in_idx}]"
             )
-            foley_labels.append(f"[f{idx}]")
+            foley_labels.append(f"[f{in_idx}]")
+            in_idx += 1
+
+        cues_mixed = 0
+        for cue in (sfx_cues or []):
+            wp = Path(cue["wav"])
+            if not wp.is_file():
+                continue
+            start_s = max(0.0, float(cue.get("start_s", 0.0)))
+            if start_s >= total_duration_s:
+                continue
+            rem_s = max(0.08, total_duration_s - start_s)
+            cue_dur = min(rem_s, float(cue.get("dur", cue.get("duration", rem_s))))
+            cue_gain = float(cue.get("gain", 0.90))
+            pan = max(-1.0, min(1.0, float(cue.get("pan", 0.0))))
+            l_w = round(0.5 * (1.0 - pan), 3)
+            r_w = round(0.5 * (1.0 + pan), 3)
+            fade_in = min(cue_dur * 0.35, max(0.02, float(cue.get("fade_in_s", 0.08))))
+            fade_out = min(cue_dur * 0.35, max(0.02, float(cue.get("fade_out_s", 0.14))))
+            delay_ms = int(round(start_s * 1000.0))
+            lp_hz = cue.get("lowpass_hz")
+            lp_chain = f",lowpass=f={float(lp_hz):.1f}" if lp_hz is not None and float(lp_hz) > 40.0 else ""
+
+            cmd.extend(["-i", str(wp)])
+            fc.append(
+                f"[{in_idx}:a]aresample=48000,aformat=channel_layouts=stereo,"
+                f"atrim=0:{cue_dur:.3f},asetpts=PTS-STARTPTS"
+                f"{lp_chain},"
+                f"pan=stereo|c0={l_w}*c0+{l_w}*c1|c1={r_w}*c0+{r_w}*c1,"
+                f"afade=t=in:st=0:d={fade_in:.3f},"
+                f"afade=t=out:st={max(0.0, cue_dur - fade_out):.3f}:d={fade_out:.3f},"
+                f"volume={cue_gain:.3f},adelay={delay_ms}|{delay_ms},apad=whole_dur={total_duration_s:.3f},"
+                f"atrim=0:{total_duration_s:.3f}[f{in_idx}]"
+            )
+            foley_labels.append(f"[f{in_idx}]")
+            in_idx += 1
+            cues_mixed += 1
 
         if foley_labels:
             if len(foley_labels) == 1:
@@ -200,7 +345,7 @@ def mix_cinema_soundtrack(
             fc.append(f"anullsrc=r=48000:cl=stereo,atrim=0:{total_duration_s:.3f}[foley]")
 
         if score_wav and score_wav.is_file():
-            sc_idx = len(foley_segments)
+            sc_idx = in_idx
             cmd.extend(["-i", str(score_wav)])
             sc_fade = max(0.0, total_duration_s - 1.4)
             fc.append(
@@ -223,6 +368,7 @@ def mix_cinema_soundtrack(
             "true_peak_db": stats["true_peak_db"],
             "lra": stats["lra"],
             "j_l_cuts": j_l_cuts,
+            "sfx_cues": cues_mixed,
         }
 
 
@@ -236,18 +382,30 @@ def _dispatch_score_modal(prompt: str, *, duration: float, lyrics: str, seed: in
             return render_score.remote(prompt, duration=duration, lyrics=lyrics, seed=seed)
 
 
+def _dispatch_sfx_modal(cues: list[dict[str, Any]]) -> dict[str, Any]:
+    """Use deployed `reel-cinema-soundstage::render_sfx_batch` when available, falling back to ephemeral app.run()."""
+    try:
+        fn = modal.Function.from_name(APP_NAME, "render_sfx_batch")
+        return fn.remote(cues)
+    except Exception:
+        with modal.enable_output(), app.run():
+            return render_sfx_batch.remote(cues)
+
+
 def run_soundstage(spec_path: Path, out_dir: Path) -> dict[str, Any]:
-    """Generate MIT ACE-Step-1.5 stereo film score on Modal L40S (SHA-256 cached) and mix with optional CC0 SFX."""
+    """Generate MIT ACE-Step-1.5 film score + Apache-2.0 MOSS-SoundEffect-v2.0 Foley (SHA-256 cached) and mix to -14 LUFS."""
     import hashlib
 
     spec = json.loads(spec_path.read_text(encoding="utf-8"))
     base = spec_path.parent
     out_dir.mkdir(parents=True, exist_ok=True)
+    mf_p = out_dir / "soundstage_manifest.json"
+    cache = json.loads(mf_p.read_text(encoding="utf-8")) if mf_p.is_file() else {}
 
     if spec.get("foley_clips"):
         raise ValueError(
             "MMAudio (CC-BY-NC-4.0 non-commercial weights) was removed in v4.0 to keep this repo 100% commercial-clean. "
-            "Supply local CC0 WAVs via 'sfx_segments' and/or generate an MIT score via 'score'."
+            "Use 'sfx_cues' (Apache-2.0 MOSS-SoundEffect-v2.0 prompts or local CC0 WAVs) and/or 'sfx_segments' + 'score'."
         )
 
     segs: list[dict[str, Any]] = []
@@ -263,6 +421,52 @@ def run_soundstage(spec_path: Path, out_dir: Path) -> dict[str, Any]:
             "gain": float(cl.get("gain", 1.0)),
         })
 
+    # Resolve timestamped sfx_cues (either local CC0 WAV or Apache-2.0 MOSS-SoundEffect-v2.0 prompt, SHA-256 cached!)
+    resolved_cues: list[dict[str, Any]] = []
+    pending_moss: list[dict[str, Any]] = []
+    moss_hashes: dict[str, str] = {}
+    sfx_cached_n = 0
+    sfx_elapsed_s = 0.0
+
+    for ci, cue in enumerate(spec.get("sfx_cues") or []):
+        ckey = str(cue.get("key") or f"cue_{ci + 1:02d}")
+        cue_entry = dict(cue)
+        if cue.get("wav"):
+            wp = Path(cue["wav"])
+            if not wp.is_absolute():
+                wp = base / wp
+            cue_entry["wav"] = wp
+            resolved_cues.append(cue_entry)
+        elif cue.get("prompt"):
+            payload = {
+                "prompt": str(cue["prompt"]).strip(),
+                "duration": float(cue.get("duration", cue.get("dur", 8.0))),
+                "steps": int(cue.get("steps", 60)),
+                "cfg_scale": float(cue.get("cfg_scale", 4.0)),
+                "sigma_shift": float(cue.get("sigma_shift", 5.0)),
+                "seed": int(cue.get("seed", 42 + ci)),
+                "model": "OpenMOSS-Team/MOSS-SoundEffect-v2.0",
+            }
+            chash = hashlib.sha256(json.dumps(payload, sort_keys=True).encode("utf-8")).hexdigest()
+            wav_p = out_dir / f"sfx_{ckey}.wav"
+            cue_entry["wav"] = wav_p
+            resolved_cues.append(cue_entry)
+            if cache.get(f"sfx:{ckey}") == chash and wav_p.is_file():
+                sfx_cached_n += 1
+            else:
+                pending_moss.append({"key": ckey, **payload})
+                moss_hashes[ckey] = chash
+        else:
+            raise ValueError(f"sfx_cues[{ci}] requires either 'wav' (local CC0) or 'prompt' (MOSS-SoundEffect-v2.0)")
+
+    if pending_moss:
+        sfx_res = _dispatch_sfx_modal(pending_moss)
+        sfx_elapsed_s = float(sfx_res.get("elapsed_s", 0.0))
+        for ckey, wav_bytes in (sfx_res.get("wavs") or {}).items():
+            (out_dir / f"sfx_{ckey}.wav").write_bytes(wav_bytes)
+            cache[f"sfx:{ckey}"] = moss_hashes[ckey]
+        mf_p.write_text(json.dumps(cache, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+
     score_cfg = spec.get("score")
     score_wav: Path | None = None
     score_elapsed_s = 0.0
@@ -275,8 +479,6 @@ def run_soundstage(spec_path: Path, out_dir: Path) -> dict[str, Any]:
             "seed": int(score_cfg.get("seed", 42)),
         }
         sc_hash = hashlib.sha256(json.dumps(sc_payload, sort_keys=True).encode("utf-8")).hexdigest()
-        mf_p = out_dir / "soundstage_manifest.json"
-        cache = json.loads(mf_p.read_text(encoding="utf-8")) if mf_p.is_file() else {}
         score_wav = out_dir / "score_acestep15.wav"
         if cache.get("score") == sc_hash and score_wav.is_file():
             score_cached = True
@@ -292,12 +494,19 @@ def run_soundstage(spec_path: Path, out_dir: Path) -> dict[str, Any]:
             cache["score"] = sc_hash
             mf_p.write_text(json.dumps(cache, indent=2, sort_keys=True) + "\n", encoding="utf-8")
 
-    total_dur = float(spec.get("total_duration_s", sum(m["dur"] for m in segs) or float((score_cfg or {}).get("duration", 10.0))))
+    cue_max_end = max((float(c.get("start_s", 0.0)) + float(c.get("dur", c.get("duration", 4.0))) for c in resolved_cues), default=0.0)
+    total_dur = float(
+        spec.get(
+            "total_duration_s",
+            sum(m["dur"] for m in segs) or cue_max_end or float((score_cfg or {}).get("duration", 10.0)),
+        )
+    )
     mix_stats = mix_cinema_soundtrack(
         segs,
         score_wav,
         out_dir / "master_cinema_audio.wav",
         total_duration_s=total_dur,
+        sfx_cues=resolved_cues,
         foley_gain=float(spec.get("foley_gain", 0.88)),
         score_gain=float(spec.get("score_gain", 0.42)),
         default_j_cut_s=float(spec.get("default_j_cut_s", 0.0)),
@@ -307,12 +516,15 @@ def run_soundstage(spec_path: Path, out_dir: Path) -> dict[str, Any]:
         "status": "OK",
         "score_cached": score_cached,
         "score_elapsed_s": score_elapsed_s,
+        "sfx_generated": len(pending_moss),
+        "sfx_cached": sfx_cached_n,
+        "sfx_elapsed_s": sfx_elapsed_s,
         "mix": mix_stats,
     }
 
 
 def main() -> int:
-    ap = argparse.ArgumentParser(description="Generate commercial-clean MIT ACE-Step-1.5 score + -14 LUFS cinema mix.")
+    ap = argparse.ArgumentParser(description="Generate commercial-clean MIT ACE-Step-1.5 score + Apache-2.0 MOSS-SoundEffect-v2.0 Foley + -14 LUFS cinema mix.")
     ap.add_argument("spec", type=Path, help="Path to soundstage.json")
     ap.add_argument("--out-dir", type=Path, default=Path("outputs/audio"))
     args = ap.parse_args()

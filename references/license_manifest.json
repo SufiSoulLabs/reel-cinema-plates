@@ -45,8 +45,22 @@
       "url": "https://github.com/ACE-Music/ACE-Step-1.5"
     },
     {
+      "id": "OpenMOSS-Team/MOSS-SoundEffect-v2.0",
+      "role": "48kHz Diffusion Transformer + Flow Matching diegetic Foley & environmental ambience generator on Modal L40S",
+      "spdx": "Apache-2.0",
+      "commercial_ok": true,
+      "url": "https://huggingface.co/OpenMOSS-Team/MOSS-SoundEffect-v2.0"
+    },
+    {
+      "id": "depth-anything/DA3MONO-LARGE::Jens-Duttke/Depth-Anything-3-MONO-ONNX",
+      "role": "Local CPU ($0.00) sky-aware monocular depth with baked sky-segmentation head for zero-tear vace_3d_photo",
+      "spdx": "Apache-2.0",
+      "commercial_ok": true,
+      "url": "https://huggingface.co/depth-anything/DA3MONO-LARGE"
+    },
+    {
       "id": "onnx-community/depth-anything-v2-small::onnx/model_int8.onnx",
-      "role": "Local CPU ($0.00) temporally stabilized monocular depth for universal 3D occluded titles, subject break-out, and vace_3d_photo",
+      "role": "Local CPU ($0.00) fast temporally stabilized monocular depth fallback for video depth maps and 3D occluded titles",
       "spdx": "Apache-2.0",
       "commercial_ok": true,
       "url": "https://huggingface.co/onnx-community/depth-anything-v2-small"
