@@ -368,14 +368,91 @@ def mix_cinema_soundtrack(
         subprocess.run(cmd, check=True)
 
         stats = loudnorm_two_pass(pre, out_wav)
+        # Duration guard: ensure output WAV is never shorter than total_duration_s (prevents FFmpeg -shortest video clipping)
+        dur_out = float(
+            subprocess.check_output(
+                ["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", str(out_wav)],
+                text=True,
+            ).strip()
+            or 0.0
+        )
+        if dur_out + 0.02 < float(total_duration_s):
+            padded = tmp / "padded_master.wav"
+            subprocess.run(
+                [
+                    "ffmpeg", "-y", "-v", "error", "-i", str(out_wav),
+                    "-af", f"apad=whole_dur={float(total_duration_s):.3f},atrim=0:{float(total_duration_s):.3f}",
+                    "-ar", "48000", "-ac", "2", str(padded),
+                ],
+                check=True,
+            )
+            out_wav.write_bytes(padded.read_bytes())
+            dur_out = float(total_duration_s)
         return {
             "out_wav": str(out_wav),
+            "duration_s": round(dur_out, 3),
             "lufs": stats["lufs"],
             "true_peak_db": stats["true_peak_db"],
             "lra": stats["lra"],
             "j_l_cuts": j_l_cuts,
             "sfx_cues": cues_mixed,
         }
+
+
+EXHIBIT_B_BANNED_AUDIO_KEYWORDS = (
+    "room tone",
+    "room-tone",
+    "hiss bed",
+    "whoosh",
+    "laser",
+)
+
+
+def check_exhibit_b_audio_safety(spec: dict[str, Any]) -> list[str]:
+    """Check soundstage spec prompts against SufiSoulLabs/exhibit-b/docs/brand.md audio bans."""
+    warnings: list[str] = []
+    for i, cue in enumerate(spec.get("sfx_cues") or []):
+        p = str(cue.get("prompt") or "").lower()
+        for kw in EXHIBIT_B_BANNED_AUDIO_KEYWORDS:
+            if kw in p:
+                warnings.append(f"sfx_cues[{i}] contains exhibit-b banned audio cue {kw!r}: {cue.get('prompt')!r}")
+    sc = spec.get("score") or {}
+    sp = str(sc.get("prompt") or "").lower()
+    for kw in EXHIBIT_B_BANNED_AUDIO_KEYWORDS:
+        if kw in sp:
+            warnings.append(f"score.prompt contains exhibit-b banned audio term {kw!r}")
+    return warnings
+
+
+def mux_video_audio(video_mp4: Path, audio_wav: Path, out_mp4: Path, *, audio_bitrate: str = "192k") -> dict[str, Any]:
+    """Mux video + stereo WAV while padding audio to >= video duration so FFmpeg never clips video frames."""
+    v_dur = float(
+        subprocess.check_output(
+            ["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=duration", "-of", "csv=p=0", str(video_mp4)],
+            text=True,
+        ).strip()
+        or subprocess.check_output(
+            ["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", str(video_mp4)],
+            text=True,
+        ).strip()
+    )
+    out_mp4.parent.mkdir(parents=True, exist_ok=True)
+    target_a = v_dur + 0.05
+    subprocess.run(
+        [
+            "ffmpeg", "-y", "-v", "error",
+            "-i", str(video_mp4),
+            "-i", str(audio_wav),
+            "-filter_complex", f"[1:a]aresample=48000,aformat=channel_layouts=stereo,apad=whole_dur={target_a:.3f},atrim=0:{v_dur:.3f}[aout]",
+            "-map", "0:v:0", "-map", "[aout]",
+            "-c:v", "copy",
+            "-c:a", "aac", "-b:a", audio_bitrate, "-ar", "48000", "-ac", "2",
+            "-movflags", "+faststart",
+            str(out_mp4),
+        ],
+        check=True,
+    )
+    return {"out_mp4": str(out_mp4), "video_duration_s": round(v_dur, 3)}
 
 
 def _dispatch_score_modal(prompt: str, *, duration: float, lyrics: str, seed: int) -> dict[str, Any]:

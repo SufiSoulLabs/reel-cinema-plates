@@ -400,6 +400,51 @@ ALLOWED_PAINTED_LIGHT_EVENTS = frozenset({
     "venetian_drift",
 })
 ALLOWED_PAINTED_ATMOSPHERES = frozenset({"none", "dust_motes", "rain_streaks"})
+EXHIBIT_B_BANNED_LIGHT_EVENTS = frozenset({"venetian_drift"})
+
+# Non-destructive v6.0 Look Presets (no sRGB blue-channel destruction or 0.82 peak crush!)
+LOOK_PRESETS: dict[str, dict[str, float | bool]] = {
+    "graphic_twilight": {
+        "blue_restraint": 0.0,
+        "sat_scale": 1.02,
+        "black_floor": 0.012,
+        "white_scale": 0.968,
+        "gamma": 1.02,
+        "halation": 0.04,
+        "vignette_strength": 0.12,
+        "exhibit_b_safe": True,
+    },
+    "optical_nocturne": {
+        "blue_restraint": 0.0,
+        "sat_scale": 1.04,
+        "black_floor": 0.008,
+        "white_scale": 0.980,
+        "gamma": 1.00,
+        "halation": 0.07,
+        "vignette_strength": 0.14,
+        "exhibit_b_safe": False,
+    },
+    "noir_painted": {
+        "blue_restraint": 0.08,
+        "sat_scale": 0.95,
+        "black_floor": 0.016,
+        "white_scale": 0.900,
+        "gamma": 1.04,
+        "halation": 0.02,
+        "vignette_strength": 0.16,
+        "exhibit_b_safe": False,
+    },
+    "custom": {
+        "blue_restraint": 0.0,
+        "sat_scale": 1.00,
+        "black_floor": 0.000,
+        "white_scale": 1.000,
+        "gamma": 1.00,
+        "halation": 0.02,
+        "vignette_strength": 0.08,
+        "exhibit_b_safe": False,
+    },
+}
 
 
 def _facet_brushstroke_normals(nrm: np.ndarray, radius: int = 3) -> np.ndarray:
@@ -563,11 +608,12 @@ def apply_painted_canvas_finish(
     frames: list[np.ndarray],
     depth_maps_m: list[np.ndarray],
     *,
+    look: str = "graphic_twilight",
     normal_maps: list[np.ndarray] | None = None,
     shaft_maps: list[np.ndarray] | None = None,
     light_pos_xy: tuple[float, float] = (0.50, 0.56),
     breathe_strength: float = 0.14,
-    brush_strength: float = 0.45,
+    brush_strength: float = 0.0,
     impasto_strength: float = 0.20,
     linen_strength: float = 0.016,
     surface_locked_linen: bool = True,
@@ -582,16 +628,10 @@ def apply_painted_canvas_finish(
     palette_lock_strength: float = 0.0,
     seed: int = 35,
 ) -> list[np.ndarray]:
-    """Finish a painted noir sequence into matte opaque gouache & dry oil on rough linen ($0.00 CPU, pure NumPy+PIL).
+    """Finish a stylized cinema sequence with non-destructive v6.0 look presets ($0.00 CPU, pure NumPy+PIL).
 
-    v5.0 Living Brushstroke Cinema passes (all strictly non-photographic, zero-specular):
-      1. Bright-Lint Outlier Despeckle + optional O(N) Flat-Bristle Gouache Kuwahara Pass.
-      2. Cody Gindy Faceted Brushstroke Normals: quantizes 16-bit CG normals into flat bristle planes before relighting.
-      3. Signed Light-Event Sweep + optional 3D Depth-Occluded Blender Volumetric Shafts (`shaft_maps`).
-      4. 16-Bit Depth-Silhouette Edge Breakup + Dry-Brush Contact Accents.
-      5. Split-Cadence On-Twos (15fps) Tangent-Aligned Impasto Boil + 3-Band Depth-Occluded Atmosphere.
-      6. Muted Bohemian Pigment Curve + Prussian-Midnight Aerial Veil + Optional Cross-Shot OKLab Palette Lock.
-      7. Surface-Anchored Belgian-Linen Canvas Tooth (zero 2D shower-door drag) + Hopper Vignette.
+    Supports `graphic_twilight` (default, exhibit-b safe), `optical_nocturne`, `noir_painted` (fixed non-destructive),
+    and `custom` (open neutral pass-through preserving 100% of any reference aesthetic).
     """
     if not frames:
         return []
@@ -602,6 +642,15 @@ def apply_painted_canvas_finish(
         raise ValueError(f"Unknown light_event {light_event!r}; allowed={sorted(ALLOWED_PAINTED_LIGHT_EVENTS)}")
     if atmosphere not in ALLOWED_PAINTED_ATMOSPHERES:
         raise ValueError(f"Unknown atmosphere {atmosphere!r}; allowed={sorted(ALLOWED_PAINTED_ATMOSPHERES)}")
+
+    preset = LOOK_PRESETS.get(str(look or "custom").strip(), LOOK_PRESETS["custom"])
+    blue_restraint = float(preset["blue_restraint"])
+    sat_scale = float(preset["sat_scale"])
+    black_floor = float(preset["black_floor"])
+    white_scale = float(preset["white_scale"])
+    gamma_val = float(preset["gamma"])
+    halation_strength = float(preset["halation"])
+    vig_strength = float(preset["vignette_strength"])
 
     h, w = frames[0].shape[:2]
     yy, xx = np.mgrid[0:h, 0:w].astype(np.float32)
@@ -617,7 +666,7 @@ def apply_painted_canvas_finish(
     # Whispering woven linen tooth (anchored to 3D surfaces when surface_locked_linen=True)
     linen_tooth = _build_linen_weave(h, w, seed=seed) if linen_strength > 1e-5 else None
     rad2 = ((xn - 0.50) / 0.58) ** 2 + ((yn - 0.48) / 0.62) ** 2
-    vignette = (1.0 - 0.18 * np.clip(rad2, 0.0, 1.4) / 1.4).astype(np.float32)
+    vignette = (1.0 - vig_strength * np.clip(rad2, 0.0, 1.4) / 1.4).astype(np.float32)
 
     brush_r = max(1, min(4, int(round(min(h, w) / 340.0))))
     cadence = max(1, int(step_cadence))
@@ -744,15 +793,25 @@ def apply_painted_canvas_finish(
             mid_weight = np.clip(4.0 * lum * (1.0 - lum), 0.12, 1.0)
             rgb = rgb + (ridge * nz_weight * mid_weight * float(impasto_strength))[..., None]
 
-        # 6) Muted Bohemian Pigment Restraint + Deep Noir Matte Gouache Curve + Aerial Depth Veil
+        # 6) Non-Destructive v6.0 Look Grade (preserves luminous twilight blues & highlight peaks — zero 0.54 blue-kill!)
         rgb = np.clip(rgb, 0.0, 1.0)
-        excess_b = np.clip(rgb[..., 2] - np.maximum(rgb[..., 0], rgb[..., 1]), 0.0, 1.0)
-        rgb[..., 2] -= excess_b * 0.54
-        rgb[..., 0] += excess_b * 0.12
-        rgb[..., 1] += excess_b * 0.14
-        lum2 = (0.2126 * rgb[..., 0] + 0.7152 * rgb[..., 1] + 0.0722 * rgb[..., 2])[..., None]
-        rgb = lum2 + (rgb - lum2) * 0.80
-        rgb = 0.024 + 0.820 * _GAMMA_118_LUT[(np.clip(rgb, 0.0, 1.0) * 4095.0 + 0.5).astype(np.int32)]
+        if blue_restraint > 1e-4:
+            excess_b = np.clip(rgb[..., 2] - np.maximum(rgb[..., 0], rgb[..., 1]), 0.0, 1.0)
+            rgb[..., 2] -= excess_b * blue_restraint
+            rgb[..., 0] += excess_b * (blue_restraint * 0.22)
+            rgb[..., 1] += excess_b * (blue_restraint * 0.25)
+        if abs(sat_scale - 1.0) > 1e-4:
+            lum2 = (0.2126 * rgb[..., 0] + 0.7152 * rgb[..., 1] + 0.0722 * rgb[..., 2])[..., None]
+            rgb = np.clip(lum2 + (rgb - lum2) * sat_scale, 0.0, 1.0)
+        if abs(gamma_val - 1.0) > 1e-4:
+            rgb = np.power(np.clip(rgb, 0.0, 1.0), gamma_val)
+        rgb = np.clip(black_floor + white_scale * rgb, 0.0, 1.0)
+        if halation_strength > 1e-4 and min(h, w) >= 32:
+            lum_h = 0.2126 * rgb[..., 0] + 0.7152 * rgb[..., 1] + 0.0722 * rgb[..., 2]
+            hi = np.clip((lum_h - 0.72) / 0.28, 0.0, 1.0)[..., None] * rgb
+            # Fast separable 2x box glow for warm optical highlight bloom without blur smear
+            glow = _box_sum_integral(np.pad(hi, ((3, 3), (3, 3), (0, 0)), mode="edge"), 3)[:h, :w] / 49.0
+            rgb = np.clip(rgb + glow * halation_strength, 0.0, 1.0)
 
         if mist_strength > 1e-4:
             far_veil = np.clip((z - 3.6) / 5.5, 0.0, 1.0) * float(mist_strength)

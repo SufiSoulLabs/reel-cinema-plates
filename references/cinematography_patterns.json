@@ -1,0 +1,223 @@
+{
+  "schema_version": 1,
+  "description": "Curated 5-10s multi-shot cinematography patterns grounded in Mascelli (Five C's), FilMaster (arXiv:2506.18899), and CamPilot (arXiv:2609.10943).",
+  "patterns": {
+    "macro_to_world_reveal": {
+      "summary": "Intimate tactile trigger -> dynamic 3D threshold movement -> grand wide scale payoff.",
+      "target_duration_s": 7.0,
+      "beats": [
+        {
+          "beat_role": "hook",
+          "shot_size": "ECU",
+          "camera_angle": "eye_level",
+          "camera_motion": "static",
+          "focal_mm": 85,
+          "recommended_engine": "i2v_a14b",
+          "transition_in": "hard_cut",
+          "duration_s": 1.8
+        },
+        {
+          "beat_role": "turn",
+          "shot_size": "MS",
+          "camera_angle": "low_angle",
+          "camera_motion": "flythrough",
+          "focal_mm": 35,
+          "recommended_engine": "blender_native",
+          "transition_in": "hard_cut",
+          "duration_s": 2.7
+        },
+        {
+          "beat_role": "payoff",
+          "shot_size": "WS",
+          "camera_angle": "high_angle",
+          "camera_motion": "crane",
+          "focal_mm": 24,
+          "recommended_engine": "i2v_a14b",
+          "transition_in": "hard_cut",
+          "duration_s": 2.5
+        }
+      ]
+    },
+    "portal_matchcut_bridge": {
+      "summary": "Focused approach -> seamless portal match-cut across scale or worlds -> wide breathing hold.",
+      "target_duration_s": 6.8,
+      "beats": [
+        {
+          "beat_role": "hook",
+          "shot_size": "CU",
+          "camera_angle": "low_angle",
+          "camera_motion": "dolly_in",
+          "focal_mm": 50,
+          "recommended_engine": "i2v_a14b",
+          "transition_in": "hard_cut",
+          "duration_s": 2.0
+        },
+        {
+          "beat_role": "turn",
+          "shot_size": "MCU",
+          "camera_angle": "eye_level",
+          "camera_motion": "flythrough",
+          "focal_mm": 35,
+          "recommended_engine": "vace_matchcut",
+          "transition_in": "match_cut",
+          "duration_s": 2.2
+        },
+        {
+          "beat_role": "payoff",
+          "shot_size": "EWS",
+          "camera_angle": "eye_level",
+          "camera_motion": "dolly_out",
+          "focal_mm": 24,
+          "recommended_engine": "blender_native",
+          "transition_in": "hard_cut",
+          "duration_s": 2.6
+        }
+      ]
+    },
+    "three_scale_escalation": {
+      "summary": "Atmospheric wide establish -> crisp close mechanical/light trigger -> dramatic low-angle world reaction.",
+      "target_duration_s": 7.2,
+      "beats": [
+        {
+          "beat_role": "hook",
+          "shot_size": "WS",
+          "camera_angle": "eye_level",
+          "camera_motion": "truck",
+          "focal_mm": 35,
+          "recommended_engine": "blender_native",
+          "transition_in": "hard_cut",
+          "duration_s": 2.2
+        },
+        {
+          "beat_role": "turn",
+          "shot_size": "CU",
+          "camera_angle": "high_angle",
+          "camera_motion": "tilt",
+          "focal_mm": 85,
+          "recommended_engine": "i2v_a14b",
+          "transition_in": "hard_cut",
+          "duration_s": 2.0
+        },
+        {
+          "beat_role": "payoff",
+          "shot_size": "MS",
+          "camera_angle": "low_angle",
+          "camera_motion": "orbit",
+          "focal_mm": 28,
+          "recommended_engine": "vace_depth_style",
+          "transition_in": "hard_cut",
+          "duration_s": 3.0
+        }
+      ]
+    },
+    "kinetic_orbit_payoff": {
+      "summary": "Ignition close-up -> bold 120-degree 3D orbit -> composed architectural wide hold.",
+      "target_duration_s": 7.0,
+      "beats": [
+        {
+          "beat_role": "hook",
+          "shot_size": "CU",
+          "camera_angle": "eye_level",
+          "camera_motion": "static",
+          "focal_mm": 85,
+          "recommended_engine": "i2v_a14b",
+          "transition_in": "hard_cut",
+          "duration_s": 1.7
+        },
+        {
+          "beat_role": "turn",
+          "shot_size": "MS",
+          "camera_angle": "low_angle",
+          "camera_motion": "orbit",
+          "focal_mm": 35,
+          "recommended_engine": "blender_native",
+          "transition_in": "hard_cut",
+          "duration_s": 3.0
+        },
+        {
+          "beat_role": "payoff",
+          "shot_size": "WS",
+          "camera_angle": "eye_level",
+          "camera_motion": "dolly_out",
+          "focal_mm": 28,
+          "recommended_engine": "i2v_a14b",
+          "transition_in": "hard_cut",
+          "duration_s": 2.3
+        }
+      ]
+    },
+    "editorial_hook_to_evidence": {
+      "summary": "Exhibit-B & Editorial-Dossier aligned: tactile prop trigger -> clean architectural 3D glide -> composed wide tableau.",
+      "target_duration_s": 7.0,
+      "exhibit_b_safe": true,
+      "beats": [
+        {
+          "beat_role": "hook",
+          "shot_size": "CU",
+          "camera_angle": "eye_level",
+          "camera_motion": "tilt",
+          "focal_mm": 85,
+          "recommended_engine": "i2v_a14b",
+          "transition_in": "hard_cut",
+          "duration_s": 1.8
+        },
+        {
+          "beat_role": "turn",
+          "shot_size": "MS",
+          "camera_angle": "low_angle",
+          "camera_motion": "flythrough",
+          "focal_mm": 35,
+          "recommended_engine": "blender_native",
+          "transition_in": "hard_cut",
+          "duration_s": 2.8
+        },
+        {
+          "beat_role": "payoff",
+          "shot_size": "WS",
+          "camera_angle": "eye_level",
+          "camera_motion": "pan",
+          "focal_mm": 28,
+          "recommended_engine": "i2v_a14b",
+          "transition_in": "hard_cut",
+          "duration_s": 2.4
+        }
+      ]
+    },
+    "optical_mirror_inversion": {
+      "summary": "Overhead mirror reflection -> fluid tilt/match-cut -> low-angle luminous horizon payoff.",
+      "target_duration_s": 6.8,
+      "beats": [
+        {
+          "beat_role": "hook",
+          "shot_size": "CU",
+          "camera_angle": "overhead",
+          "camera_motion": "static",
+          "focal_mm": 50,
+          "recommended_engine": "i2v_a14b",
+          "transition_in": "hard_cut",
+          "duration_s": 1.8
+        },
+        {
+          "beat_role": "turn",
+          "shot_size": "MS",
+          "camera_angle": "eye_level",
+          "camera_motion": "tilt",
+          "focal_mm": 35,
+          "recommended_engine": "vace_matchcut",
+          "transition_in": "match_cut",
+          "duration_s": 2.4
+        },
+        {
+          "beat_role": "payoff",
+          "shot_size": "WS",
+          "camera_angle": "low_angle",
+          "camera_motion": "crane",
+          "focal_mm": 24,
+          "recommended_engine": "blender_native",
+          "transition_in": "hard_cut",
+          "duration_s": 2.6
+        }
+      ]
+    }
+  }
+}

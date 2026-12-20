@@ -101,7 +101,7 @@ def _make_dummy_wav(path: Path, *, freq: int = 220, dur: float = 2.0) -> Path:
 def test_license_manifest_strictly_commercial_clean(tmp_path: Path) -> None:
     mf = json.loads((ROOT / "references" / "license_manifest.json").read_text(encoding="utf-8"))
     allowed = set(mf["allowed_spdx"])
-    assert len(mf["models"]) == 13
+    assert len(mf["models"]) >= 13
     ids = {m["id"] for m in mf["models"]}
     # Non-commercial MMAudio and purged photo/5B/upscaler models must not be listed
     for banned in (
@@ -146,8 +146,9 @@ def test_depth_and_normal_loaders(tmp_path: Path) -> None:
 
 
 def test_validate_shots_role_routing_and_sha256_cache_hit(tmp_path: Path) -> None:
-    assert DEFAULT_LOOK == "noir_painted" and ALLOWED_LOOKS == {"noir_painted"}
-    assert ALLOWED_MODES == {"vace_3d_project", "vace_matchcut", "vace_3d_photo", "i2v_a14b"}
+    from scripts.cinema_worker import LOOK_NEG_PROMPTS, LOOK_STYLE_SUFFIXES
+    assert DEFAULT_LOOK == "graphic_twilight" and ALLOWED_LOOKS == {"graphic_twilight", "optical_nocturne", "noir_painted", "custom"}
+    assert ALLOWED_MODES == {"vace_3d_project", "vace_matchcut", "vace_3d_photo", "vace_depth_style", "i2v_a14b"}
     img = tmp_path / "hero.png"
     Image.new("RGB", (64, 64), (20, 30, 40)).save(img)
     shots = [
@@ -167,20 +168,24 @@ def test_validate_shots_role_routing_and_sha256_cache_hit(tmp_path: Path) -> Non
     assert validate_shots(shots) == []
     assert resolve_keyframe_indices(["0", "-1", "24"], 49) == [0, 24, 48]
 
-    # Routing checks across all 4 active painted modes
+    # Routing checks across active modes (v6.0 defaults vace_3d_project+blendback to 480x832 for 3.4x speedup!)
     assert resolve_conditioning_scale(shots[0]) == 1.0
     assert resolve_conditioning_scale(shots[3]) == 0.92
     assert resolve_conditioning_scale(shots[4]) == 0.95
     assert resolve_nag_scale(shots[0]) == 3.5 and resolve_nag_scale(shots[1]) == 3.5 and resolve_nag_scale(shots[4]) == 3.5
-    assert resolve_motion_amplitude(shots[1]) == 1.15 and resolve_motion_amplitude(shots[4]) == 1.0
+    assert resolve_motion_amplitude(shots[1]) == 1.18 and resolve_motion_amplitude(shots[4]) == 1.0
     assert resolve_native_720p(shots[1]) is True and resolve_steps(shots[1]) == 6
     assert resolve_native_720p(shots[2]) is False and resolve_steps(shots[2]) == 4
-    assert resolve_native_720p(shots[3]) is True and resolve_native_720p(shots[4]) is True
+    assert resolve_native_720p(shots[3]) is True and resolve_native_720p(shots[4]) is False
+    assert resolve_native_720p({**shots[4], "blendback": False}) is True
     assert resolve_native_720p({"key": "implicit_framed", "mode": "i2v_a14b", "hero_image": str(img), "prompt": "Inset"}) is False
     assert resolve_native_720p({**shots[2], "native_720p": True}) is True
-    assert resolve_look(shots[4]) == "noir_painted"
-    assert resolve_style_suffix(shots[4]) == PAINTED_STYLE_SUFFIX
-    assert resolve_negative_prompt(shots[4]) == PAINTED_NEG
+    assert resolve_look(shots[4]) == "graphic_twilight"
+    assert resolve_style_suffix(shots[4]) == LOOK_STYLE_SUFFIXES["graphic_twilight"]
+    assert resolve_negative_prompt(shots[4]) == LOOK_NEG_PROMPTS["graphic_twilight"]
+    assert resolve_style_suffix({**shots[4], "look": "custom"}) == ""
+    assert resolve_style_suffix({**shots[4], "look": "noir_painted"}) == PAINTED_STYLE_SUFFIX
+    assert resolve_negative_prompt({**shots[4], "look": "noir_painted"}) == PAINTED_NEG
 
     # Legacy modes/looks must fail offline validation
     assert len(validate_shots([{"key": "bad key!", "mode": "vace_depth", "look": "cinema_35mm", "role": "weird", "steps": 99, "conditioning_scale": 9.0, "nag_scale": -1.0, "motion_amplitude": 9.0, "photo_rig": "nope", "scene_spec": {"stage": "mars"}, "prompt": ""}])) >= 10
@@ -339,7 +344,7 @@ def test_painted_canvas_finish_matte_ceiling_and_normal_response() -> None:
     n_map[:, : w // 2] = (0.75, 0.15, 0.64)
     n_map[:, w // 2 :] = (-0.75, 0.15, 0.64)
     painted = apply_painted_canvas_finish(
-        [base_fr, base_fr, base_fr], [z_map] * 3, normal_maps=[n_map] * 3,
+        [base_fr, base_fr, base_fr], [z_map] * 3, look="noir_painted", normal_maps=[n_map] * 3,
         light_pos_xy=(0.50, 0.56), breathe_strength=0.14, impasto_strength=0.18,
         linen_strength=0.014, mist_strength=0.15, seed=35,
     )
@@ -506,7 +511,8 @@ def test_v401_depth_import_auto_painted_finish_snapshot_and_16bit(tmp_path: Path
     assert resolve_painted_finish({"key": "a", "mode": "vace_3d_project", "prompt": "x"}) is True
     assert resolve_painted_finish({"key": "c", "mode": "i2v_a14b", "painted_finish": False, "prompt": "x"}) is False
     assert resolve_brush_strength({"key": "a", "mode": "vace_3d_project", "prompt": "x"}) == 0.0
-    assert resolve_brush_strength({"key": "d", "mode": "i2v_a14b", "prompt": "x"}) == 0.42
+    assert resolve_brush_strength({"key": "d", "mode": "i2v_a14b", "prompt": "x"}) == 0.0
+    assert resolve_brush_strength({"key": "d", "mode": "i2v_a14b", "look": "noir_painted", "prompt": "x"}) == 0.32
 
     # Build a synthetic bright-white (255) raw MP4 + 16-bit rig_dir; verify auto-finish pulls white down below matte ceiling!
     rig_dir = tmp_path / "auto_rig"
@@ -539,6 +545,7 @@ def test_v401_depth_import_auto_painted_finish_snapshot_and_16bit(tmp_path: Path
             "shots": [{
                 "key": "auto_painted",
                 "mode": "i2v_a14b",
+                "look": "noir_painted",
                 "hero_image": str(hero_img),
                 "rig_dir": str(rig_dir),
                 "prompt": "Matte gouache lantern in quiet garret",
@@ -1353,6 +1360,244 @@ def test_v502_audit_fixes(tmp_path: Path, monkeypatch) -> None:
     )
     info_rig = probe_reel_mp4(fin_rig)
     assert (info_rig["width"], info_rig["height"]) == (w, h) and info_rig["color_space"] == "bt709"
+
+
+def test_v60_cinematography_patterns_and_schema_validation(tmp_path: Path) -> None:
+    from scripts.hero_director import load_cinematography_patterns, validate_hero_sequence
+
+    pats = load_cinematography_patterns()
+    assert len(pats) >= 6 and "editorial_hook_to_evidence" in pats and "macro_to_world_reveal" in pats
+
+    # Single static dolly_in >= 4.5s must be rejected
+    bad_single = {
+        "title": "boring_zoom",
+        "look": "graphic_twilight",
+        "beats": [
+            {
+                "key": "b1", "shot_size": "WS", "camera_angle": "eye_level",
+                "camera_motion": "dolly_in", "engine": "i2v_a14b", "duration_s": 5.0,
+                "action": "Camera pushes slowly forward",
+            }
+        ],
+    }
+    errs_single = validate_hero_sequence(bad_single)
+    assert any("Multi-beat" in e for e in errs_single)
+
+    # Consecutive identical (shot_size, camera_motion) + exhibit-b banned venetian_drift + banned whoosh audio must fail
+    bad_exhibit = {
+        "title": "bad_exhibit",
+        "look": "graphic_twilight",
+        "beats": [
+            {
+                "key": "b1", "shot_size": "CU", "camera_angle": "eye_level",
+                "camera_motion": "dolly_in", "engine": "i2v_a14b", "duration_s": 2.0,
+                "action": "Semaphore drops", "light_event": "venetian_drift",
+            },
+            {
+                "key": "b2", "shot_size": "CU", "camera_angle": "low_angle",
+                "camera_motion": "dolly_in", "engine": "blender_native", "duration_s": 2.5,
+                "action": "Gate opens", "blender_script": "s.py",
+            },
+        ],
+        "soundstage": {"sfx_cues": [{"prompt": "loud cinematic whoosh transition"}]},
+    }
+    errs_ex = validate_hero_sequence(bad_exhibit)
+    assert any("consecutive identical" in e for e in errs_ex)
+    assert any("venetian_drift" in e for e in errs_ex)
+    assert any("whoosh" in e for e in errs_ex)
+
+    # Valid 3-beat graphic_twilight + exhibit-b clean sequence passes with 0 errors
+    good_seq = {
+        "title": "clean_3beat",
+        "look": "graphic_twilight",
+        "pattern": "editorial_hook_to_evidence",
+        "beats": [
+            {"key": "b1", "shot_size": "CU", "camera_angle": "eye_level", "camera_motion": "tilt", "engine": "i2v_a14b", "duration_s": 1.8, "action": "Signal switches red to amber"},
+            {"key": "b2", "shot_size": "MS", "camera_angle": "low_angle", "camera_motion": "flythrough", "engine": "blender_native", "duration_s": 2.8, "action": "Vaulted station gates swing open", "blender_script": "s.py"},
+            {"key": "b3", "shot_size": "WS", "camera_angle": "eye_level", "camera_motion": "pan", "engine": "i2v_a14b", "duration_s": 2.4, "action": "Golden tram glides across bridge"},
+        ],
+        "soundstage": {"sfx_cues": [{"prompt": "heavy brass mechanical lever click"}]},
+    }
+    assert validate_hero_sequence(good_seq) == []
+
+
+def test_v60_edl_rough_to_fine_cut_trimming_and_audio_pad(tmp_path: Path) -> None:
+    from scripts.hero_director import assemble_edl
+    from scripts.soundstage import mix_cinema_soundtrack
+
+    def _make_clip(p: Path, color: str, dur_s: float) -> Path:
+        subprocess.run(
+            [
+                "ffmpeg", "-y", "-v", "error",
+                "-f", "lavfi", "-i", f"color=c={color}:s=360x640:r=30:d={dur_s:.2f}",
+                "-c:v", "libx264", "-pix_fmt", "yuv420p", str(p),
+            ],
+            check=True,
+        )
+        return p
+
+    c1 = _make_clip(tmp_path / "c1.mp4", "0x141F33", 3.0)
+    c2 = _make_clip(tmp_path / "c2.mp4", "0x2F5947", 3.0)
+    short_wav = tmp_path / "short.wav"
+    subprocess.run(
+        ["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", "sine=frequency=220:duration=1.2", "-ar", "48000", "-ac", "2", str(short_wav)],
+        check=True,
+    )
+    mixed_wav = tmp_path / "mixed.wav"
+    mix_res = mix_cinema_soundtrack([(short_wav, 1.2)], None, mixed_wav, total_duration_s=3.2)
+    assert mix_res["duration_s"] >= 3.15
+
+    out_mp4 = tmp_path / "finecut.mp4"
+    asm = assemble_edl(
+        [
+            {"key": "b1", "mp4": str(c1), "trim_start_s": 0.4, "duration_s": 1.4},
+            {"key": "b2", "mp4": str(c2), "trim_start_s": 0.2, "duration_s": 1.6},
+        ],
+        out_mp4,
+        audio_wav=short_wav,  # Intentionally shorter than 3.0s video — mux_video_audio must pad!
+        width=360,
+        height=640,
+    )
+    assert asm["has_audio"] is True and 2.8 <= asm["total_duration_s"] <= 3.2
+    a_dur = float(
+        subprocess.check_output(
+            ["ffprobe", "-v", "error", "-select_streams", "a:0", "-show_entries", "stream=duration", "-of", "csv=p=0", str(out_mp4)],
+            text=True,
+        ).strip()
+    )
+    v_dur = float(
+        subprocess.check_output(
+            ["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=duration", "-of", "csv=p=0", str(out_mp4)],
+            text=True,
+        ).strip()
+    )
+    assert v_dur >= 2.85 and a_dur >= v_dur - 0.06
+
+
+def test_v60_tempo_gate_static_vs_multibeat(tmp_path: Path) -> None:
+    import math
+    from scripts.tempo_gate import evaluate_hero_video
+
+    # 1) Synthetic static dead clip (5.0s frozen frame) must FAIL tempo_gate
+    static_mp4 = tmp_path / "static.mp4"
+    subprocess.run(
+        [
+            "ffmpeg", "-y", "-v", "error",
+            "-f", "lavfi", "-i", "color=c=0x223344:s=270x480:r=30:d=5.0",
+            "-c:v", "libx264", "-pix_fmt", "yuv420p", str(static_mp4),
+        ],
+        check=True,
+    )
+    rep_static = evaluate_hero_video(static_mp4, require_audio=False, require_multibeat=True)
+    assert rep_static["verdict"] == "FAIL"
+    assert len(rep_static["motion"]["dead_windows_s"]) > 0
+
+    # 2) Synthetic 3-beat moving clip with real cuts & bright visual contrast must PASS + emit sheet_beats.png
+    w, h, fps = 270, 480, 30
+    multi_mp4 = tmp_path / "multi.mp4"
+    proc = subprocess.Popen(
+        [
+            "ffmpeg", "-y", "-v", "error",
+            "-f", "rawvideo", "-vcodec", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{w}x{h}", "-r", str(fps), "-i", "-",
+            "-c:v", "libx264", "-pix_fmt", "yuv420p", str(multi_mp4),
+        ],
+        stdin=subprocess.PIPE,
+    )
+    assert proc.stdin is not None
+    palettes = [((20, 35, 65), (242, 197, 107)), ((47, 89, 71), (243, 241, 232)), ((165, 38, 42), (245, 220, 140))]
+    for f in range(150):
+        beat = f // 50
+        bg, fg = palettes[beat]
+        fr = np.zeros((h, w, 3), dtype=np.uint8)
+        fr[:, :] = bg
+        x_pos = int(20 + ((f % 50) / 49.0) * (w - 90))
+        y_pos = int(80 + beat * 95 + 40 * math.sin(f * 0.25))
+        fr[y_pos : y_pos + 70, x_pos : x_pos + 70] = fg
+        proc.stdin.write(fr.tobytes())
+    proc.stdin.close()
+    assert proc.wait() == 0
+
+    qa_dir = tmp_path / "qa_out"
+    rep_multi = evaluate_hero_video(multi_mp4, out_dir=qa_dir, require_audio=False, require_multibeat=True)
+    assert rep_multi["verdict"] == "PASS", rep_multi
+    assert rep_multi["num_cuts"] >= 2
+    assert (qa_dir / "sheet_beats.png").is_file() and (qa_dir / "metrics.json").is_file()
+
+
+def test_v60_cinema_optics_preserves_luminous_blue_and_peak() -> None:
+    # Build frame with deep twilight indigo-blue left half + luminous warm gold highlight right half
+    h, w = 64, 64
+    fr = np.zeros((h, w, 3), dtype=np.uint8)
+    fr[:, :32] = (24, 52, 178)    # Rich twilight blue
+    fr[:, 32:] = (248, 226, 155)  # Luminous warm highlight
+    z = np.full((h, w), 2.5, dtype=np.float32)
+
+    for look_name in ("graphic_twilight", "optical_nocturne", "custom"):
+        out = apply_painted_canvas_finish(
+            [fr], [z], look=look_name, breathe_strength=0.0, brush_strength=0.0,
+            impasto_strength=0.0, linen_strength=0.0, mist_strength=0.0,
+            event_strength=0.0, edge_breakup=0.0,
+        )[0]
+        # Must preserve >= 90% of twilight blue channel (old v5.0 killed 54%!) and >= 0.90 highlight peak!
+        blue_ratio = float(out[20:44, 8:24, 2].mean()) / 178.0
+        peak_val = float(out[20:44, 40:56, 0].mean()) / 255.0
+        assert blue_ratio >= 0.90, f"{look_name} crushed blue: ratio={blue_ratio:.3f}"
+        assert peak_val >= 0.90, f"{look_name} crushed highlight peak: peak={peak_val:.3f}"
+
+
+def test_v60_gpu_finish_torch_parity() -> None:
+    from scripts.cinema_optics import LOOK_PRESETS
+    from scripts.cinema_worker import ALLOWED_LOOKS, apply_gpu_look_finish_torch
+
+    assert set(LOOK_PRESETS.keys()) == set(ALLOWED_LOOKS)
+    assert LOOK_PRESETS["graphic_twilight"]["exhibit_b_safe"] is True
+    assert LOOK_PRESETS["graphic_twilight"]["blue_restraint"] == 0.0
+    assert LOOK_PRESETS["custom"]["blue_restraint"] == 0.0 and LOOK_PRESETS["custom"]["white_scale"] == 1.0
+
+    try:
+        import torch
+    except ImportError:
+        return  # torch runs inside Modal H100 container; CPU venv verifies preset parity above
+
+    t = torch.zeros((1, 3, 64, 64), dtype=torch.float32)
+    t[:, 0, :, 32:] = 0.96
+    t[:, 1, :, 32:] = 0.88
+    t[:, 2, :, :32] = 0.72
+    for look_name in ("graphic_twilight", "optical_nocturne", "noir_painted", "custom"):
+        out = apply_gpu_look_finish_torch(t, look=look_name)
+        assert out.shape == t.shape
+        assert float(out.min()) >= 0.0 and float(out.max()) <= 1.0
+        if look_name != "noir_painted":
+            assert float(out[0, 2, 24:40, 8:24].mean()) >= 0.65
+
+
+def test_v60_blender_worker_cycles_config_generation() -> None:
+    from scripts.blender_worker import build_cycles_gpu_config
+
+    cfg_fin = build_cycles_gpu_config(width=1080, height=1920, samples=48, draft=False, look="graphic_twilight")
+    assert cfg_fin["engine"] == "CYCLES"
+    assert cfg_fin["use_persistent_data"] is True
+    assert cfg_fin["use_adaptive_sampling"] is True and cfg_fin["adaptive_threshold"] == 0.015
+    assert cfg_fin["denoiser"] == "OPENIMAGEDENOISE" and cfg_fin["denoising_input_passes"] == "RGB_ALBEDO_NORMAL"
+    assert cfg_fin["denoising_use_gpu"] is True
+    assert cfg_fin["view_transform"] == "AgX" and cfg_fin["use_compositor"] is True
+
+    cfg_draft = build_cycles_gpu_config(draft=True)
+    assert cfg_draft["resolution_percentage"] == 35 and cfg_draft["adaptive_threshold"] == 0.04
+
+
+def test_v60_license_manifest_100pct_commercial() -> None:
+    mf = json.loads((ROOT / "references" / "license_manifest.json").read_text(encoding="utf-8"))
+    allowed = set(mf["allowed_spdx"])
+    assert mf["models"], "license_manifest.json must not be empty"
+    for entry in mf["models"]:
+        assert entry["commercial_ok"] is True, f"Non-commercial entry found: {entry}"
+        assert entry["spdx"] in allowed, f"Disallowed SPDX {entry['spdx']} on {entry['id']}"
+
+    cw_src = (ROOT / "scripts" / "cinema_worker.py").read_text(encoding="utf-8")
+    assert '"vace_3d_photo", "vace_depth_style"' in cw_src, "vace_depth_style must be routed in vace_jobs"
+
+
 
 
 

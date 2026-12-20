@@ -1,0 +1,335 @@
+#!/usr/bin/env python3
+"""Quantitative Motion, Cut-Rhythm & Stream QA Gate ($0.00 local CPU — pure FFmpeg + NumPy + PIL, zero OpenCV).
+
+Adapts MIT `measure_video.py` (remi-kailli/blender-procedural-animation-skill) and VBench-I2V motion diagnostics:
+  - Per-frame brightness-constancy optical-flow magnitude (`flow_med`, `flow_p95` in image diagonals/sec)
+  - 3D RGB histogram Bhattacharyya distance for exact shot-cut segmentation
+  - Display luminance (`mean`, `p99`), black-frame check, and Laplacian sharpness
+  - Stream integrity check via ffprobe (`width x height`, `fps`, `audio_dur >= video_dur - 0.06s`)
+  - Auto-renders `sheet_beats.png` (Start / Mid / End frame per beat) for cut-seam inspection
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import math
+import subprocess
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+from PIL import Image, ImageDraw, ImageFont
+
+
+def _probe_streams(mp4_path: Path) -> dict[str, Any]:
+    raw = subprocess.check_output(
+        [
+            "ffprobe", "-v", "error",
+            "-show_entries", "format=duration:stream=codec_type,width,height,r_frame_rate,duration,color_space",
+            "-of", "json", str(mp4_path),
+        ],
+        text=True,
+    )
+    data = json.loads(raw)
+    v_stream = next((s for s in data.get("streams", []) if s.get("codec_type") == "video"), None)
+    a_stream = next((s for s in data.get("streams", []) if s.get("codec_type") == "audio"), None)
+    if v_stream is None:
+        raise RuntimeError(f"No video stream found in {mp4_path}")
+    num, _, den = str(v_stream.get("r_frame_rate", "30/1")).partition("/")
+    fps = float(num) / max(1.0, float(den or 1.0))
+    fmt_dur = float(data.get("format", {}).get("duration") or 0.0)
+    v_dur = float(v_stream.get("duration") or fmt_dur)
+    a_dur = float(a_stream.get("duration") or fmt_dur) if a_stream is not None else 0.0
+    return {
+        "width": int(v_stream.get("width") or 0),
+        "height": int(v_stream.get("height") or 0),
+        "fps": round(fps, 3),
+        "video_duration_s": round(v_dur, 3),
+        "has_audio": a_stream is not None,
+        "audio_duration_s": round(a_dur, 3) if a_stream is not None else None,
+        "color_space": str(v_stream.get("color_space") or "unknown"),
+    }
+
+
+def _rgb_hist8(rgb_u8: np.ndarray) -> np.ndarray:
+    """Fast 8x8x8 normalized RGB histogram (512 bins) for Bhattacharyya shot-cut detection."""
+    bins = (rgb_u8.astype(np.int32) >> 5)
+    idx = (bins[..., 0] << 6) | (bins[..., 1] << 3) | bins[..., 2]
+    h = np.bincount(idx.ravel(), minlength=512).astype(np.float32)
+    return h / max(1.0, float(h.sum()))
+
+
+def _bhattacharyya_dist(h1: np.ndarray, h2: np.ndarray) -> float:
+    bc = float(np.sum(np.sqrt(np.maximum(0.0, h1 * h2))))
+    return math.sqrt(max(0.0, 1.0 - min(1.0, bc)))
+
+
+def _normal_flow_speed(prev_g: np.ndarray, cur_g: np.ndarray, diag: float, fps: float) -> tuple[float, float]:
+    """Brightness-constancy optical flow magnitude (|It| / sqrt(Ix^2 + Iy^2 + eps)) in image diagonals/sec."""
+    dt = np.abs(cur_g - prev_g)
+    gy = np.zeros_like(cur_g)
+    gx = np.zeros_like(cur_g)
+    gy[1:-1, :] = 0.5 * (cur_g[2:, :] - cur_g[:-2, :])
+    gx[:, 1:-1] = 0.5 * (cur_g[:, 2:] - cur_g[:, :-2])
+    grad = np.hypot(gx, gy)
+    # Only estimate flow where structure exists (or fall back to scaled frame delta on moving solid patches)
+    px_disp = np.minimum(12.0, dt / np.maximum(grad, 0.04))
+    speed = (px_disp / max(1.0, diag)) * fps
+    # 99th percentile captures localized subject action (e.g. moving signal arm or tram) cleanly
+    return float(np.median(speed)), float(np.percentile(speed, 99))
+
+
+def _laplacian_var(gray_f: np.ndarray) -> float:
+    lap = (
+        -4.0 * gray_f[1:-1, 1:-1]
+        + gray_f[:-2, 1:-1]
+        + gray_f[2:, 1:-1]
+        + gray_f[1:-1, :-2]
+        + gray_f[1:-1, 2:]
+    )
+    return float(np.var(lap * 255.0))
+
+
+def _segment_shots(rows: list[dict[str, Any]], fps: float, cut_thr: float = 0.32) -> list[dict[str, Any]]:
+    n = len(rows)
+    if n == 0:
+        return []
+    d = np.array([r["hist_d"] for r in rows], dtype=np.float32)
+    blk = np.array([r["black"] for r in rows], dtype=bool)
+    bounds = {0}
+    for i in range(1, n):
+        if blk[i] != blk[i - 1]:
+            bounds.add(i)
+        elif not blk[i]:
+            loc = float(np.median(d[max(1, i - 6) : i])) if i > 1 else 0.0
+            if d[i] > cut_thr and d[i] > 2.5 * loc + 0.04:
+                bounds.add(i)
+    b = sorted(bounds) + [n]
+    shots: list[dict[str, Any]] = []
+    for k in range(len(b) - 1):
+        s, e = b[k], b[k + 1]
+        seg = rows[s:e]
+        shots.append({
+            "idx": len(shots) + 1,
+            "f0": s,
+            "f1": e - 1,
+            "t0": round(s / fps, 3),
+            "t1": round(e / fps, 3),
+            "dur": round((e - s) / fps, 3),
+            "flow_med_mean": round(float(np.mean([r["flow_med"] for r in seg])), 4),
+            "flow_p95_max": round(float(np.max([r["flow_p95"] for r in seg])), 4),
+            "luma_p99": round(float(np.mean([r["p99"] for r in seg])), 4),
+        })
+    return shots
+
+
+def _write_beat_sheet(thumbs: list[np.ndarray], spans: list[tuple[str, int, int]], fps: float, out_png: Path) -> None:
+    if not thumbs or not spans:
+        return
+    th, tw = thumbs[0].shape[:2]
+    pad = 10
+    hdr = 28
+    cols = 3
+    rows_n = len(spans)
+    canvas = Image.new("RGB", (pad + cols * (tw + pad), pad + rows_n * (th + hdr + pad)), (18, 20, 26))
+    draw = ImageDraw.Draw(canvas)
+    try:
+        font = ImageFont.truetype("/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf", 14)
+    except OSError:
+        font = ImageFont.load_default()
+    for r_i, (label, f0, f1) in enumerate(spans):
+        f0 = max(0, min(len(thumbs) - 1, f0))
+        f1 = max(f0, min(len(thumbs) - 1, f1))
+        fm = (f0 + f1) // 2
+        y_top = pad + r_i * (th + hdr + pad)
+        draw.text((pad, y_top + 4), f"{label} ({f0 / fps:.2f}s -> {f1 / fps:.2f}s)", fill=(230, 232, 236), font=font)
+        for c_i, (tag, fi) in enumerate((("START", f0), ("MID", fm), ("END", f1))):
+            x0 = pad + c_i * (tw + pad)
+            canvas.paste(Image.fromarray(thumbs[fi]), (x0, y_top + hdr))
+            draw.rectangle([x0, y_top + hdr, x0 + 62, y_top + hdr + 20], fill=(16, 18, 24))
+            draw.text((x0 + 4, y_top + hdr + 2), f"{tag}", fill=(242, 197, 107), font=font)
+    out_png.parent.mkdir(parents=True, exist_ok=True)
+    canvas.save(out_png)
+
+
+def evaluate_hero_video(
+    mp4_path: Path,
+    *,
+    out_dir: Path | None = None,
+    beat_boundaries_s: list[tuple[str, float, float]] | None = None,
+    require_audio: bool = False,
+    require_multibeat: bool = True,
+    work_w: int = 216,
+    cut_thr: float = 0.32,
+    dead_flow_thr: float = 0.012,
+    min_p99_luma: float = 0.42,
+) -> dict[str, Any]:
+    """Run quantitative motion, cut, luma, and stream QA on a rendered hero MP4 ($0.00 CPU)."""
+    mp4_path = Path(mp4_path)
+    if not mp4_path.is_file():
+        raise FileNotFoundError(f"Video not found: {mp4_path}")
+
+    stream = _probe_streams(mp4_path)
+    fps = float(stream["fps"] or 30.0)
+    w = max(1, int(stream["width"]))
+    h = max(1, int(stream["height"]))
+    sw = max(64, int(work_w))
+    sh = max(64, (int(round(sw * h / w)) // 2) * 2)
+    diag = math.hypot(sw, sh)
+
+    raw_bytes = subprocess.check_output(
+        [
+            "ffmpeg", "-v", "error", "-i", str(mp4_path),
+            "-vf", f"scale={sw}:{sh}:flags=area",
+            "-f", "rawvideo", "-pix_fmt", "rgb24", "-",
+        ]
+    )
+    frame_sz = sw * sh * 3
+    n_decoded = len(raw_bytes) // frame_sz
+
+    rows: list[dict[str, Any]] = []
+    thumbs: list[np.ndarray] = []
+    prev_gray: np.ndarray | None = None
+    prev_hist: np.ndarray | None = None
+
+    for idx in range(n_decoded):
+        rgb_u8 = np.frombuffer(raw_bytes[idx * frame_sz : (idx + 1) * frame_sz], dtype=np.uint8).reshape((sh, sw, 3))
+        rgb = rgb_u8.astype(np.float32) / 255.0
+        lin = np.where(rgb <= 0.04045, rgb / 12.92, ((rgb + 0.055) / 1.055) ** 2.4)
+        y_lin = 0.2126 * lin[..., 0] + 0.7152 * lin[..., 1] + 0.0722 * lin[..., 2]
+        y_disp = np.power(np.clip(y_lin, 0.0, 1.0), 1.0 / 2.2)
+        gray = 0.299 * rgb[..., 0] + 0.587 * rgb[..., 1] + 0.114 * rgb[..., 2]
+        hist = _rgb_hist8(rgb_u8)
+
+        mean_l = float(y_disp.mean())
+        p99 = float(np.percentile(y_disp, 99))
+        black = p99 < 0.08 and mean_l < 0.05
+        hd = _bhattacharyya_dist(prev_hist, hist) if prev_hist is not None else 0.0
+
+        f_med = 0.0
+        f_p95 = 0.0
+        if prev_gray is not None and not black:
+            f_med, f_p95 = _normal_flow_speed(prev_gray, gray, diag, fps)
+
+        sharp = _laplacian_var(gray) if not black else 0.0
+        rows.append({
+            "frame": idx,
+            "t": round(idx / fps, 4),
+            "luma": round(mean_l, 4),
+            "p99": round(p99, 4),
+            "black": bool(black),
+            "hist_d": round(hd, 4),
+            "flow_med": round(f_med, 5),
+            "flow_p95": round(f_p95, 5),
+            "sharp": round(sharp, 2),
+        })
+        if out_dir is not None:
+            thumbs.append(rgb_u8.copy())
+        prev_gray = gray
+        prev_hist = hist
+
+    shots = _segment_shots(rows, fps, cut_thr=cut_thr)
+    n_frames = len(rows)
+    dur_s = n_frames / max(1.0, fps)
+    flow_p95_arr = np.array([r["flow_p95"] for r in rows[1:]], dtype=np.float32) if n_frames > 1 else np.zeros(1, dtype=np.float32)
+    flow_med_arr = np.array([r["flow_med"] for r in rows[1:]], dtype=np.float32) if n_frames > 1 else np.zeros(1, dtype=np.float32)
+    p99_arr = np.array([r["p99"] for r in rows], dtype=np.float32) if n_frames > 0 else np.zeros(1, dtype=np.float32)
+
+    win = max(1, int(round(fps)))
+    dead_windows: list[float] = []
+    if len(flow_p95_arr) >= win:
+        for start_i in range(0, len(flow_p95_arr) - win + 1, max(1, win // 2)):
+            if float(np.max(flow_p95_arr[start_i : start_i + win])) < dead_flow_thr:
+                dead_windows.append(round((start_i + 1) / fps, 2))
+
+    flow_mean = float(flow_p95_arr.mean())
+    flow_cv = float(flow_p95_arr.std() / max(1e-5, flow_mean))
+    num_cuts = max(0, len(shots) - 1)
+    mean_p99 = float(p99_arr.mean())
+    black_frames = sum(1 for r in rows if r["black"])
+
+    failures: list[str] = []
+    warnings: list[str] = []
+
+    if n_frames == 0:
+        failures.append("Empty video (0 decoded frames)")
+    if black_frames > max(2, int(0.05 * n_frames)):
+        failures.append(f"Excessive black frames detected ({black_frames}/{n_frames})")
+    if dead_windows:
+        failures.append(f"Dead static >=1s windows at t={dead_windows}s (flow_p95 < {dead_flow_thr})")
+    if require_multibeat and dur_s >= 4.5 and num_cuts == 0 and flow_cv < 0.25:
+        failures.append(
+            f"Single monotonous shot detected (dur={dur_s:.2f}s, cuts=0, flow_cv={flow_cv:.2f} < 0.25); "
+            "expected multi-beat cuts or distinct kinetic pacing."
+        )
+    if mean_p99 < min_p99_luma:
+        warnings.append(f"Crushed/dark highlights (mean p99 luma={mean_p99:.3f} < {min_p99_luma})")
+    if require_audio:
+        if not stream["has_audio"]:
+            failures.append("Missing audio stream")
+        elif stream["audio_duration_s"] is not None and stream["audio_duration_s"] + 0.06 < stream["video_duration_s"]:
+            failures.append(
+                f"Audio shorter than video ({stream['audio_duration_s']}s < {stream['video_duration_s']}s)"
+            )
+
+    verdict = "FAIL" if failures else ("WARN" if warnings else "PASS")
+    sheet_path: str | None = None
+    if out_dir is not None:
+        out_dir = Path(out_dir)
+        out_dir.mkdir(parents=True, exist_ok=True)
+        if beat_boundaries_s:
+            spans = [(name, int(round(t0 * fps)), max(0, int(round(t1 * fps)) - 1)) for name, t0, t1 in beat_boundaries_s]
+        else:
+            spans = [(f"shot_{s['idx']:02d}", s["f0"], s["f1"]) for s in shots]
+        sp = out_dir / "sheet_beats.png"
+        _write_beat_sheet(thumbs, spans, fps, sp)
+        sheet_path = str(sp)
+
+    report = {
+        "verdict": verdict,
+        "video": str(mp4_path),
+        "stream": stream,
+        "frames": n_frames,
+        "duration_s": round(dur_s, 3),
+        "num_cuts": num_cuts,
+        "shots": shots,
+        "motion": {
+            "flow_med_mean": round(float(flow_med_arr.mean()), 4),
+            "flow_p95_mean": round(flow_mean, 4),
+            "flow_p95_max": round(float(flow_p95_arr.max()), 4),
+            "flow_cv": round(flow_cv, 3),
+            "dead_windows_s": dead_windows,
+        },
+        "visual": {
+            "luma_p99_mean": round(mean_p99, 4),
+            "sharpness_mean": round(float(np.mean([r["sharp"] for r in rows])) if rows else 0.0, 2),
+            "black_frames": black_frames,
+        },
+        "sheet_beats": sheet_path,
+        "failures": failures,
+        "warnings": warnings,
+    }
+    if out_dir is not None:
+        (Path(out_dir) / "metrics.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
+    return report
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description="Quantitative motion, cut-rhythm & stream QA gate ($0.00 CPU).")
+    ap.add_argument("video", type=Path)
+    ap.add_argument("--out-dir", type=Path, default=None)
+    ap.add_argument("--require-audio", action="store_true")
+    ap.add_argument("--allow-single-shot", action="store_true")
+    args = ap.parse_args()
+    rep = evaluate_hero_video(
+        args.video,
+        out_dir=args.out_dir,
+        require_audio=args.require_audio,
+        require_multibeat=not args.allow_single_shot,
+    )
+    print(json.dumps(rep, indent=2))
+    return 0 if rep["verdict"] != "FAIL" else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

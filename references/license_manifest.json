@@ -92,6 +92,20 @@
       "spdx": "CC0-1.0",
       "commercial_ok": true,
       "url": "https://polyhaven.com/models"
+    },
+    {
+      "id": "remi-kailli/blender-procedural-animation-skill::measure_video.py",
+      "role": "Reference MIT Farneback optical-flow and HSV Bhattacharyya shot-cut measurement pattern adapted in scripts/tempo_gate.py",
+      "spdx": "MIT",
+      "commercial_ok": true,
+      "url": "https://github.com/remi-kailli/blender-procedural-animation-skill"
+    },
+    {
+      "id": "modal-labs/modal-examples::02_gpus/blender/blender_video.py",
+      "role": "Reference Apache-2.0 Modal bpy==4.5.0 GPU Cycles rendering pattern used in scripts/blender_worker.py",
+      "spdx": "Apache-2.0",
+      "commercial_ok": true,
+      "url": "https://github.com/modal-labs/modal-examples"
     }
   ]
 }
