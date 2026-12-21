@@ -218,6 +218,52 @@ def resolve_ttm_indices(shot: dict[str, Any]) -> tuple[int, int]:
     return tw, ts
 
 
+def build_ttm_latent_mask_np(
+    m_frames_01: Any,
+    t_lat: int,
+    h_lat: int,
+    w_lat: int,
+    *,
+    union_frame0: bool = True,
+    dilate_cells: int = 1,
+) -> Any:
+    """Build causal Wan-VAE latent mask (1,1,T_lat,H_lat,W_lat) with Frame-0 footprint union & halo dilation.
+
+    Unions `M_eff(t) = max(M_0, M_t)` so pixels vacated when a 3D object rotates or translates stay inside the
+    strong-clock region (repainted cleanly from the guide's clean background instead of ghosting Frame 0's silhouette).
+    """
+    import numpy as np
+    from PIL import Image
+
+    arr = np.clip(np.asarray(m_frames_01, dtype=np.float32), 0.0, 1.0)
+    if arr.ndim != 3 or arr.shape[0] < 1:
+        raise ValueError(f"Expected (F, H, W) mask array, got shape {arr.shape}")
+    n_f = arr.shape[0]
+
+    # Exact causal temporal alignment matching Wan-VAE (frame 0 -> t=0, groups of 4 -> t=1..T_lat-1)
+    blocks = [arr[0]]
+    for k_t in range(1, int(t_lat)):
+        f_a = 1 + (k_t - 1) * 4
+        f_b = min(n_f, f_a + 4)
+        blk = arr[f_a:f_b].max(axis=0) if f_a < n_f else arr[-1]
+        if union_frame0:
+            blk = np.maximum(blocks[0], blk)
+        blocks.append(blk)
+
+    out = np.zeros((int(t_lat), int(h_lat), int(w_lat)), dtype=np.float32)
+    for k_t, blk in enumerate(blocks):
+        im = Image.fromarray(np.clip(blk * 255.0, 0, 255).astype(np.uint8), mode="L")
+        rs = np.asarray(im.resize((int(w_lat), int(h_lat)), Image.Resampling.BILINEAR), dtype=np.float32) / 255.0
+        for _ in range(max(0, int(dilate_cells))):
+            pad = np.pad(rs, 1, mode="edge")
+            rs = np.maximum.reduce([
+                pad[dy : dy + int(h_lat), dx : dx + int(w_lat)]
+                for dy in range(3) for dx in range(3)
+            ])
+        out[k_t] = np.clip(rs, 0.0, 1.0)
+    return out[None, None, :, :, :]
+
+
 def resolve_conditioning_scale(shot: dict[str, Any]) -> float:
     mode = str(shot.get("mode") or "i2v_a14b").strip()
     if shot.get("conditioning_scale") is not None:
@@ -405,6 +451,8 @@ def shot_sha256(shot: dict[str, Any], asset_hashes: list[str]) -> str:
         "flow_shift": resolve_flow_shift(shot) if mode in ("i2v_a14b", "i2v_ttm") else 5.0,
         "tweak_index": tw,
         "tstrong_index": ts,
+        "ttm_union_frame0": bool(shot.get("ttm_union_frame0", True)) if mode == "i2v_ttm" else None,
+        "ttm_mask_dilate": int(shot.get("ttm_mask_dilate", 1)) if mode == "i2v_ttm" else None,
         "look": look,
         "look_preset": _get_look_preset(look),
         "exhibit_b_safe": resolve_exhibit_b_safe(shot),
@@ -751,19 +799,13 @@ def _run_batch_h100_impl(jobs: list[dict[str, Any]]) -> dict[str, Any]:
 
                     if j.get("mask_bytes"):
                         m_frames = _sample_video_frames(j["mask_bytes"], f"{j['key']}_mask", n_f, w, h, gray=True)
-                        m_np = (np.stack(m_frames, axis=0).astype(np.float32) / 255.0)
-                        m_t = torch.from_numpy(m_np).unsqueeze(0).unsqueeze(0).to(device="cuda", dtype=torch.float32)  # (1,1,F,H,W)
-                        # Exact causal temporal alignment matching Wan-VAE (frame 0 -> t=0, groups of 4 -> t=1..T_lat-1)
-                        m_blocks = [m_t[:, :, 0:1]]
-                        for k_t in range(1, t_lat):
-                            f_a = 1 + (k_t - 1) * 4
-                            f_b = min(n_f, f_a + 4)
-                            m_blocks.append(m_t[:, :, f_a:f_b].amax(dim=2, keepdim=True))
-                        m_cat = torch.cat(m_blocks, dim=2)
-                        mask_lat = F.interpolate(
-                            m_cat.squeeze(0), size=(h_lat, w_lat), mode="bilinear", align_corners=False
-                        ).unsqueeze(0).clamp_(0.0, 1.0)
-                        del m_t, m_cat
+                        m_np = np.stack(m_frames, axis=0).astype(np.float32) / 255.0
+                        mask_np = build_ttm_latent_mask_np(
+                            m_np, t_lat, h_lat, w_lat,
+                            union_frame0=bool(j.get("ttm_union_frame0", True)),
+                            dilate_cells=int(j.get("ttm_mask_dilate", 1)),
+                        )
+                        mask_lat = torch.from_numpy(mask_np).to(device="cuda", dtype=torch.float32)
                     else:
                         mask_lat = torch.ones((1, 1, t_lat, h_lat, w_lat), device="cuda", dtype=torch.float32)
 
@@ -1062,6 +1104,8 @@ def generate_plates(shots_json: Path, out_dir: Path, *, warm_cache: bool = False
             "flow_shift": resolve_flow_shift(s) if mode in ("i2v_a14b", "i2v_ttm") else 5.0,
             "tweak_index": tw_idx,
             "tstrong_index": ts_idx,
+            "ttm_union_frame0": bool(s.get("ttm_union_frame0", True)),
+            "ttm_mask_dilate": int(s.get("ttm_mask_dilate", 1)),
             "look": look,
             "look_preset": _get_look_preset(look),
             "role": str(s.get("role") or "framed_plate").strip(),

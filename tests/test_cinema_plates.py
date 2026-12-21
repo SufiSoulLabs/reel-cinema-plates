@@ -573,3 +573,21 @@ def test_v62_ttm_lora_presets_blender_npr_and_jcut_sync(tmp_path: Path, monkeypa
     assert out_edl.is_file() and asm["total_duration_s"] >= 1.35
     rep = evaluate_hero_video(out_edl, require_audio=False, require_multibeat=False)
     assert "sluggish_heads" in rep["motion"] and "flow_head_p99" in rep["shots"][0]
+
+    # 4. Ghost-free TTM latent mask (M_0 union M_t + latent dilation) prevents rotating/moving objects from doubling
+    from scripts.cinema_worker import build_ttm_latent_mask_np
+    m_seq = np.zeros((9, 64, 64), dtype=np.float32)
+    m_seq[0, 16:32, 8:24] = 1.0      # Frame 0 object on the left
+    m_seq[5:9, 16:32, 40:56] = 1.0   # Later latent block object moved to the right
+    m_union = build_ttm_latent_mask_np(m_seq, t_lat=3, h_lat=16, w_lat=16, union_frame0=True, dilate_cells=1)
+    m_nounion = build_ttm_latent_mask_np(m_seq, t_lat=3, h_lat=16, w_lat=16, union_frame0=False, dilate_cells=0)
+    assert m_union.shape == (1, 1, 3, 16, 16)
+    # At latent t=2, union_frame0=True MUST cover BOTH vacated Frame-0 footprint (left) AND new position (right)
+    assert float(m_union[0, 0, 2, 6, 3]) > 0.9 and float(m_union[0, 0, 2, 6, 12]) > 0.9
+    # Without union, vacated Frame-0 footprint stays 0.0 (causing ghosted double-image in Dual-Clock)
+    assert float(m_nounion[0, 0, 2, 6, 3]) == 0.0 and float(m_nounion[0, 0, 2, 6, 12]) > 0.9
+    # SHA-256 invalidates if TTM union or dilation changes
+    ttm_base = {"key": "t1", "mode": "i2v_ttm", "hero_image": "a.png", "guide_video_mp4": "g.mp4", "prompt": "lantern swings"}
+    assert shot_sha256(ttm_base, ["h1", "h2"]) != shot_sha256({**ttm_base, "ttm_union_frame0": False}, ["h1", "h2"])
+    assert shot_sha256(ttm_base, ["h1", "h2"]) != shot_sha256({**ttm_base, "ttm_mask_dilate": 0}, ["h1", "h2"])
+

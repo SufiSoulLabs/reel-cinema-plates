@@ -18,7 +18,7 @@ Produce **extraordinary, marvel-worthy** 5–10 second `1080×1920 @ 30fps CFR B
 ## Anti-AI-Slop Mandate (Read `HANDBOOK.md` Section 0 & 1 Before Directing)
 1. **Observable Physics Only:** Ban hollow buzzwords (`cinematic`, `masterpiece`, `8k`, `hyperrealistic`, `epic`, `stunning`) — checked by `lint_antislop_prompts()`. Name ONE primary light source + direction + what stays distinctly dark, material wear/history, lens, and physical cause-and-reaction. Keep rig homonyms (`crane`, `dolly`, `pan`) in JSON `camera_motion` only, never verbatim in text `prompt`.
 2. **Break Bilateral Symmetry:** Place subjects off-center (rule of thirds / asymmetric foreground silhouettes / negative space) on at least 2 of 3 beats — checked by `tempo_gate.py` `symmetry_diff_mean`.
-3. **Real-Place Grounding & Visual Restraint:** Anchor worlds in real architectural/geographic traditions and vary energy across beats instead of screaming floating spectacle on every frame.
+3. **Grounded Real-World Subjects & Visual Restraint:** Anchor worlds in real architectural/geographic traditions and use **immediately recognizable real-world physical objects** (lantern, ship's bell, iron semaphore, flip-clock, train window, lighthouse lens) — never abstract floating brass rings, mystical concentric gimbals, or unidentifiable sci-fi contraptions. Vary energy across beats instead of screaming spectacle on every frame.
 
 ## Industry-Standard 2-Stage Workflow (Mandatory)
 
@@ -29,7 +29,7 @@ Produce **extraordinary, marvel-worthy** 5–10 second `1080×1920 @ 30fps CFR B
 
 ### Stage 1 — 5-Way Parallel Cloud Render (~2–5 min total, 100% SHA-256 Cached)
 `scripts/hero_director.py` fans out all 5 lanes **concurrently** (`ThreadPoolExecutor(max_workers=5)` — splitting `base_hq` and `slowmo_fix` into independent H100 containers):
-- **`i2v_ttm` (NEW — Modal L4 Blender `mode="ttm_guide"` → H100 `Wan2.2-I2V-A14B` Dual-Clock Denoising, `Apache-2.0`, `0.00 GB` weights):** Bridges real 3D Blender physics + automatic Object-Index motion masks (`RCP_BLENDER["mark_ttm_mask"]`) directly into `Wan2.2-I2V-A14B` 720p handcrafted aesthetics with zero `mask=255` glossy CG drift.
+- **`i2v_ttm` (Modal L4 Blender `mode="ttm_guide"` → H100 `Wan2.2-I2V-A14B` Dual-Clock Denoising, `Apache-2.0`, `0.00 GB` weights):** Bridges real 3D Blender physics + automatic Object-Index motion masks (`RCP_BLENDER["mark_ttm_mask"]`) into `Wan2.2-I2V-A14B` 720p handcrafted aesthetics. Automatically unions Frame 0's footprint (`M_eff(t) = dilate(max(M_0, M_t))`) to prevent rotating-object ghosting; keep `ttm_guide` backgrounds cleanly erased under `M_0`.
 - **`i2v_a14b` (Modal H100):** `Wan2.2-I2V-A14B` with **`slowmo_fix`** (`Apache-2.0` 4-step LoRA, eliminates slow-motion drag + `MIT NAG 3.5`) OR **`base_hq`** (un-distilled 20-step `CFG=3.5` for flagship Newtonian physics) + resolution-aware `flow_shift` + smart beat frame sizing + MIT RIFE v4.26 30fps + SSOT GPU finish & micro-grain.
 - **`blender_native` (Modal L4, `scripts/blender_worker.py` — `bpy==4.5.0`, SHA-256 cached):** Cycles GPU (`OPTIX`/`CUDA`, Persistent Data, GPU OIDN, `AgX`) + opt-in `stylize` (`painterly` GPU Anisotropic Kuwahara, `graphic_ink` Sobel ink contours, `optical_caustics` MNEE) + `RCP_BLENDER` helpers (`link_light`, `enable_caustics`, `mark_ttm_mask`).
 - **`vace_depth_style` / `vace_matchcut` (Modal H100 VACE lane):** Dense architectural enclosure fly-throughs (never isolated primitives in a void) and 1-to-1 paint-locked portal bridges.
