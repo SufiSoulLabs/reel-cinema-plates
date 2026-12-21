@@ -123,9 +123,9 @@ def resolve_soundstage_cues_to_beats(
 
 
 def validate_hero_sequence(spec: dict[str, Any], *, strict_antislop: bool = False) -> list[str]:
-    """Validate a v6.3 hero_sequence.json manifest offline ($0.00) against CamPilot/FilMaster/exhibit-b/anti-slop rules."""
+    """Validate a v6.4 hero_sequence.json manifest offline ($0.00) against CamPilot/FilMaster/exhibit-b/anti-slop rules."""
     from scripts.cinema_optics import EXHIBIT_B_BANNED_LIGHT_EVENTS
-    from scripts.cinema_worker import ALLOWED_CAMERA_MOVE_PRESETS, ALLOWED_LOOKS, DEFAULT_LOOK
+    from scripts.cinema_worker import ALLOWED_LOOKS, DEFAULT_LOOK
     from scripts.soundstage import check_exhibit_b_audio_safety
 
     errors: list[str] = []
@@ -200,14 +200,6 @@ def validate_hero_sequence(spec: dict[str, Any], *, strict_antislop: bool = Fals
         if not str(b.get("action") or "").strip():
             errors.append(f"beats[{i}] ({key}): non-empty 'action' describing what changes on screen is required")
 
-        cm = b.get("camera_move")
-        if cm is not None:
-            cm_preset = str(cm.get("preset") if isinstance(cm, dict) else cm).strip()
-            if cm_preset not in ALLOWED_CAMERA_MOVE_PRESETS:
-                errors.append(
-                    f"beats[{i}] ({key}): invalid camera_move preset {cm_preset!r}; allowed={sorted(ALLOWED_CAMERA_MOVE_PRESETS)}"
-                )
-
         pair = (sz, mot)
         if prev_pair is not None and pair == prev_pair:
             errors.append(f"beats[{i}] ({key}): consecutive identical (shot_size, camera_motion)={pair}; vary framing or move")
@@ -220,10 +212,10 @@ def validate_hero_sequence(spec: dict[str, Any], *, strict_antislop: bool = Fals
         if eng == "blender_native" and not b.get("blender_script"):
             errors.append(f"beats[{i}] ({key}): engine='blender_native' requires 'blender_script'")
         if eng == "i2v_ttm" and not (
-            b.get("hero_image") and (b.get("guide_video_mp4") or b.get("blender_script") or b.get("camera_move"))
+            b.get("hero_image") and (b.get("guide_video_mp4") or b.get("blender_script"))
         ):
             errors.append(
-                f"beats[{i}] ({key}): engine='i2v_ttm' requires 'hero_image' and one of 'guide_video_mp4', 'blender_script', or 'camera_move'"
+                f"beats[{i}] ({key}): engine='i2v_ttm' requires 'hero_image' and a real 3D 'guide_video_mp4' or 'blender_script'"
             )
         if eng == "prebuilt_mp4" and not b.get("mp4"):
             errors.append(f"beats[{i}] ({key}): engine='prebuilt_mp4' requires 'mp4'")
@@ -597,18 +589,21 @@ def direct_hero_sequence(
             b_key = str(b["key"])
             script_p = _res(b["blender_script"])
             assert script_p is not None and script_p.is_file(), f"Missing blender_script: {script_p}"
-            n_f = int(b.get("frames") or max(24, int(round(float(b["duration_s"]) * 30.0)) + 6))
+            sr = str(b.get("speed_ramp") or "linear").strip()
+            bl_fps = int(b.get("fps") or (60 if sr in SLOWMO_SPEED_RAMPS else 30))
+            n_f = int(b.get("frames") or max(24, int(round(float(b["duration_s"]) * float(bl_fps))) + 6))
             mp4_p = out_dir / "beats" / f"{b_key}.mp4"
             assets_p = {ak: _res(av) for ak, av in (b.get("assets") or {}).items()}
             render_blender_beat(
                 script_p,
                 out_dir / "blender" / b_key,
                 num_frames=n_f,
+                fps=bl_fps,
                 samples=int(b.get("samples", 48)),
                 chunk_size=int(b.get("chunk_size", 24)),
                 look=look,
                 mode="beauty",
-                stylize=str(b.get("stylize") or "none"),
+                stylize=str(b.get("stylize") or "graphic_ink"),
                 assets_paths={k: v for k, v in assets_p.items() if v is not None},
                 out_mp4=mp4_p,
             )

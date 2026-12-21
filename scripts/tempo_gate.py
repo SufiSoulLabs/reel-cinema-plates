@@ -124,12 +124,13 @@ def _segment_shots(rows: list[dict[str, Any]], fps: float, cut_thr: float = 0.32
 
 
 def _write_beat_sheet(thumbs: list[np.ndarray], spans: list[tuple[str, int, int]], fps: float, out_png: Path) -> None:
+    """Render a 6-frame-per-beat (0%..100%) contact sheet so mid-beat silhouette or edge defects are impossible to miss."""
     if not thumbs or not spans:
         return
     th, tw = thumbs[0].shape[:2]
-    pad = 10
+    pad = 8
     hdr = 28
-    cols = 3
+    cols = 6
     rows_n = len(spans)
     canvas = Image.new("RGB", (pad + cols * (tw + pad), pad + rows_n * (th + hdr + pad)), (18, 20, 26))
     draw = ImageDraw.Draw(canvas)
@@ -137,17 +138,19 @@ def _write_beat_sheet(thumbs: list[np.ndarray], spans: list[tuple[str, int, int]
         font = ImageFont.truetype("/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf", 14)
     except OSError:
         font = ImageFont.load_default()
+    pcts = (0.0, 0.2, 0.4, 0.6, 0.8, 1.0)
     for r_i, (label, f0, f1) in enumerate(spans):
         f0 = max(0, min(len(thumbs) - 1, f0))
         f1 = max(f0, min(len(thumbs) - 1, f1))
-        fm = (f0 + f1) // 2
         y_top = pad + r_i * (th + hdr + pad)
         draw.text((pad, y_top + 4), f"{label} ({f0 / fps:.2f}s -> {f1 / fps:.2f}s)", fill=(230, 232, 236), font=font)
-        for c_i, (tag, fi) in enumerate((("START", f0), ("MID", fm), ("END", f1))):
+        for c_i, p in enumerate(pcts):
+            fi = int(round(f0 + (f1 - f0) * p))
             x0 = pad + c_i * (tw + pad)
             canvas.paste(Image.fromarray(thumbs[fi]), (x0, y_top + hdr))
-            draw.rectangle([x0, y_top + hdr, x0 + 62, y_top + hdr + 20], fill=(16, 18, 24))
-            draw.text((x0 + 4, y_top + hdr + 2), f"{tag}", fill=(242, 197, 107), font=font)
+            tag = f"{int(round(p * 100))}%"
+            draw.rectangle([x0, y_top + hdr, x0 + 48, y_top + hdr + 20], fill=(16, 18, 24))
+            draw.text((x0 + 4, y_top + hdr + 2), tag, fill=(242, 197, 107), font=font)
     out_png.parent.mkdir(parents=True, exist_ok=True)
     canvas.save(out_png)
 
@@ -159,7 +162,7 @@ def evaluate_hero_video(
     beat_boundaries_s: list[tuple[str, float, float]] | None = None,
     require_audio: bool = False,
     require_multibeat: bool = True,
-    work_w: int = 216,
+    work_w: int = 240,
     cut_thr: float = 0.32,
     dead_flow_thr: float = 0.012,
     min_p99_luma: float = 0.42,
@@ -297,6 +300,7 @@ def evaluate_hero_video(
 
     verdict = "FAIL" if failures else ("WARN" if warnings else "PASS")
     sheet_path: str | None = None
+    proxy_path: str | None = None
     if out_dir is not None:
         out_dir = Path(out_dir)
         out_dir.mkdir(parents=True, exist_ok=True)
@@ -307,6 +311,23 @@ def evaluate_hero_video(
         sp = out_dir / "sheet_beats.png"
         _write_beat_sheet(thumbs, spans, fps, sp)
         sheet_path = str(sp)
+        pp = out_dir / "review_proxy.mp4"
+        pw = min(w, 540)
+        ph = max(64, (int(round(pw * h / max(1, w))) // 2) * 2)
+        proxy_cmd = [
+            "ffmpeg", "-y", "-v", "error", "-i", str(mp4_path),
+            "-vf", f"scale={pw}:{ph}", "-c:v", "libx264", "-preset", "veryfast", "-crf", "22", "-pix_fmt", "yuv420p",
+        ]
+        if stream["has_audio"]:
+            proxy_cmd.extend(["-c:a", "aac", "-b:a", "96k"])
+        else:
+            proxy_cmd.append("-an")
+        proxy_cmd.extend(["-movflags", "+faststart", str(pp)])
+        try:
+            subprocess.run(proxy_cmd, check=True)
+            proxy_path = str(pp)
+        except Exception:
+            proxy_path = None
 
     report = {
         "verdict": verdict,
@@ -333,6 +354,7 @@ def evaluate_hero_video(
             "black_frames": black_frames,
         },
         "sheet_beats": sheet_path,
+        "review_proxy": proxy_path,
         "failures": failures,
         "warnings": warnings,
     }

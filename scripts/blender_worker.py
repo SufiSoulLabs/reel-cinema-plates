@@ -1,14 +1,14 @@
 #!/usr/bin/env python3
-"""Modal L4 Blender 4.5 GPU Render Farm (v6.2 — Cycles OptiX/CUDA + GPU NPR + Caustics + Light Linking + TTM Physics Export).
+"""Host-Agnostic Blender 4.5 GPU Render Studio (v6.4 — Modal L4 or Google Colab T4/L4 Cycles + Gouache/Ink NPR + 5-Rig Impossible Cameras).
 
-Follows Modal's official `bpy==4.5.0` container recipe upgraded with Blender Studio production settings:
+Follows Blender Studio production settings (`bpy==4.5.0`):
   - `scene.render.use_persistent_data = True` (keeps BVH + textures in GPU VRAM across chunked frames)
   - `use_adaptive_sampling = True` (`adaptive_threshold = 0.015`, `0.04` for fast 35% draft playblasts)
   - GPU `OPENIMAGEDENOISE` with `RGB_ALBEDO_NORMAL` passes (crisp detail at 32-64 spp, zero waxy blur)
   - `sample_clamp_indirect = 10.0` + OpenColorIO `AgX` (`AgX - Medium High Contrast`)
-  - Native Blender 4.5 GPU Compositor NPR stylization (`painterly` Anisotropic Kuwahara, `graphic_ink` Sobel contours, `optical_caustics` MNEE)
-  - `RCP_BLENDER` helpers injected into scene scripts (`link_light`, `enable_caustics`, `mark_ttm_mask`)
-  - `mode="ttm_guide"` dual-output (coarse 3D physics RGB + exact Object-Index motion mask MP4s) feeding ICLR 2026 `i2v_ttm`
+  - Hand-Painted Gouache & Ink NPR (`make_gouache_material`, `make_translucent_liquid_material`, Cycles `Freestyle` calligraphic ink + GPU Anisotropic Kuwahara + `optical_caustics` MNEE)
+  - 5 Composable Impossible-Camera Rigs (`rig_keyhole_portal`, `rig_pano_360_pan`, `rig_bullet_time_orbit`, `rig_dolly_zoom`, `rig_fpv_spline`)
+  - Dual-backend: runs on Modal L4 (`backend="modal"`) OR locally / Google Colab GPU (`backend="local"` / `--local`, zero Modal dependency!)
 """
 from __future__ import annotations
 
@@ -20,21 +20,28 @@ import time
 from pathlib import Path
 from typing import Any
 
-import modal
+try:
+    import modal  # type: ignore
+except ImportError:
+    modal = None  # Allows running blender_worker.py directly on Google Colab GPU or local bpy without Modal installed
 
 APP_NAME = "reel-cinema-blender"
 ALLOWED_BLENDER_MODES = frozenset({"beauty", "depth_canny", "ttm_guide"})
 ALLOWED_STYLIZE = frozenset({"none", "painterly", "graphic_ink", "optical_caustics"})
 
-app = modal.App(APP_NAME)
-blender_gpu_image = (
-    modal.Image.debian_slim(python_version="3.11")
-    .apt_install(
-        "xorg", "libxkbcommon0", "libgl1", "libxi6", "libxxf86vm1",
-        "libxfixes3", "libxrender1", "libsm6", "libxext6", "ffmpeg",
+if modal is not None:
+    app = modal.App(APP_NAME)
+    blender_gpu_image = (
+        modal.Image.debian_slim(python_version="3.11")
+        .apt_install(
+            "xorg", "libxkbcommon0", "libgl1", "libxi6", "libxxf86vm1",
+            "libxfixes3", "libxrender1", "libsm6", "libxext6", "ffmpeg",
+        )
+        .uv_pip_install("bpy==4.5.0", "Pillow>=10.4.0")
     )
-    .uv_pip_install("bpy==4.5.0", "Pillow>=10.4.0")
-)
+else:
+    app = None
+    blender_gpu_image = None
 
 
 def build_cycles_gpu_config(
@@ -282,10 +289,175 @@ def _make_rcp_blender_helpers(bpy_mod: Any) -> dict[str, Any]:
         _apply_rig_keyframes(cam_obj, kfs)
         return kfs
 
+    def make_gouache_material(
+        name: str,
+        base_color: tuple[float, float, float],
+        *,
+        accent_color: tuple[float, float, float] | None = None,
+        roughness: float = 0.90,
+        metallic: float = 0.0,
+        specular: float = 0.08,
+        brush_scale: float = 14.0,
+        brush_aniso: tuple[float, float, float] = (1.0, 3.8, 1.0),
+        bump_strength: float = 0.14,
+        emission_strength: float = 0.0,
+    ) -> Any:
+        """Build a matte hand-painted gouache & dry-oil Cycles shader that reads painted from all 360 deg angles."""
+        mat = bpy_mod.data.materials.new(name)
+        mat.use_nodes = True
+        nt = mat.node_tree
+        nt.nodes.clear()
+
+        out = nt.nodes.new("ShaderNodeOutputMaterial")
+        bsdf = nt.nodes.new("ShaderNodeBsdfPrincipled")
+        bsdf.inputs["Roughness"].default_value = float(roughness)
+        bsdf.inputs["Metallic"].default_value = float(metallic)
+        if "Specular IOR Level" in bsdf.inputs:
+            bsdf.inputs["Specular IOR Level"].default_value = float(specular)
+
+        tex_coord = nt.nodes.new("ShaderNodeTexCoord")
+        mapping = nt.nodes.new("ShaderNodeMapping")
+        mapping.inputs["Scale"].default_value = tuple(float(v) for v in brush_aniso)
+        nt.links.new(tex_coord.outputs["Object"], mapping.inputs["Vector"])
+
+        # Broad flat-bristle gouache wash variation + fine dry-brush pigment tooth
+        noise_broad = nt.nodes.new("ShaderNodeTexNoise")
+        noise_broad.inputs["Scale"].default_value = float(brush_scale)
+        noise_broad.inputs["Detail"].default_value = 6.0
+        noise_broad.inputs["Roughness"].default_value = 0.62
+        noise_broad.inputs["Distortion"].default_value = 0.35
+        nt.links.new(mapping.outputs["Vector"], noise_broad.inputs["Vector"])
+
+        vor = nt.nodes.new("ShaderNodeTexVoronoi")
+        vor.feature = "SMOOTH_F1"
+        vor.inputs["Scale"].default_value = float(brush_scale) * 1.65
+        nt.links.new(mapping.outputs["Vector"], vor.inputs["Vector"])
+
+        # Blend broad wash & voronoi brush patches -> base/accent pigment mix
+        r0, g0, b0 = (float(c) for c in base_color[:3])
+        if accent_color is None:
+            accent_color = (max(0.0, r0 * 0.72), max(0.0, g0 * 0.74), max(0.0, b0 * 0.78))
+        r1, g1, b1 = (float(c) for c in accent_color[:3])
+
+        mix_fac = nt.nodes.new("ShaderNodeMath")
+        mix_fac.operation = "MULTIPLY_ADD"
+        mix_fac.inputs[1].default_value = 0.65
+        nt.links.new(noise_broad.outputs["Fac"], mix_fac.inputs[0])
+        nt.links.new(vor.outputs["Distance"], mix_fac.inputs[2])
+
+        ramp = nt.nodes.new("ShaderNodeValToRGB")
+        ramp.color_ramp.elements[0].position = 0.25
+        ramp.color_ramp.elements[0].color = (r1, g1, b1, 1.0)
+        ramp.color_ramp.elements[1].position = 0.82
+        ramp.color_ramp.elements[1].color = (r0, g0, b0, 1.0)
+        nt.links.new(mix_fac.outputs["Value"], ramp.inputs["Fac"])
+        nt.links.new(ramp.outputs["Color"], bsdf.inputs["Base Color"])
+
+        # Subtle matte brush-ridge roughness variation & tactile paint bump
+        r_map = nt.nodes.new("ShaderNodeMapRange")
+        r_map.inputs["From Min"].default_value = 0.2
+        r_map.inputs["From Max"].default_value = 0.8
+        r_map.inputs["To Min"].default_value = max(0.08, float(roughness) - 0.08)
+        r_map.inputs["To Max"].default_value = min(0.99, float(roughness) + 0.06)
+        nt.links.new(noise_broad.outputs["Fac"], r_map.inputs["Value"])
+        nt.links.new(r_map.outputs["Result"], bsdf.inputs["Roughness"])
+
+        if bump_strength > 1e-4:
+            bump = nt.nodes.new("ShaderNodeBump")
+            bump.inputs["Strength"].default_value = float(bump_strength)
+            bump.inputs["Distance"].default_value = 0.008
+            nt.links.new(noise_broad.outputs["Fac"], bump.inputs["Height"])
+            nt.links.new(bump.outputs["Normal"], bsdf.inputs["Normal"])
+
+        if emission_strength > 1e-4 and "Emission Color" in bsdf.inputs:
+            bsdf.inputs["Emission Color"].default_value = (r0, g0, b0, 1.0)
+            bsdf.inputs["Emission Strength"].default_value = float(emission_strength)
+
+        nt.links.new(bsdf.outputs["BSDF"], out.inputs["Surface"])
+        return mat
+
+    def make_translucent_liquid_material(
+        name: str,
+        color: tuple[float, float, float] = (0.88, 0.42, 0.06),
+        *,
+        ior: float = 1.33,
+        roughness: float = 0.14,
+        transmission: float = 0.86,
+        warm_glow: float = 0.18,
+    ) -> Any:
+        """Build a luminous stylized translucent amber/tea/glass Cycles material with zero sterile chrome glare."""
+        mat = bpy_mod.data.materials.new(name)
+        mat.use_nodes = True
+        nt = mat.node_tree
+        nt.nodes.clear()
+        out = nt.nodes.new("ShaderNodeOutputMaterial")
+        bsdf = nt.nodes.new("ShaderNodeBsdfPrincipled")
+        r, g, b = (float(c) for c in color[:3])
+        bsdf.inputs["Base Color"].default_value = (r, g, b, 1.0)
+        bsdf.inputs["Roughness"].default_value = float(roughness)
+        bsdf.inputs["IOR"].default_value = float(ior)
+        if "Transmission Weight" in bsdf.inputs:
+            bsdf.inputs["Transmission Weight"].default_value = float(transmission)
+        if warm_glow > 1e-4 and "Emission Color" in bsdf.inputs:
+            bsdf.inputs["Emission Color"].default_value = (r, g * 0.9, b * 0.6, 1.0)
+            bsdf.inputs["Emission Strength"].default_value = float(warm_glow)
+        nt.links.new(bsdf.outputs["BSDF"], out.inputs["Surface"])
+        return mat
+
+    def configure_freestyle_ink(
+        *,
+        thickness: float = 1.6,
+        color: tuple[float, float, float] = (0.05, 0.06, 0.09),
+        crease_angle_deg: float = 132.0,
+        alpha: float = 0.82,
+    ) -> bool:
+        """Enable Cycles Freestyle hand-drawn calligraphic charcoal ink outlines on true 3D geometry."""
+        import math
+
+        sc = bpy_mod.context.scene
+        try:
+            sc.render.use_freestyle = True
+            sc.render.line_thickness_mode = "ABSOLUTE"
+            sc.render.line_thickness = float(thickness)
+            vl = sc.view_layers[0]
+            vl.use_freestyle = True
+            fs = vl.freestyle_settings
+            fs.crease_angle = math.radians(float(crease_angle_deg))
+            lset = fs.linesets[0] if len(fs.linesets) else fs.linesets.new("GraphicInk")
+            lset.select_silhouette = True
+            lset.select_border = True
+            lset.select_crease = True
+            lset.select_contour = True
+            lset.select_material_boundary = True
+            lset.select_edge_mark = True
+            ls = lset.linestyle
+            ls.color = tuple(float(c) for c in color[:3])
+            ls.alpha = float(alpha)
+            ls.thickness = float(thickness)
+            ls.caps = "ROUND"
+            if not any(m.type == "CALLIGRAPHY" for m in ls.thickness_modifiers):
+                cm = ls.thickness_modifiers.new(name="InkCalligraphy", type="CALLIGRAPHY")
+                cm.orientation = math.radians(45.0)
+                cm.min_thickness = max(0.5, float(thickness) * 0.45)
+                cm.max_thickness = float(thickness) * 1.45
+                cm.influence = 0.45
+            if not any(m.type == "NOISE" for m in ls.thickness_modifiers):
+                nm = ls.thickness_modifiers.new(name="HandJitter", type="NOISE")
+                nm.amplitude = max(0.25, float(thickness) * 0.30)
+                nm.period = 24.0
+                nm.influence = 0.35
+            return True
+        except Exception as exc:
+            print(f"[blender-npr] Freestyle ink unavailable ({exc}); using Sobel depth+normal fallback", flush=True)
+            return False
+
     return {
         "link_light": link_light,
         "enable_caustics": enable_caustics,
         "mark_ttm_mask": mark_ttm_mask,
+        "make_gouache_material": make_gouache_material,
+        "make_translucent_liquid_material": make_translucent_liquid_material,
+        "configure_freestyle_ink": configure_freestyle_ink,
         "rig_keyhole_portal": rig_keyhole_portal,
         "rig_pano_360_pan": rig_pano_360_pan,
         "rig_bullet_time_orbit": rig_bullet_time_orbit,
@@ -540,8 +712,15 @@ def _apply_cycles_config_in_bpy(bpy_mod: Any, cfg: dict[str, Any]) -> str:
         except Exception:
             continue
 
-    # Optional in-L4 Blender 4.5 GPU Compositor (NPR Anisotropic Kuwahara / Graphic-Ink Sobel / Optical Glow)
+    # Optional Blender 4.5 GPU Compositor (NPR Anisotropic Kuwahara / Graphic-Ink Freestyle+Sobel / Optical Glow)
     if cfg.get("use_compositor") and not scene.use_nodes:
+        sty = str(cfg.get("stylize") or "none")
+        freestyle_ok = False
+        if sty == "graphic_ink" and str(cfg.get("mode", "beauty")) == "beauty":
+            # Prefer real Cycles Freestyle calligraphic ink outlines on 3D silhouettes & creases (zero blurry halo)
+            helpers = _make_rcp_blender_helpers(bpy_mod)
+            freestyle_ok = bool(helpers["configure_freestyle_ink"](thickness=1.6, alpha=0.82))
+
         scene.use_nodes = True
         try:
             scene.render.compositor_device = "GPU"
@@ -551,24 +730,23 @@ def _apply_cycles_config_in_bpy(bpy_mod: Any, cfg: dict[str, Any]) -> str:
         nt.nodes.clear()
         rl = nt.nodes.new("CompositorNodeRLayers")
         cur_out = rl.outputs["Image"]
-        sty = str(cfg.get("stylize") or "none")
 
         if sty in ("painterly", "graphic_ink"):
             try:
                 kuw = nt.nodes.new("CompositorNodeKuwahara")
                 _configure_kuwahara_node(
                     kuw,
-                    size=3.0 if sty == "painterly" else 2.0,
+                    size=3.2 if sty == "painterly" else 2.6,
                     uniformity=4,
-                    sharpness=0.72,
-                    eccentricity=1.5,
+                    sharpness=0.78,
+                    eccentricity=1.6,
                 )
                 nt.links.new(cur_out, kuw.inputs["Image"])
                 cur_out = kuw.outputs["Image"]
             except Exception as exc:
                 print(f"[blender-npr] Kuwahara skipped gracefully ({exc})", flush=True)
 
-        if sty == "graphic_ink":
+        if sty == "graphic_ink" and not freestyle_ok:
             try:
                 vl = scene.view_layers[0]
                 vl.use_pass_normal = True
@@ -576,13 +754,13 @@ def _apply_cycles_config_in_bpy(bpy_mod: Any, cfg: dict[str, Any]) -> str:
                 flt.filter_type = "SOBEL"
                 bw = nt.nodes.new("CompositorNodeRGBToBW")
                 ramp = nt.nodes.new("CompositorNodeValToRGB")
-                ramp.color_ramp.elements[0].position = 0.20
+                ramp.color_ramp.elements[0].position = 0.18
                 ramp.color_ramp.elements[0].color = (1.0, 1.0, 1.0, 1.0)
-                ramp.color_ramp.elements[1].position = 0.65
-                ramp.color_ramp.elements[1].color = (0.14, 0.16, 0.22, 1.0)  # Warm charcoal-indigo ink contour
+                ramp.color_ramp.elements[1].position = 0.60
+                ramp.color_ramp.elements[1].color = (0.10, 0.12, 0.17, 1.0)  # Crisp Prussian-charcoal ink contour
                 mix = nt.nodes.new("CompositorNodeMixRGB")
                 mix.blend_type = "MULTIPLY"
-                mix.inputs["Fac"].default_value = 0.38
+                mix.inputs["Fac"].default_value = 0.50
                 nt.links.new(rl.outputs["Normal"], flt.inputs["Image"])
                 nt.links.new(flt.outputs["Image"], bw.inputs["Image"])
                 nt.links.new(bw.outputs["Val"], ramp.inputs["Fac"])
@@ -605,21 +783,13 @@ def _apply_cycles_config_in_bpy(bpy_mod: Any, cfg: dict[str, Any]) -> str:
     return active_backend
 
 
-@app.function(
-    image=blender_gpu_image,
-    gpu="L4",
-    timeout=900,
-    retries=0,
-    scaledown_window=2,
-    max_containers=10,
-)
-def render_blender_chunk(
+def _render_blender_chunk_impl(
     script_src: str,
     frames: list[int],
     assets: dict[str, bytes] | None = None,
     config: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """Build a procedural Blender 4.5 scene once on L4 GPU and render a chunk of frames with Persistent Data."""
+    """Host-agnostic Blender 4.5 Cycles GPU chunk renderer (works identically on Modal L4 OR Google Colab T4/L4)."""
     import bpy
 
     t0 = time.perf_counter()
@@ -706,7 +876,7 @@ def render_blender_chunk(
 
         elapsed = round(time.perf_counter() - t0, 2)
         print(
-            f"[blender-L4] rendered {len(frames)}f ({frames[0]}..{frames[-1]}) via {backend} "
+            f"[blender-gpu] rendered {len(frames)}f ({frames[0]}..{frames[-1]}) via {backend} "
             f"mode={mode} sty={cfg.get('stylize')} spp={cfg['samples']} res={cfg['resolution_x']}x{cfg['resolution_y']}@{cfg['resolution_percentage']}% in {elapsed}s",
             flush=True,
         )
@@ -720,13 +890,38 @@ def render_blender_chunk(
         }
 
 
+if app is not None:
+    @app.function(
+        image=blender_gpu_image,
+        gpu="L4",
+        timeout=900,
+        retries=0,
+        scaledown_window=2,
+        max_containers=10,
+    )
+    def render_blender_chunk(
+        script_src: str,
+        frames: list[int],
+        assets: dict[str, bytes] | None = None,
+        config: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        """Build a procedural Blender 4.5 scene once on Modal L4 GPU and render a chunk of frames."""
+        return _render_blender_chunk_impl(script_src, frames, assets, config)
+else:
+    render_blender_chunk = _render_blender_chunk_impl
+
+
 def _dispatch_chunks(
     script_src: str,
     frame_chunks: list[list[int]],
     assets: dict[str, bytes],
     cfg: dict[str, Any],
+    *,
+    backend: str = "modal",
 ) -> list[dict[str, Any]]:
-    """Use deployed `reel-cinema-blender` Modal app when available, falling back to ephemeral app.run()."""
+    """Render chunks via deployed Modal L4 farm (`backend='modal'`) or local/Colab GPU (`backend='local'`)."""
+    if str(backend).strip().lower() == "local" or modal is None:
+        return [_render_blender_chunk_impl(script_src, ch, assets, cfg) for ch in frame_chunks]
     args = [(script_src, ch, assets, cfg) for ch in frame_chunks]
     try:
         fn = modal.Function.from_name(APP_NAME, "render_blender_chunk")
@@ -752,7 +947,7 @@ def _blender_beat_sha256(
         "fps": int(fps),
         "cfg": cfg,
         "assets": {k: hashlib.sha256(v).hexdigest()[:16] for k, v in sorted(assets.items())},
-        "worker_ver": "v6.2",
+        "worker_ver": "v6.4",
     }
     return hashlib.sha256(json.dumps(payload, sort_keys=True).encode("utf-8")).hexdigest()
 
@@ -791,8 +986,9 @@ def render_blender_beat(
     assets_paths: dict[str, Path] | None = None,
     out_mp4: Path | None = None,
     out_mask_mp4: Path | None = None,
+    backend: str = "modal",
 ) -> dict[str, Any]:
-    """Render an animated Blender 4.5 beat across parallel Modal L4 GPUs into PNGs + optional CFR BT.709 MP4 (SHA-256 cached)."""
+    """Render an animated Blender 4.5 beat on Modal L4 or local/Colab GPU into PNGs + optional CFR BT.709 MP4 (SHA-256 cached)."""
     t0 = time.perf_counter()
     script_src = Path(script_path).read_text(encoding="utf-8")
     assets = {k: Path(v).read_bytes() for k, v in (assets_paths or {}).items() if Path(v).is_file()}
@@ -835,7 +1031,10 @@ def render_blender_beat(
     cs = max(1, int(chunk_size))
     chunks = [all_frames[i : i + cs] for i in range(0, len(all_frames), cs)]
 
-    results = _dispatch_chunks(script_src, chunks, assets, cfg)
+    if str(backend).strip().lower() == "local":
+        results = _dispatch_chunks(script_src, chunks, assets, cfg, backend="local")
+    else:
+        results = _dispatch_chunks(script_src, chunks, assets, cfg)
 
     saved: list[Path] = []
     saved_masks: list[Path] = []
@@ -882,31 +1081,38 @@ def render_blender_beat(
 
 
 def main() -> int:
-    ap = argparse.ArgumentParser(description="Render a Blender 4.5 beat on Modal L4 GPU farm (v6.2).")
+    ap = argparse.ArgumentParser(description="Render a Blender 4.5 beat on Modal L4 or local/Colab GPU (v6.4).")
     ap.add_argument("script", type=Path)
     ap.add_argument("--out-dir", type=Path, required=True)
     ap.add_argument("--out-mp4", type=Path, default=None)
     ap.add_argument("--out-mask-mp4", type=Path, default=None)
     ap.add_argument("--frames", type=int, default=75)
+    ap.add_argument("--fps", type=int, default=30)
+    ap.add_argument("--frame-list", type=str, default=None, help="Comma-separated 1-based frames (e.g. '1,24,48')")
     ap.add_argument("--samples", type=int, default=48)
     ap.add_argument("--chunk-size", type=int, default=24)
     ap.add_argument("--look", type=str, default="graphic_twilight")
     ap.add_argument("--mode", choices=["beauty", "depth_canny", "ttm_guide"], default="beauty")
-    ap.add_argument("--stylize", choices=["none", "painterly", "graphic_ink", "optical_caustics"], default="none")
+    ap.add_argument("--stylize", choices=["none", "painterly", "graphic_ink", "optical_caustics"], default="graphic_ink")
     ap.add_argument("--draft", action="store_true")
+    ap.add_argument("--local", action="store_true", help="Render directly on local/Colab GPU without Modal")
     args = ap.parse_args()
+    fl = [int(x.strip()) for x in args.frame_list.split(",") if x.strip()] if args.frame_list else None
     res = render_blender_beat(
         args.script,
         args.out_dir,
         num_frames=args.frames,
+        fps=args.fps,
         samples=args.samples,
         chunk_size=args.chunk_size,
         look=args.look,
         mode=args.mode,
         stylize=args.stylize,
         draft=args.draft,
+        frame_list=fl,
         out_mp4=args.out_mp4,
         out_mask_mp4=args.out_mask_mp4,
+        backend="local" if args.local else "modal",
     )
     print(json.dumps(res, indent=2))
     return 0

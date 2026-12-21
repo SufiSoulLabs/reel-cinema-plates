@@ -592,16 +592,10 @@ def test_v62_ttm_lora_presets_blender_npr_and_jcut_sync(tmp_path: Path, monkeypa
     assert shot_sha256(ttm_base, ["h1", "h2"]) != shot_sha256({**ttm_base, "ttm_mask_dilate": 0}, ["h1", "h2"])
 
 
-def test_v63_impossible_camera_rigs_depth_warp_speed_ramps_and_transitions(tmp_path: Path, monkeypatch) -> None:
+def test_v64_true_3d_rigs_gouache_npr_speed_ramps_and_6f_review_gate(tmp_path: Path, monkeypatch) -> None:
     import math
-    from scripts.blender_worker import ALLOWED_CAMERA_RIGS, compute_camera_rig_keyframes
-    from scripts.cinema_worker import (
-        ALLOWED_CAMERA_MOVE_PRESETS,
-        DEPTH_ANYTHING_V2_SMALL_ID,
-        shot_sha256,
-        validate_shots,
-        warp_image_camera_trajectory_np,
-    )
+    from scripts.blender_worker import ALLOWED_CAMERA_RIGS, _make_rcp_blender_helpers, compute_camera_rig_keyframes
+    from scripts.cinema_worker import shot_sha256, validate_shots
     from scripts.hero_director import (
         ALLOWED_SPEED_RAMPS,
         OPTICAL_BRIDGE_TRANSITIONS,
@@ -613,62 +607,49 @@ def test_v63_impossible_camera_rigs_depth_warp_speed_ramps_and_transitions(tmp_p
         validate_hero_sequence,
     )
 
-    # 0. License manifest includes Apache-2.0 Depth-Anything-V2-Small-hf (13/13 commercial-clean)
+    # 0. Fake 2.5D Depth-Anything purged cleanly -> back to lean 12/12 commercial-clean SPDX manifest
     mf = json.loads((ROOT / "references" / "license_manifest.json").read_text(encoding="utf-8"))
-    assert DEPTH_ANYTHING_V2_SMALL_ID in {e["id"] for e in mf["models"]}
-    assert len(mf["models"]) >= 13
+    ids = {e["id"] for e in mf["models"]}
+    assert "depth-anything/Depth-Anything-V2-Small-hf" not in ids and len(mf["models"]) == 12
+    assert any("guide_video_mp4" in e for e in validate_shots([{"key": "t0", "mode": "i2v_ttm", "hero_image": "a.png", "prompt": "x"}]))
+    base_ttm = {"key": "t1", "mode": "i2v_ttm", "hero_image": "a.png", "guide_video_mp4": "g.mp4", "prompt": "keyhole"}
+    assert validate_shots([base_ttm]) == []
+    assert shot_sha256(base_ttm, ["h1"]) != shot_sha256({**base_ttm, "out_fps": 60}, ["h1"])
 
-    # 1. Gold Pillar 1: Official TTM 6-DoF Depth-Warp + |grad z| discontinuity masking + SHA-256 invalidation
-    assert len(ALLOWED_CAMERA_MOVE_PRESETS) == 9
-    h, w = 96, 64
-    img = np.full((h, w, 3), (30, 50, 90), dtype=np.uint8)
-    img[24:72, 16:48] = (230, 170, 70)  # foreground painted object
-    disp = np.full((h, w), 0.15, dtype=np.float32)
-    disp[24:72, 16:48] = 0.85           # sharp foreground/background depth step
-    for preset in ("dolly_zoom", "bullet_arc_right", "gods_eye_drop"):
-        frs, masks = warp_image_camera_trajectory_np(img, disp, 9, preset=preset, strength=1.1, edge_grad_thresh=0.045)
-        assert len(frs) == 9 and frs[0].shape == (h, w, 3) and masks.shape == (9, h, w)
-        assert float(masks[0].mean()) > 0.70  # Frame 0 mostly observed
-        assert float(masks[-1].min()) == 0.0 and float(masks[-1].max()) == 1.0  # Has both disoccluded holes (0) & observed pixels (1)
+    # 1. Blender 4.5 True-3D Gouache/Liquid/Freestyle NPR helpers + 5-Rig Pure-Python Math Invariants
+    helpers = _make_rcp_blender_helpers(None)
+    for req_h in (
+        "make_gouache_material", "make_translucent_liquid_material", "configure_freestyle_ink",
+        "rig_keyhole_portal", "rig_pano_360_pan", "rig_bullet_time_orbit", "rig_dolly_zoom", "rig_fpv_spline",
+    ):
+        assert req_h in helpers and callable(helpers[req_h])
 
-    cm_shot = {"key": "cam1", "mode": "i2v_ttm", "hero_image": "a.png", "camera_move": {"preset": "bullet_arc_right", "strength": 1.15}, "prompt": "teacup splash"}
-    assert validate_shots([cm_shot]) == []
-    assert any("camera_move" in e for e in validate_shots([{**cm_shot, "camera_move": {"preset": "teleport_9000"}}]))
-    assert shot_sha256(cm_shot, ["h1"]) != shot_sha256({**cm_shot, "camera_move": {"preset": "dolly_zoom", "strength": 1.15}}, ["h1"])
-    assert shot_sha256(cm_shot, ["h1"]) != shot_sha256({**cm_shot, "out_fps": 60}, ["h1"])
-
-    # 2. Gold Pillar 2: Blender 4.5 5-Rig Pure-Python Math Invariants
     assert ALLOWED_CAMERA_RIGS == frozenset({"keyhole_portal", "pano_360_pan", "bullet_time_orbit", "dolly_zoom", "fpv_spline"})
 
-    # 2a. Vertigo Dolly-Zoom preserves exact lens / dist == const invariant across every frame
+    # 1a. Vertigo Dolly-Zoom preserves exact lens / dist == const invariant across every frame
     dz = compute_camera_rig_keyframes("dolly_zoom", 25, target=(0.0, 0.0, 1.0), dist_start=2.2, dist_end=6.6, lens_start_mm=24.0)
-    assert len(dz) == 25
-    ratios = []
-    for k in dz:
-        dx, dy, dz_v = k["loc"][0], k["loc"][1], k["loc"][2] - 1.0
-        dist = math.sqrt(dx * dx + dy * dy + dz_v * dz_v)
-        ratios.append(k["lens_mm"] / dist)
-    assert max(ratios) - min(ratios) < 1e-4, f"Dolly-zoom invariant violated: {ratios[:3]}..{ratios[-3:]}"
+    ratios = [k["lens_mm"] / math.sqrt(k["loc"][0] ** 2 + k["loc"][1] ** 2 + (k["loc"][2] - 1.0) ** 2) for k in dz]
+    assert max(ratios) - min(ratios) < 1e-4
 
-    # 2b. 360-degree panoramic sweep wraps exact 360 deg (2*pi rad)
+    # 1b. 360-degree panoramic sweep wraps exact 360 deg (2*pi rad)
     p360 = compute_camera_rig_keyframes("pano_360_pan", 31, yaw_deg=360.0)
     assert abs((p360[-1]["euler_xyz"][2] - p360[0]["euler_xyz"][2]) - 2.0 * math.pi) < 1e-4
 
-    # 2c. Keyhole portal surges monotonically through portal_y=0.0 from negative Y to positive Y
+    # 1c. Keyhole portal surges monotonically through portal_y=0.0 from negative Y to positive Y
     kh = compute_camera_rig_keyframes("keyhole_portal", 25, start_y=-2.4, end_y=2.2, portal_y=0.0)
     assert kh[0]["loc"][1] < -2.0 and kh[-1]["loc"][1] > 2.0
     assert all(kh[i]["loc"][1] <= kh[i + 1]["loc"][1] + 1e-6 for i in range(len(kh) - 1))
 
-    # 2d. Bullet-time orbit traces constant radius around target
+    # 1d. Bullet-time orbit traces constant radius around target
     bt = compute_camera_rig_keyframes("bullet_time_orbit", 25, target=(0.0, 0.0, 1.0), radius=3.0, start_deg=0.0, end_deg=360.0)
     radii = [math.hypot(k["loc"][0], k["loc"][1]) for k in bt]
     assert max(radii) - min(radii) < 1e-4 and abs(radii[0] - 3.0) < 1e-4
 
-    # 2e. FPV spline exhibits non-zero banking roll on curved path
+    # 1e. FPV spline exhibits non-zero banking roll on curved path
     fpv = compute_camera_rig_keyframes("fpv_spline", 25, bank_strength=0.45)
     assert max(abs(k["roll_rad"]) for k in fpv) > 0.05
 
-    # 3. Gold Pillar 3: 14 Patterns, Speed Ramps, Auto-60fps RIFE, Per-Beat Parallel HQ, 4-Frame Optical Bridges
+    # 2. 14 Patterns, Speed Ramps, Auto-60fps Blender & RIFE, 4-Frame Optical Bridges, and 6-Frame/Beat Review Gate
     pats = load_cinematography_patterns()
     assert len(pats) >= 14
     for p_name in ("bullet_time_freeze_orbit", "keyhole_portal_plunge", "panoramic_360_whip_sweep", "vertigo_dolly_reveal", "fpv_needle_thread"):
@@ -678,13 +659,9 @@ def test_v63_impossible_camera_rigs_depth_warp_speed_ramps_and_transitions(tmp_p
         ts = sample_speed_ramp_times(ramp, 60, 2.0)
         assert len(ts) == 60 and ts[0] == 0.0 and abs(ts[-1] - 2.0) < 1e-5
         assert all(ts[i] <= ts[i + 1] + 1e-6 for i in range(len(ts) - 1))
-    # bullet_freeze MUST move much slower in the middle than at the edges
     bf = sample_speed_ramp_times("bullet_freeze", 61, 2.0)
-    edge_step = bf[2] - bf[0]
-    mid_step = bf[31] - bf[29]
-    assert mid_step < edge_step * 0.45, f"Expected deep mid-beat slow-mo in bullet_freeze: mid={mid_step}, edge={edge_step}"
+    assert (bf[31] - bf[29]) < (bf[2] - bf[0]) * 0.45
 
-    # Optical bridges modify only edge frames (2 head or 2 tail) and preserve interior frames identically
     test_seq = np.zeros((10, 64, 48, 3), dtype=np.uint8)
     test_seq[:, 16:48, 12:36] = 220
     for tr in OPTICAL_BRIDGE_TRANSITIONS:
@@ -693,82 +670,63 @@ def test_v63_impossible_camera_rigs_depth_warp_speed_ramps_and_transitions(tmp_p
         assert not np.array_equal(bh[0], test_seq[0]) and np.array_equal(bh[5], test_seq[5])
         assert not np.array_equal(bt_arr[-1], test_seq[-1]) and np.array_equal(bt_arr[4], test_seq[4])
 
-    # End-to-end validation + direct_hero_sequence auto-60fps RIFE + per-beat parallel base_hq + ramped/bridged assembly
-    kf1 = tmp_path / "k1.png"
-    kf2 = tmp_path / "k2.png"
-    Image.new("RGB", (64, 64), (20, 45, 85)).save(kf1)
-    Image.new("RGB", (64, 64), (190, 120, 40)).save(kf2)
+    # End-to-end validation + auto-60fps slow-mo on blender_native + 6-frame/beat sheet & review_proxy.mp4
+    sc_b1 = tmp_path / "b1.py"
+    sc_b2 = tmp_path / "b2.py"
+    sc_b1.write_text("# mock 3d teacup", encoding="utf-8")
+    sc_b2.write_text("# mock 3d window", encoding="utf-8")
 
-    seq_v63 = {
-        "title": "v63_gold_test",
+    seq_v64 = {
+        "title": "v64_true3d_test",
         "pattern": "bullet_time_freeze_orbit",
         "look": "graphic_twilight",
         "beats": [
             {
                 "key": "b1_bullet", "shot_size": "MS", "camera_angle": "eye_level", "camera_motion": "bullet_orbit",
-                "focal_mm": 35, "engine": "i2v_ttm", "lora_preset": "base_hq", "hero_image": str(kf1),
-                "camera_move": {"preset": "bullet_arc_right", "strength": 1.15},
-                "speed_ramp": "bullet_freeze", "duration_s": 1.5,
-                "action": "Porcelain teacup amber splash hangs mid-air as camera orbits right",
-                "prompt": "Porcelain teacup tipped over dark walnut desk, amber tea arc suspended under warm green banker lamp",
+                "focal_mm": 35, "engine": "blender_native", "blender_script": str(sc_b1),
+                "speed_ramp": "bullet_freeze", "duration_s": 1.2,
+                "action": "Camera orbits 110 degrees around real 3D porcelain teacup and frozen amber splash",
             },
             {
                 "key": "b2_vertigo", "shot_size": "WS", "camera_angle": "low_angle", "camera_motion": "dolly_zoom",
-                "focal_mm": 24, "engine": "i2v_ttm", "lora_preset": "base_hq", "hero_image": str(kf2),
-                "camera_move": {"preset": "dolly_zoom", "strength": 1.15},
-                "speed_ramp": "whip_accel", "transition_in": "zoom_punch", "duration_s": 1.4,
-                "action": "Arched window frame holds steady while twilight harbor bridge stretches back",
-                "prompt": "Rain-streaked arched dark wooden window overlooking lit iron harbor bridge against Prussian twilight",
+                "focal_mm": 24, "engine": "blender_native", "blender_script": str(sc_b2),
+                "transition_in": "zoom_punch", "duration_s": 1.2,
+                "action": "Real 3D arched window holds steady while twilight iron harbor bridge looms behind",
             },
         ],
     }
-    assert validate_hero_sequence(seq_v63, strict_antislop=True) == []
-    manifest_p = tmp_path / "v63_seq.json"
-    manifest_p.write_text(json.dumps(seq_v63), encoding="utf-8")
+    assert validate_hero_sequence(seq_v64, strict_antislop=True) == []
+    manifest_p = tmp_path / "v64_seq.json"
+    manifest_p.write_text(json.dumps(seq_v64), encoding="utf-8")
 
-    captured_shots: list[dict] = []
+    bl_fps_seen: dict[str, int] = {}
 
-    def _fake_gen_v63(shots_json: Path, out_dir: Path, *, warm_cache: bool = False):
-        data = json.loads(shots_json.read_text(encoding="utf-8"))
-        out_dir.mkdir(parents=True, exist_ok=True)
-        for s in data["shots"]:
-            captured_shots.append(s)
-            fps_out = int(s.get("out_fps") or 30)
-            n_fr = fps_out * 2
-            col = (210, 150, 70) if s["key"] == "b1_bullet" else (40, 110, 160)
-            frs = []
-            for fi in range(n_fr):
-                fr = np.full((128, 72, 3), col, dtype=np.uint8)
-                x0 = 8 + (fi * 2) % 40
-                fr[20:90, x0 : x0 + 18] = (240, 240, 230)
-                frs.append(fr)
-            _make_synthetic_mp4(out_dir / f"{s['key']}.mp4", w=72, h=128, fps=fps_out, frames=frs)
-        return {"status": "OK", "generated": [s["key"] for s in data["shots"]], "cached": []}
+    def _fake_bl_beat(script_path, out_dir, *, fps=30, out_mp4=None, **kw):
+        key = Path(out_mp4).stem
+        bl_fps_seen[key] = int(fps)
+        n_fr = int(fps) * 2
+        col = (210, 150, 70) if key == "b1_bullet" else (40, 110, 160)
+        frs = []
+        for fi in range(n_fr):
+            fr = np.full((128, 72, 3), col, dtype=np.uint8)
+            x0 = 8 + (fi * 2) % 40
+            fr[20:90, x0 : x0 + 18] = (240, 240, 230)
+            frs.append(fr)
+        _make_synthetic_mp4(Path(out_mp4), w=72, h=128, fps=int(fps), frames=frs)
+        return {"status": "OK", "out_mp4": str(out_mp4)}
 
-    import scripts.cinema_worker as cw
-    monkeypatch.setattr(cw, "generate_plates", _fake_gen_v63)
+    import scripts.blender_worker as bw
+    monkeypatch.setattr(bw, "render_blender_beat", _fake_bl_beat)
 
-    res = direct_hero_sequence(manifest_p, tmp_path / "v63_out", run_qa=False)
+    res = direct_hero_sequence(manifest_p, tmp_path / "v64_out", run_qa=True)
     assert res["status"] == "OK" and Path(res["out_mp4"]).is_file()
-    by_k = {s["key"]: s for s in captured_shots}
-    # Gold Upgrade #2: bullet_freeze automatically requested 60fps RIFE; whip_accel stayed default 30fps
-    assert by_k["b1_bullet"].get("out_fps") == 60
-    assert by_k["b2_vertigo"].get("out_fps") in (None, 30)
-    # edl.json persisted speed_ramp & transition_in for lossless --reassemble
-    edl_saved = json.loads(Path(res["edl_path"]).read_text(encoding="utf-8"))["edl"]
-    assert edl_saved[0]["speed_ramp"] == "bullet_freeze" and edl_saved[1]["transition_in"] == "zoom_punch"
+    assert bl_fps_seen["b1_bullet"] == 60 and bl_fps_seen["b2_vertigo"] == 30
+    qa = res["qa"]
+    assert Path(qa["sheet_beats"]).is_file()
+    assert qa.get("review_proxy") and Path(qa["review_proxy"]).is_file()
+    # Confirm upgraded 6-column beat contact sheet width (>= 6 tiles wide)
+    sw, _sh = Image.open(qa["sheet_beats"]).size
+    assert sw >= 6 * 72
 
-    # Assemble standalone whip_pan_right + impact_slowmo to confirm 30fps CFR BT.709 output
-    whip_out = tmp_path / "whip_test.mp4"
-    asm_w = assemble_edl(
-        [
-            {"key": "a", "mp4": edl_saved[0]["mp4"], "duration_s": 1.0, "speed_ramp": "impact_slowmo"},
-            {"key": "b", "mp4": edl_saved[1]["mp4"], "duration_s": 1.0, "transition_in": "whip_pan_right"},
-        ],
-        whip_out,
-        width=72,
-        height=128,
-    )
-    assert whip_out.is_file() and asm_w["total_duration_s"] >= 1.95
 
 

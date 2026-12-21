@@ -85,13 +85,6 @@
       "spdx": "Apache-2.0",
       "commercial_ok": true,
       "url": "https://huggingface.co/rzgar/Wan2.2_I2V_LightX2V_Slow-Mo_Fix"
-    },
-    {
-      "id": "depth-anything/Depth-Anything-V2-Small-hf",
-      "role": "99 MB monocular depth estimator driving ICLR 2026 TTM 6-DoF single-image camera warps (Dolly Zoom, Bullet Arc, Crash Zoom, FPV Roll)",
-      "spdx": "Apache-2.0",
-      "commercial_ok": true,
-      "url": "https://huggingface.co/depth-anything/Depth-Anything-V2-Small-hf"
     }
   ]
 }
