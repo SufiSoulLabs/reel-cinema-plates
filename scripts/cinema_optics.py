@@ -532,6 +532,168 @@ ART_PRINT_PALETTES: dict[str, dict[str, object]] = {
         "sat_scale": 1.05,
         "white_scale": 0.980,
     },
+    "persian_muqarnas_tilework": {
+        "anchor_image": "references/taste_anchors/persian_muqarnas_tilework.jpg",
+        "dominant_wall": (0.065, 0.165, 0.365),     # Deep glazed cobalt lapis tile
+        "secondary_arch": (0.125, 0.485, 0.505),    # Radiant glazed Persian turquoise
+        "wood_dark": (0.045, 0.105, 0.245),         # Shadowed cobalt vault niche
+        "wood_lit": (0.845, 0.645, 0.245),          # Sunlit burnished gold tile facet
+        "ceramic_body": (0.915, 0.875, 0.765),      # Warm cream mortar & glazed ivory
+        "ceramic_trim": (0.105, 0.445, 0.485),      # Crisp turquoise tessellation trim
+        "accent_hero": (0.925, 0.725, 0.225),       # Sunlit gold-leaf honeycomb crest
+        "liquid_body": (0.085, 0.365, 0.485),       # Luminous glazed turquoise-cobalt
+        "liquid_rim": (1.000, 0.885, 0.485),        # Warm diagonal sunbeam highlight
+        "book_spines": [
+            (0.065, 0.175, 0.385),  # Lapis cobalt
+            (0.125, 0.495, 0.515),  # Persian turquoise
+            (0.865, 0.665, 0.225),  # Burnished gold
+            (0.845, 0.785, 0.665),  # Warm sandstone
+            (0.145, 0.325, 0.425),  # Glazed teal
+        ],
+        "key_light": (1.00, 0.86, 0.54),
+        "shadow_tint": (0.09, 0.18, 0.36),
+        "sky_zenith": (0.055, 0.145, 0.345),
+        "sky_horizon": (0.865, 0.725, 0.485),
+        "ink_color": (0.012, 0.022, 0.048),
+        "shadow_floor_srgb": (0.012, 0.020, 0.040),
+        "sat_scale": 1.05,
+        "white_scale": 0.980,
+    },
+    "backlit_alabaster": {
+        "anchor_image": "references/taste_anchors/backlit_alabaster.jpg",
+        "dominant_wall": (0.885, 0.785, 0.625),     # Warm sunlit carved travertine-alabaster
+        "secondary_arch": (0.145, 0.405, 0.725),    # Vivid saturated cerulean sky aperture
+        "wood_dark": (0.445, 0.315, 0.185),         # Warm translucent honey-veined shadow
+        "wood_lit": (0.965, 0.725, 0.325),          # Glowing backlit honey-amber alabaster
+        "ceramic_body": (0.955, 0.915, 0.825),      # Luminous cream alabaster
+        "ceramic_trim": (0.825, 0.565, 0.225),      # Veined amber-gold stone rib
+        "accent_hero": (0.985, 0.685, 0.245),       # Radiant backlit honey stone glow
+        "liquid_body": (0.925, 0.625, 0.215),       # Translucent warm honey light
+        "liquid_rim": (1.000, 0.945, 0.765),        # Pure ivory sunlit stone edge
+        "book_spines": [
+            (0.925, 0.705, 0.325),  # Backlit honey
+            (0.885, 0.825, 0.705),  # Cream alabaster
+            (0.145, 0.415, 0.745),  # Cerulean sky
+            (0.645, 0.465, 0.265),  # Warm ochre vein
+            (0.955, 0.885, 0.765),  # Ivory stone
+        ],
+        "key_light": (1.00, 0.86, 0.56),
+        "shadow_tint": (0.36, 0.32, 0.30),
+        "sky_zenith": (0.115, 0.345, 0.685),
+        "sky_horizon": (0.445, 0.645, 0.885),
+        "ink_color": (0.045, 0.032, 0.020),
+        "shadow_floor_srgb": (0.026, 0.020, 0.016),
+        "sat_scale": 1.04,
+        "white_scale": 0.985,
+    },
+    "tiffany_artnouveau_glass": {
+        "anchor_image": "references/taste_anchors/tiffany_artnouveau_glass.jpg",
+        "dominant_wall": (0.145, 0.345, 0.285),     # Patinated Art Nouveau emerald ironwork
+        "secondary_arch": (0.165, 0.645, 0.605),    # Opalescent Tiffany peacock-teal glass
+        "wood_dark": (0.075, 0.185, 0.155),         # Deep verdigris wrought iron
+        "wood_lit": (0.925, 0.765, 0.385),          # Warm backlit amber Tiffany glass
+        "ceramic_body": (0.935, 0.905, 0.825),      # Polished sunlit pale marble
+        "ceramic_trim": (0.565, 0.345, 0.685),      # Luminous opalescent amethyst-violet glass
+        "accent_hero": (0.185, 0.725, 0.645),       # Radiant peacock-turquoise glass pool
+        "liquid_body": (0.225, 0.685, 0.625),       # Glowing opalescent teal reflection
+        "liquid_rim": (1.000, 0.865, 0.485),        # Warm golden leaded-glass glint
+        "book_spines": [
+            (0.165, 0.645, 0.605),  # Peacock teal
+            (0.925, 0.745, 0.345),  # Opalescent amber
+            (0.565, 0.345, 0.685),  # Amethyst violet
+            (0.145, 0.365, 0.285),  # Verdigris iron
+            (0.885, 0.845, 0.745),  # Pale marble
+        ],
+        "key_light": (1.00, 0.92, 0.74),
+        "shadow_tint": (0.14, 0.26, 0.24),
+        "sky_zenith": (0.185, 0.545, 0.565),
+        "sky_horizon": (0.945, 0.845, 0.585),
+        "ink_color": (0.012, 0.026, 0.022),
+        "shadow_floor_srgb": (0.014, 0.024, 0.022),
+        "sat_scale": 1.05,
+        "white_scale": 0.985,
+    },
+    "andalusian_lattice_pool": {
+        "anchor_image": "references/taste_anchors/andalusian_lattice_pool.jpg",
+        "dominant_wall": (0.865, 0.805, 0.705),     # Finely carved warm ivory stucco lace
+        "secondary_arch": (0.125, 0.425, 0.425),    # Deep luminous turquoise mosaic pool
+        "wood_dark": (0.265, 0.195, 0.145),         # Carved cedar ceiling & warm terracotta
+        "wood_lit": (0.945, 0.845, 0.645),          # Lace-filtered warm golden sunlight
+        "ceramic_body": (0.935, 0.895, 0.815),      # Sunlit marble column ivory
+        "ceramic_trim": (0.145, 0.385, 0.385),      # Glazed zellige teal tile
+        "accent_hero": (0.165, 0.505, 0.485),       # Shimmering sunlit turquoise pool
+        "liquid_body": (0.145, 0.465, 0.455),       # Tranquil turquoise reflecting water
+        "liquid_rim": (1.000, 0.925, 0.745),        # Crisp sun-dappled lattice highlight
+        "book_spines": [
+            (0.145, 0.445, 0.445),  # Pool turquoise
+            (0.865, 0.805, 0.705),  # Carved ivory stucco
+            (0.625, 0.405, 0.285),  # Courtyard terracotta
+            (0.185, 0.345, 0.205),  # Citrus leaf green
+            (0.925, 0.785, 0.485),  # Sunlit lace gold
+        ],
+        "key_light": (1.00, 0.90, 0.68),
+        "shadow_tint": (0.18, 0.26, 0.30),
+        "sky_zenith": (0.285, 0.505, 0.745),
+        "sky_horizon": (0.925, 0.885, 0.785),
+        "ink_color": (0.032, 0.025, 0.020),
+        "shadow_floor_srgb": (0.020, 0.022, 0.024),
+        "sat_scale": 1.04,
+        "white_scale": 0.985,
+    },
+    "celadon_porcelain_mist": {
+        "anchor_image": "references/taste_anchors/celadon_porcelain_mist.jpg",
+        "dominant_wall": (0.645, 0.745, 0.685),     # Translucent pale-jade celadon glaze
+        "secondary_arch": (0.525, 0.645, 0.605),    # Soft carved celadon filigree shadow
+        "wood_dark": (0.245, 0.325, 0.305),         # Deep misty jade-slate water reflection
+        "wood_lit": (0.985, 0.825, 0.565),          # Warm backlit peach-gold sunrise glow
+        "ceramic_body": (0.785, 0.845, 0.795),      # Paper-thin celadon porcelain white-jade
+        "ceramic_trim": (0.445, 0.585, 0.545),      # Delicate celadon rib
+        "accent_hero": (1.000, 0.765, 0.425),       # Glowing peach-amber sunrise orb
+        "liquid_body": (0.625, 0.685, 0.685),       # Misty mirror-lake peach & jade reflection
+        "liquid_rim": (1.000, 0.905, 0.685),        # Backlit golden filigree edge
+        "book_spines": [
+            (0.645, 0.755, 0.695),  # Pale celadon
+            (0.965, 0.785, 0.545),  # Sunrise peach
+            (0.565, 0.645, 0.765),  # Misty lavender-blue sky
+            (0.425, 0.545, 0.505),  # Deep jade glaze
+            (0.885, 0.865, 0.805),  # Porcelain mist
+        ],
+        "key_light": (1.00, 0.84, 0.58),
+        "shadow_tint": (0.34, 0.42, 0.48),
+        "sky_zenith": (0.485, 0.585, 0.745),
+        "sky_horizon": (0.985, 0.825, 0.645),
+        "ink_color": (0.030, 0.042, 0.040),
+        "shadow_floor_srgb": (0.022, 0.028, 0.030),
+        "sat_scale": 1.04,
+        "white_scale": 0.985,
+    },
+    "murano_glass_caustics": {
+        "anchor_image": "references/taste_anchors/murano_glass_caustics.jpg",
+        "dominant_wall": (0.865, 0.815, 0.745),     # Luminous pale Venetian marble
+        "secondary_arch": (0.285, 0.685, 0.705),    # Translucent blown Murano aquamarine glass
+        "wood_dark": (0.425, 0.365, 0.315),         # Warm marble cornice shadow
+        "wood_lit": (0.945, 0.745, 0.325),          # Hand-blown golden amber Murano glass
+        "ceramic_body": (0.945, 0.915, 0.865),      # Sunlit Venetian limestone
+        "ceramic_trim": (0.865, 0.425, 0.445),      # Translucent rose-coral blown glass
+        "accent_hero": (0.245, 0.705, 0.725),       # Aquamarine glass refraction caustic
+        "liquid_body": (0.885, 0.485, 0.465),       # Shimmering coral-gold glass caustic
+        "liquid_rim": (0.985, 0.925, 0.765),        # Crisp glass specular glint
+        "book_spines": [
+            (0.265, 0.685, 0.705),  # Murano aquamarine
+            (0.865, 0.445, 0.465),  # Blown rose-coral
+            (0.925, 0.725, 0.305),  # Venetian gold glass
+            (0.865, 0.815, 0.745),  # Pale marble
+            (0.685, 0.605, 0.525),  # Warm stone
+        ],
+        "key_light": (1.00, 0.92, 0.76),
+        "shadow_tint": (0.38, 0.36, 0.38),
+        "sky_zenith": (0.585, 0.745, 0.825),
+        "sky_horizon": (0.965, 0.885, 0.765),
+        "ink_color": (0.040, 0.032, 0.028),
+        "shadow_floor_srgb": (0.024, 0.020, 0.020),
+        "sat_scale": 1.04,
+        "white_scale": 0.985,
+    },
 }
 
 
