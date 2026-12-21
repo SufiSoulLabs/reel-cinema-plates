@@ -370,9 +370,13 @@ def assemble_edl(
     fps: int = 30,
     width: int = 1080,
     height: int = 1920,
+    paper_finish: bool = False,
+    look: str = "graphic_twilight",
+    palette: str = "graphic_twilight_vermilion",
 ) -> dict[str, Any]:
-    """Assemble editable Rough/Fine Cut EDL (trim, speed, speed_ramp, 4-frame optical bridges, cadence) -> 1080x1920 @ 30fps CFR BT.709 MP4."""
+    """Assemble editable Rough/Fine Cut EDL (trim, speed, speed_ramp, 4-frame optical bridges, cadence, optional paper finish) -> 1080x1920 @ 30fps CFR BT.709 MP4."""
     import numpy as np
+    from scripts.cinema_optics import apply_painted_canvas_finish
     from scripts.soundstage import mux_video_audio, run_soundstage
 
     if not edl:
@@ -402,7 +406,12 @@ def assemble_edl(
             out_bridge = next_tr if next_tr in OPTICAL_BRIDGE_TRANSITIONS else None
             seg_out = tmp / f"seg_{idx:02d}.mp4"
 
-            use_frame_engine = (speed_ramp != "linear") or (in_bridge is not None) or (out_bridge is not None)
+            use_frame_engine = (
+                (speed_ramp != "linear")
+                or (in_bridge is not None)
+                or (out_bridge is not None)
+                or bool(paper_finish)
+            )
             if not use_frame_engine:
                 vf_parts = [
                     f"scale={width}:{height}:force_original_aspect_ratio=increase",
@@ -466,6 +475,13 @@ def assemble_edl(
                     out_arr = _apply_optical_bridge_np(out_arr, in_bridge, "head")
                 if out_bridge is not None:
                     out_arr = _apply_optical_bridge_np(out_arr, out_bridge, "tail")
+                if paper_finish:
+                    finished = apply_painted_canvas_finish(
+                        [out_arr[fi] for fi in range(len(out_arr))],
+                        look=look,
+                        palette=palette,
+                    )
+                    out_arr = np.stack(finished, axis=0)
 
                 proc = subprocess.Popen(
                     [
@@ -714,8 +730,13 @@ def direct_hero_sequence(
         edl.append(entry)
 
     edl_path = out_dir / "edl.json"
+    paper_finish = bool(spec.get("paper_finish", False))
+    palette = str(spec.get("palette") or "graphic_twilight_vermilion").strip()
     edl_payload: dict[str, Any] = {
         "title": spec.get("title", "hero"),
+        "look": look,
+        "palette": palette,
+        "paper_finish": paper_finish,
         "audio_wav": str(audio_wav) if audio_wav else None,
         "audio_dir": str(out_dir / "audio") if sound_spec else None,
         "soundstage": sound_spec,
@@ -731,6 +752,9 @@ def direct_hero_sequence(
         audio_wav=audio_wav,
         soundstage_spec=sound_spec,
         audio_dir=(out_dir / "audio") if sound_spec else None,
+        paper_finish=paper_finish,
+        look=look,
+        palette=palette,
     )
 
     qa: dict[str, Any] | None = None
@@ -755,7 +779,7 @@ def direct_hero_sequence(
 
 
 def main() -> int:
-    ap = argparse.ArgumentParser(description="Direct & assemble a v6.3 multi-beat hero sequence (L4 + parallel H100 + L40S).")
+    ap = argparse.ArgumentParser(description="Direct & assemble a v6.5 multi-beat hero sequence (L4/Colab + parallel H100 + L40S).")
     ap.add_argument("manifest", type=Path, help="Path to hero_sequence.json (or edl.json with --reassemble)")
     ap.add_argument("--out-dir", type=Path, default=Path("outputs/hero"))
     ap.add_argument("--reassemble", action="store_true", help="Fast <2s Fine Cut re-assembly from an edited edl.json (auto-resyncs at_beat audio)")
@@ -770,6 +794,9 @@ def main() -> int:
             audio_wav=Path(data["audio_wav"]) if data.get("audio_wav") else None,
             soundstage_spec=data.get("soundstage"),
             audio_dir=Path(data["audio_dir"]) if data.get("audio_dir") else None,
+            paper_finish=bool(data.get("paper_finish", False)),
+            look=str(data.get("look") or "graphic_twilight"),
+            palette=str(data.get("palette") or "graphic_twilight_vermilion"),
         )
         print(json.dumps(res, indent=2))
         return 0

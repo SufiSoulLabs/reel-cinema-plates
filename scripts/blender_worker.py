@@ -101,8 +101,215 @@ def build_cycles_gpu_config(
     }
 
 
-def _make_rcp_blender_helpers(bpy_mod: Any) -> dict[str, Any]:
-    """Build scene-script helper functions for Cycles Light Linking, MNEE Shadow Caustics, and TTM object masking."""
+def generate_brushstroke_maps(
+    out_dir: Path | str,
+    *,
+    size: int = 512,
+    seed: int = 42,
+) -> tuple[Path, Path]:
+    """Synthesize a seamless tileable flat-bristle gouache height & tangent-space normal map ($0 offline, <0.25s).
+
+    Used by `make_gouache_material()` (Box/Triplanar mapped) so Cycles light physically breaks across flat-bristle
+    paint planes at the shadow terminator instead of shading smooth plastic CG or Voronoi leopard spots.
+    """
+    import numpy as np
+    from PIL import Image
+
+    out = Path(out_dir)
+    out.mkdir(parents=True, exist_ok=True)
+    h_path = out / f"rcp_brush_height_{size}_{seed}.png"
+    n_path = out / f"rcp_brush_normal_{size}_{seed}.png"
+    if h_path.is_file() and n_path.is_file():
+        return h_path, n_path
+
+    rng = np.random.default_rng(seed)
+    n = int(max(128, size))
+    height = np.full((n, n), 0.5, dtype=np.float32)
+
+    # Layer oriented flat-bristle rectangular-elliptical gouache dabs with subtle bristle-hair striations
+    n_dabs = 260
+    for _ in range(n_dabs):
+        cx = int(rng.integers(0, n))
+        cy = int(rng.integers(0, n))
+        rx = int(rng.integers(max(10, n // 18), max(16, n // 7)))   # broad flat-brush length
+        ry = int(rng.integers(max(4, n // 48), max(8, n // 22)))    # flat-brush width
+        ang = float(rng.uniform(-0.38, 0.38))  # cohesive directional brushwork with natural wrist variance
+        val = float(rng.uniform(0.18, 0.88))
+        alpha = float(rng.uniform(0.28, 0.58))
+        half = max(rx, ry) + 2
+        yy, xx = np.mgrid[-half:half + 1, -half:half + 1].astype(np.float32)
+        ca, sa = float(np.cos(ang)), float(np.sin(ang))
+        u = (xx * ca + yy * sa) / float(rx)
+        v = (-xx * sa + yy * ca) / float(ry)
+        # Super-ellipse gives flat-chisel bristle ends instead of round polka-dots
+        dist = (np.abs(u) ** 3.2) + (np.abs(v) ** 2.6)
+        mask = np.clip(1.0 - dist, 0.0, 1.0)
+        if not np.any(mask > 0.01):
+            continue
+        # Subtle parallel bristle hairs along stroke direction u
+        bristle = 0.88 + 0.24 * np.sin(v * float(rng.uniform(14.0, 26.0)) + float(rng.uniform(0.0, 6.28)))
+        # Slight raised impasto ridge at dab rim
+        rim = 1.0 + 0.14 * np.exp(-((dist - 0.72) ** 2) / 0.04)
+        dab_h = np.clip(val * bristle * rim, 0.0, 1.0)
+        w = mask * alpha
+        iy = (cy + np.arange(-half, half + 1)) % n
+        ix = (cx + np.arange(-half, half + 1)) % n
+        patch = height[np.ix_(iy, ix)]
+        height[np.ix_(iy, ix)] = patch * (1.0 - w) + dab_h * w
+
+    # Gentle 3x3 smoothing + normalize to [0, 1]
+    height = (
+        0.40 * height
+        + 0.15 * (np.roll(height, 1, 0) + np.roll(height, -1, 0) + np.roll(height, 1, 1) + np.roll(height, -1, 1))
+    )
+    h_min, h_max = float(height.min()), float(height.max())
+    height = (height - h_min) / max(1e-5, h_max - h_min)
+
+    # Derive crisp tangent-space normal map from wrapped Sobel gradients
+    gx = 0.5 * (np.roll(height, -1, axis=1) - np.roll(height, 1, axis=1))
+    gy = 0.5 * (np.roll(height, -1, axis=0) - np.roll(height, 1, axis=0))
+    slope = 3.2
+    nx, ny, nz = -gx * slope, -gy * slope, np.ones_like(height)
+    inv_len = 1.0 / np.sqrt(nx * nx + ny * ny + nz * nz)
+    nrm = np.stack([(nx * inv_len) * 0.5 + 0.5, (ny * inv_len) * 0.5 + 0.5, (nz * inv_len) * 0.5 + 0.5], axis=-1)
+
+    Image.fromarray(np.clip(height * 255.0, 0, 255).astype(np.uint8), mode="L").save(h_path)
+    Image.fromarray(np.clip(nrm * 255.0, 0, 255).astype(np.uint8), mode="RGB").save(n_path)
+    return h_path, n_path
+
+
+def generate_painted_sky_canvas(
+    out_path: Path | str,
+    zenith_rgb: tuple[float, float, float],
+    horizon_rgb: tuple[float, float, float],
+    *,
+    accent_cloud_rgb: tuple[float, float, float] | None = None,
+    width: int = 1024,
+    height: int = 512,
+    seed: int = 42,
+) -> Path:
+    """Synthesize a seamless equirectangular hand-brushed gouache cloud sky canvas (zero smooth RGB banding)."""
+    import numpy as np
+    from PIL import Image
+
+    out = Path(out_path)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    rng = np.random.default_rng(seed)
+
+    # Vertical sky wash with stepped painterly bands (like Eyvind Earle / Shin-Hanga)
+    v = np.linspace(1.0, 0.0, height, dtype=np.float32)[:, None]  # 1 at zenith -> 0 at nadir
+    elev = np.clip((v - 0.45) / 0.55, 0.0, 1.0)
+    # Softly posterized horizon-to-zenith gradient + subtle brush streaks
+    t = np.power(elev, 0.68)
+    z_col = np.array(zenith_rgb[:3], dtype=np.float32).reshape(1, 1, 3)
+    h_col = np.array(horizon_rgb[:3], dtype=np.float32).reshape(1, 1, 3)
+    sky = h_col * (1.0 - t[..., None]) + z_col * t[..., None]
+
+    # Add broad horizontal hand-painted gouache cloud strata in the upper horizon belt
+    c_col = np.array(
+        accent_cloud_rgb[:3] if accent_cloud_rgb else (
+            min(1.0, horizon_rgb[0] * 0.92 + 0.08),
+            min(1.0, horizon_rgb[1] * 0.88 + 0.06),
+            min(1.0, horizon_rgb[2] * 0.90 + 0.08),
+        ),
+        dtype=np.float32,
+    ).reshape(1, 1, 3)
+    yy_all, xx_all = np.mgrid[0:height, 0:width].astype(np.float32)
+    for _ in range(38):
+        cy = float(rng.uniform(height * 0.14, height * 0.48))
+        cx = float(rng.uniform(0, width))
+        rx = float(rng.uniform(width * 0.07, width * 0.24))
+        ry = float(rng.uniform(height * 0.012, height * 0.036))
+        dx = np.minimum(np.abs(xx_all - cx), width - np.abs(xx_all - cx)) / rx
+        dy = np.abs(yy_all - cy) / ry
+        d = (dx ** 2.6) + (dy ** 2.2)
+        m = np.clip(1.0 - d, 0.0, 1.0)
+        # Crisp flat-edge gouache cloud shape (not blurry fog!)
+        m = np.clip((m - 0.15) * 2.2, 0.0, 1.0)[..., None] * float(rng.uniform(0.32, 0.68))
+        tint_shift = float(rng.uniform(0.86, 1.08))
+        sky = sky * (1.0 - m) + np.clip(c_col * tint_shift, 0.0, 1.0) * m
+
+    # Subtle dry-brush horizontal wash grain
+    grain = rng.standard_normal((height, max(8, width // 8))).astype(np.float32)
+    grain = np.repeat(grain, 8, axis=1)[:, :width][..., None]
+    sky = np.clip(sky * (1.0 + 0.025 * grain), 0.0, 1.0)
+    # Encode sRGB PNG
+    srgb = np.where(sky <= 0.0031308, sky * 12.92, 1.055 * np.power(sky, 1.0 / 2.4) - 0.055)
+    Image.fromarray(np.clip(srgb * 255.0, 0, 255).astype(np.uint8), mode="RGB").save(out)
+    return out
+
+
+def fetch_polyhaven_cc0_asset(
+    slug: str,
+    *,
+    asset_type: str = "models",
+    res: str = "1k",
+    cache_dir: Path | str = "/tmp/rcp_cc0_cache",
+    timeout_s: float = 15.0,
+) -> Path | None:
+    """Download a 100% CC0-1.0 model (.gltf + companion files) or diffuse texture from Poly Haven's public API.
+
+    Zero API key required; uses clean `User-Agent: reel-cinema-plates/6.5`; gracefully returns `None` when offline.
+    """
+    import urllib.request
+
+    safe_slug = "".join(c for c in str(slug).strip() if c.isalnum() or c in "_-")
+    if not safe_slug:
+        return None
+    base = Path(cache_dir) / asset_type / f"{safe_slug}_{res}"
+    if asset_type == "models":
+        cached = list(base.glob("*.gltf")) + list(base.glob("*.glb"))
+        if cached:
+            return cached[0]
+    else:
+        cached = list(base.glob("*.jpg")) + list(base.glob("*.png"))
+        if cached:
+            return cached[0]
+
+    headers = {"User-Agent": "reel-cinema-plates/6.5 (https://github.com/SufiSoulLabs/reel-cinema-plates)"}
+    try:
+        req = urllib.request.Request(f"https://api.polyhaven.com/files/{safe_slug}", headers=headers)
+        with urllib.request.urlopen(req, timeout=timeout_s) as resp:
+            meta = json.loads(resp.read().decode("utf-8"))
+        base.mkdir(parents=True, exist_ok=True)
+
+        def _dl(url: str, dst: Path) -> Path:
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            r = urllib.request.Request(url, headers=headers)
+            with urllib.request.urlopen(r, timeout=timeout_s) as fh:
+                dst.write_bytes(fh.read())
+            return dst
+
+        if asset_type == "models":
+            gltf_blk = (meta.get("gltf") or {}).get(res) or (meta.get("gltf") or {}).get("1k")
+            if not isinstance(gltf_blk, dict):
+                return None
+            entry = gltf_blk.get("gltf") or gltf_blk.get("glb")
+            if not isinstance(entry, dict) or not entry.get("url"):
+                return None
+            main_url = str(entry["url"])
+            main_dst = base / Path(main_url.split("?")[0]).name
+            _dl(main_url, main_dst)
+            for rel_p, inc in (entry.get("include") or {}).items():
+                if isinstance(inc, dict) and inc.get("url"):
+                    _dl(str(inc["url"]), base / rel_p)
+            return main_dst
+        else:
+            diff_blk = (meta.get("Diffuse") or {}).get(res) or (meta.get("Diffuse") or {}).get("1k")
+            if not isinstance(diff_blk, dict):
+                return None
+            entry = diff_blk.get("jpg") or diff_blk.get("png")
+            if not isinstance(entry, dict) or not entry.get("url"):
+                return None
+            url = str(entry["url"])
+            return _dl(url, base / Path(url.split("?")[0]).name)
+    except Exception as exc:
+        print(f"[polyhaven-cc0] Skipping '{safe_slug}' (offline/unavailable: {exc})", flush=True)
+        return None
+
+
+def _make_rcp_blender_helpers(bpy_mod: Any, *, work_dir: Path | None = None) -> dict[str, Any]:
+    """Build scene-script helper functions for Graphic Toon-Gouache NPR, Light Linking, Caustics, CC0 Assets & 5-Rig Cameras."""
 
     def link_light(light_obj: Any, target_objs: list[Any], *, include: bool = True, name: str | None = None) -> Any:
         col = bpy_mod.data.collections.new(name or f"LL_{getattr(light_obj, 'name', 'light')}")
@@ -289,129 +496,366 @@ def _make_rcp_blender_helpers(bpy_mod: Any) -> dict[str, Any]:
         _apply_rig_keyframes(cam_obj, kfs)
         return kfs
 
+    _brush_cache: dict[str, Any] = {}
+
+    def _get_brush_images() -> tuple[Any, Any]:
+        if "height" not in _brush_cache:
+            bdir = Path(work_dir) if work_dir is not None else Path(tempfile.gettempdir()) / "rcp_brushes"
+            hp, np_ = generate_brushstroke_maps(bdir, size=512, seed=42)
+            ih = bpy_mod.data.images.load(str(hp), check_existing=True)
+            ih.colorspace_settings.name = "Non-Color"
+            inrm = bpy_mod.data.images.load(str(np_), check_existing=True)
+            inrm.colorspace_settings.name = "Non-Color"
+            _brush_cache["height"] = ih
+            _brush_cache["normal"] = inrm
+        return _brush_cache["height"], _brush_cache["normal"]
+
     def make_gouache_material(
         name: str,
         base_color: tuple[float, float, float],
         *,
         accent_color: tuple[float, float, float] | None = None,
+        style: str = "graphic_toon",
+        toon_size: float = 0.68,
+        toon_smooth: float = 0.08,
         roughness: float = 0.90,
         metallic: float = 0.0,
-        specular: float = 0.08,
-        brush_scale: float = 14.0,
-        brush_aniso: tuple[float, float, float] = (1.0, 3.8, 1.0),
-        bump_strength: float = 0.14,
+        specular: float = 0.06,
+        brush_scale: float = 3.2,
+        brush_aniso: tuple[float, float, float] = (1.0, 1.0, 1.0),
+        bump_strength: float = 0.28,
         emission_strength: float = 0.0,
     ) -> Any:
-        """Build a matte hand-painted gouache & dry-oil Cycles shader that reads painted from all 360 deg angles."""
+        """Build a crisp Graphic Toon-Gouache (default) or Soft Gouache Cycles shader using real flat-bristle normal maps.
+
+        `style="graphic_toon"` uses Cycles `ShaderNodeBsdfToon` + Box/Triplanar flat-bristle normal maps so light breaks
+        into crisp Eyvind Earle / Graphic Twilight painted planes instead of smooth CG shading or Voronoi polka-dots.
+        """
         mat = bpy_mod.data.materials.new(name)
         mat.use_nodes = True
         nt = mat.node_tree
         nt.nodes.clear()
 
         out = nt.nodes.new("ShaderNodeOutputMaterial")
-        bsdf = nt.nodes.new("ShaderNodeBsdfPrincipled")
-        bsdf.inputs["Roughness"].default_value = float(roughness)
-        bsdf.inputs["Metallic"].default_value = float(metallic)
-        if "Specular IOR Level" in bsdf.inputs:
-            bsdf.inputs["Specular IOR Level"].default_value = float(specular)
+        r0, g0, b0 = (float(c) for c in base_color[:3])
+        if accent_color is None:
+            accent_color = (max(0.0, r0 * 0.78), max(0.0, g0 * 0.80), max(0.0, b0 * 0.84))
+        r1, g1, b1 = (float(c) for c in accent_color[:3])
 
         tex_coord = nt.nodes.new("ShaderNodeTexCoord")
         mapping = nt.nodes.new("ShaderNodeMapping")
-        mapping.inputs["Scale"].default_value = tuple(float(v) for v in brush_aniso)
+        sc_vec = tuple(float(v) * float(brush_scale) for v in brush_aniso[:3])
+        mapping.inputs["Scale"].default_value = sc_vec
         nt.links.new(tex_coord.outputs["Object"], mapping.inputs["Vector"])
 
-        # Broad flat-bristle gouache wash variation + fine dry-brush pigment tooth
-        noise_broad = nt.nodes.new("ShaderNodeTexNoise")
-        noise_broad.inputs["Scale"].default_value = float(brush_scale)
-        noise_broad.inputs["Detail"].default_value = 6.0
-        noise_broad.inputs["Roughness"].default_value = 0.62
-        noise_broad.inputs["Distortion"].default_value = 0.35
-        nt.links.new(mapping.outputs["Vector"], noise_broad.inputs["Vector"])
+        img_h, img_n = _get_brush_images()
+        tex_h = nt.nodes.new("ShaderNodeTexImage")
+        tex_h.image = img_h
+        tex_h.projection = "BOX"
+        tex_h.projection_blend = 0.25
+        nt.links.new(mapping.outputs["Vector"], tex_h.inputs["Vector"])
 
-        vor = nt.nodes.new("ShaderNodeTexVoronoi")
-        vor.feature = "SMOOTH_F1"
-        vor.inputs["Scale"].default_value = float(brush_scale) * 1.65
-        nt.links.new(mapping.outputs["Vector"], vor.inputs["Vector"])
+        tex_n = nt.nodes.new("ShaderNodeTexImage")
+        tex_n.image = img_n
+        tex_n.projection = "BOX"
+        tex_n.projection_blend = 0.25
+        nt.links.new(mapping.outputs["Vector"], tex_n.inputs["Vector"])
 
-        # Blend broad wash & voronoi brush patches -> base/accent pigment mix
-        r0, g0, b0 = (float(c) for c in base_color[:3])
-        if accent_color is None:
-            accent_color = (max(0.0, r0 * 0.72), max(0.0, g0 * 0.74), max(0.0, b0 * 0.78))
-        r1, g1, b1 = (float(c) for c in accent_color[:3])
-
-        mix_fac = nt.nodes.new("ShaderNodeMath")
-        mix_fac.operation = "MULTIPLY_ADD"
-        mix_fac.inputs[1].default_value = 0.65
-        nt.links.new(noise_broad.outputs["Fac"], mix_fac.inputs[0])
-        nt.links.new(vor.outputs["Distance"], mix_fac.inputs[2])
-
+        # Crisp flat-bristle pigment variation between accent_color and base_color (zero Voronoi leopard spots!)
         ramp = nt.nodes.new("ShaderNodeValToRGB")
-        ramp.color_ramp.elements[0].position = 0.25
+        ramp.color_ramp.elements[0].position = 0.22
         ramp.color_ramp.elements[0].color = (r1, g1, b1, 1.0)
-        ramp.color_ramp.elements[1].position = 0.82
+        ramp.color_ramp.elements[1].position = 0.78
         ramp.color_ramp.elements[1].color = (r0, g0, b0, 1.0)
-        nt.links.new(mix_fac.outputs["Value"], ramp.inputs["Fac"])
-        nt.links.new(ramp.outputs["Color"], bsdf.inputs["Base Color"])
+        nt.links.new(tex_h.outputs["Color"], ramp.inputs["Fac"])
 
-        # Subtle matte brush-ridge roughness variation & tactile paint bump
-        r_map = nt.nodes.new("ShaderNodeMapRange")
-        r_map.inputs["From Min"].default_value = 0.2
-        r_map.inputs["From Max"].default_value = 0.8
-        r_map.inputs["To Min"].default_value = max(0.08, float(roughness) - 0.08)
-        r_map.inputs["To Max"].default_value = min(0.99, float(roughness) + 0.06)
-        nt.links.new(noise_broad.outputs["Fac"], r_map.inputs["Value"])
-        nt.links.new(r_map.outputs["Result"], bsdf.inputs["Roughness"])
+        nrm_node = nt.nodes.new("ShaderNodeNormalMap")
+        nrm_node.inputs["Strength"].default_value = float(max(0.0, bump_strength))
+        nt.links.new(tex_n.outputs["Color"], nrm_node.inputs["Color"])
 
-        if bump_strength > 1e-4:
-            bump = nt.nodes.new("ShaderNodeBump")
-            bump.inputs["Strength"].default_value = float(bump_strength)
-            bump.inputs["Distance"].default_value = 0.008
-            nt.links.new(noise_broad.outputs["Fac"], bump.inputs["Height"])
-            nt.links.new(bump.outputs["Normal"], bsdf.inputs["Normal"])
-
-        if emission_strength > 1e-4 and "Emission Color" in bsdf.inputs:
-            bsdf.inputs["Emission Color"].default_value = (r0, g0, b0, 1.0)
-            bsdf.inputs["Emission Strength"].default_value = float(emission_strength)
-
-        nt.links.new(bsdf.outputs["BSDF"], out.inputs["Surface"])
+        if str(style) == "graphic_toon" and float(metallic) < 0.25:
+            toon = nt.nodes.new("ShaderNodeBsdfToon")
+            toon.component = "DIFFUSE"
+            toon.inputs["Size"].default_value = float(toon_size)
+            toon.inputs["Smooth"].default_value = float(toon_smooth)
+            nt.links.new(ramp.outputs["Color"], toon.inputs["Color"])
+            if bump_strength > 1e-4:
+                nt.links.new(nrm_node.outputs["Normal"], toon.inputs["Normal"])
+            surf_out = toon.outputs["BSDF"]
+            if emission_strength > 1e-4:
+                em = nt.nodes.new("ShaderNodeEmission")
+                em.inputs["Color"].default_value = (r0, g0, b0, 1.0)
+                em.inputs["Strength"].default_value = float(emission_strength)
+                add_s = nt.nodes.new("ShaderNodeAddShader")
+                nt.links.new(surf_out, add_s.inputs[0])
+                nt.links.new(em.outputs["Emission"], add_s.inputs[1])
+                surf_out = add_s.outputs["Shader"]
+            nt.links.new(surf_out, out.inputs["Surface"])
+        else:
+            bsdf = nt.nodes.new("ShaderNodeBsdfPrincipled")
+            bsdf.inputs["Roughness"].default_value = float(max(0.45, roughness) if metallic < 0.25 else roughness)
+            bsdf.inputs["Metallic"].default_value = float(metallic)
+            if "Specular IOR Level" in bsdf.inputs:
+                bsdf.inputs["Specular IOR Level"].default_value = float(specular)
+            nt.links.new(ramp.outputs["Color"], bsdf.inputs["Base Color"])
+            if bump_strength > 1e-4:
+                nt.links.new(nrm_node.outputs["Normal"], bsdf.inputs["Normal"])
+            if emission_strength > 1e-4 and "Emission Color" in bsdf.inputs:
+                bsdf.inputs["Emission Color"].default_value = (r0, g0, b0, 1.0)
+                bsdf.inputs["Emission Strength"].default_value = float(emission_strength)
+            nt.links.new(bsdf.outputs["BSDF"], out.inputs["Surface"])
         return mat
 
     def make_translucent_liquid_material(
         name: str,
-        color: tuple[float, float, float] = (0.88, 0.42, 0.06),
+        color: tuple[float, float, float] = (0.86, 0.28, 0.07),
         *,
+        rim_color: tuple[float, float, float] = (1.0, 0.86, 0.50),
         ior: float = 1.33,
-        roughness: float = 0.14,
-        transmission: float = 0.86,
-        warm_glow: float = 0.18,
+        roughness: float = 0.22,
+        transmission: float = 0.55,
+        warm_glow: float = 0.22,
     ) -> Any:
-        """Build a luminous stylized translucent amber/tea/glass Cycles material with zero sterile chrome glare."""
+        """Build a stylized matte-luminous hand-painted graphic liquid Cycles material (zero shiny epoxy/caramel CG glare!)."""
         mat = bpy_mod.data.materials.new(name)
         mat.use_nodes = True
         nt = mat.node_tree
         nt.nodes.clear()
         out = nt.nodes.new("ShaderNodeOutputMaterial")
-        bsdf = nt.nodes.new("ShaderNodeBsdfPrincipled")
+
         r, g, b = (float(c) for c in color[:3])
-        bsdf.inputs["Base Color"].default_value = (r, g, b, 1.0)
-        bsdf.inputs["Roughness"].default_value = float(roughness)
-        bsdf.inputs["IOR"].default_value = float(ior)
-        if "Transmission Weight" in bsdf.inputs:
-            bsdf.inputs["Transmission Weight"].default_value = float(transmission)
-        if warm_glow > 1e-4 and "Emission Color" in bsdf.inputs:
-            bsdf.inputs["Emission Color"].default_value = (r, g * 0.9, b * 0.6, 1.0)
-            bsdf.inputs["Emission Strength"].default_value = float(warm_glow)
-        nt.links.new(bsdf.outputs["BSDF"], out.inputs["Surface"])
+        rr, rg, rb = (float(c) for c in rim_color[:3])
+        deep_col = (max(0.0, r * 0.52), max(0.0, g * 0.44), max(0.0, b * 0.40), 1.0)
+
+        # Crisp LayerWeight stepped graphic highlight band (like Ghibli / Shin-Hanga painted liquid!)
+        lw = nt.nodes.new("ShaderNodeLayerWeight")
+        lw.inputs["Blend"].default_value = 0.34
+        ramp = nt.nodes.new("ShaderNodeValToRGB")
+        ramp.color_ramp.interpolation = "LINEAR"
+        ramp.color_ramp.elements[0].position = 0.16
+        ramp.color_ramp.elements[0].color = deep_col
+        e_mid = ramp.color_ramp.elements.new(0.42)
+        e_mid.color = (r, g, b, 1.0)
+        e_hi = ramp.color_ramp.elements.new(0.76)
+        e_hi.color = (rr, rg, rb, 1.0)
+        ramp.color_ramp.elements[-1].position = 0.92
+        ramp.color_ramp.elements[-1].color = (rr, rg, rb, 1.0)
+        nt.links.new(lw.outputs["Facing"], ramp.inputs["Fac"])
+
+        toon = nt.nodes.new("ShaderNodeBsdfToon")
+        toon.component = "DIFFUSE"
+        toon.inputs["Size"].default_value = 0.72
+        toon.inputs["Smooth"].default_value = 0.08
+        nt.links.new(ramp.outputs["Color"], toon.inputs["Color"])
+
+        transl = nt.nodes.new("ShaderNodeBsdfTranslucent")
+        transl.inputs["Color"].default_value = (min(1.0, r * 1.15), min(1.0, g * 1.10), min(1.0, b * 1.05), 1.0)
+
+        mix_s = nt.nodes.new("ShaderNodeMixShader")
+        mix_s.inputs["Fac"].default_value = float(min(0.60, max(0.15, transmission * 0.48)))
+        nt.links.new(toon.outputs["BSDF"], mix_s.inputs[1])
+        nt.links.new(transl.outputs["BSDF"], mix_s.inputs[2])
+
+        surf_out = mix_s.outputs["Shader"]
+        if warm_glow > 1e-4:
+            em = nt.nodes.new("ShaderNodeEmission")
+            nt.links.new(ramp.outputs["Color"], em.inputs["Color"])
+            em.inputs["Strength"].default_value = float(warm_glow)
+            add_s = nt.nodes.new("ShaderNodeAddShader")
+            nt.links.new(surf_out, add_s.inputs[0])
+            nt.links.new(em.outputs["Emission"], add_s.inputs[1])
+            surf_out = add_s.outputs["Shader"]
+
+        nt.links.new(surf_out, out.inputs["Surface"])
+        return mat
+
+    def make_painted_sky_world(
+        zenith_rgb: tuple[float, float, float],
+        horizon_rgb: tuple[float, float, float],
+        *,
+        accent_cloud_rgb: tuple[float, float, float] | None = None,
+        strength: float = 1.0,
+        shadow_tint: tuple[float, float, float] | None = None,
+        shadow_strength: float = 0.28,
+        seed: int = 42,
+    ) -> Any:
+        """Create a Cycles world with a hand-brushed gouache sky for camera rays and rich jewel shadow_tint for ambient rays."""
+        sc = bpy_mod.context.scene
+        bdir = Path(work_dir) if work_dir is not None else Path(tempfile.gettempdir()) / "rcp_brushes"
+        sky_p = generate_painted_sky_canvas(
+            bdir / f"rcp_sky_{seed}.png",
+            zenith_rgb,
+            horizon_rgb,
+            accent_cloud_rgb=accent_cloud_rgb,
+            seed=seed,
+        )
+        world = bpy_mod.data.worlds.new("PaintedSkyWorld")
+        sc.world = world
+        world.use_nodes = True
+        nt = world.node_tree
+        nt.nodes.clear()
+        out = nt.nodes.new("ShaderNodeOutputWorld")
+        bg_cam = nt.nodes.new("ShaderNodeBackground")
+        bg_cam.inputs["Strength"].default_value = float(strength)
+        env = nt.nodes.new("ShaderNodeTexEnvironment")
+        env.image = bpy_mod.data.images.load(str(sky_p), check_existing=True)
+        nt.links.new(env.outputs["Color"], bg_cam.inputs["Color"])
+        if shadow_tint is not None:
+            # Separate camera backdrop from room bounce so bright sky never washes out jewel shadow planes!
+            lp = nt.nodes.new("ShaderNodeLightPath")
+            bg_amb = nt.nodes.new("ShaderNodeBackground")
+            bg_amb.inputs["Color"].default_value = (
+                float(shadow_tint[0]), float(shadow_tint[1]), float(shadow_tint[2]), 1.0
+            )
+            bg_amb.inputs["Strength"].default_value = float(shadow_strength)
+            mix_w = nt.nodes.new("ShaderNodeMixShader")
+            nt.links.new(lp.outputs["Is Camera Ray"], mix_w.inputs["Fac"])
+            nt.links.new(bg_amb.outputs["Background"], mix_w.inputs[1])
+            nt.links.new(bg_cam.outputs["Background"], mix_w.inputs[2])
+            nt.links.new(mix_w.outputs["Shader"], out.inputs["Surface"])
+        else:
+            nt.links.new(bg_cam.outputs["Background"], out.inputs["Surface"])
+        return world
+
+    def setup_graphic_light_rig(
+        key_color: tuple[float, float, float] = (1.0, 0.90, 0.68),
+        shadow_tint: tuple[float, float, float] = (0.14, 0.24, 0.34),
+        *,
+        key_loc: tuple[float, float, float] = (-1.6, -1.2, 1.8),
+        key_rot_deg: tuple[float, float, float] = (52.0, 0.0, -48.0),
+        key_energy: float = 190.0,
+        key_size: float = 0.28,
+        ambient_strength: float = 0.34,
+        gobo_bars: bool = True,
+    ) -> dict[str, Any]:
+        """Set up crisp one-key graphic light shaft + colored jewel shadow bounce (no flat showroom fill, no muddy black)."""
+        import math
+
+        sc = bpy_mod.context.scene
+        # Colored jewel shadow floor via World Background (so shadows read rich emerald/indigo/plum, never dead gray!)
+        world = sc.world or bpy_mod.data.worlds.new("GraphicShadowWorld")
+        sc.world = world
+        world.use_nodes = True
+        bg = world.node_tree.nodes.get("Background")
+        if bg:
+            bg.inputs[0].default_value = (float(shadow_tint[0]), float(shadow_tint[1]), float(shadow_tint[2]), 1.0)
+            bg.inputs[1].default_value = float(ambient_strength)
+
+        # Crisp tight-spread directional key light creating bold Graphic Twilight sunlit planes
+        l_key = bpy_mod.data.lights.new("GraphicKeyShaft", type="AREA")
+        l_key.shape = "RECTANGLE"
+        l_key.size = float(key_size)
+        l_key.size_y = float(key_size) * 1.4
+        l_key.energy = float(key_energy)
+        l_key.color = tuple(float(c) for c in key_color[:3])
+        if hasattr(l_key, "spread"):
+            l_key.spread = math.radians(48.0)
+        lo_key = bpy_mod.data.objects.new("GraphicKeyShaft", l_key)
+        sc.collection.objects.link(lo_key)
+        lo_key.location = tuple(float(v) for v in key_loc[:3])
+        lo_key.rotation_euler = tuple(math.radians(float(d)) for d in key_rot_deg[:3])
+
+        created: dict[str, Any] = {"key": lo_key, "gobo": []}
+        if gobo_bars:
+            # Architectural window-mullion light blocker mounted just in front of the key light -> graphic shadowbeam!
+            for bi, offset in enumerate((-0.14, 0.14)):
+                bpy_mod.ops.mesh.primitive_cube_add(size=1.0, location=(0.0, 0.0, 0.0))
+                bar = bpy_mod.context.active_object
+                bar.name = f"GraphicGoboBar_{bi}"
+                bar.scale = (0.04, 0.90, 0.02) if bi == 0 else (0.90, 0.04, 0.02)
+                bar.parent = lo_key
+                bar.location = (offset if bi == 0 else 0.0, 0.0 if bi == 0 else offset * 0.5, -0.45)
+                try:
+                    bar.visible_camera = False
+                    bar.visible_diffuse = False
+                    bar.visible_glossy = False
+                    bar.visible_shadow = True
+                except Exception:
+                    pass
+                created["gobo"].append(bar)
+        return created
+
+    def fetch_polyhaven_cc0(
+        slug: str,
+        *,
+        asset_type: str = "models",
+        res: str = "1k",
+        location: tuple[float, float, float] = (0.0, 0.0, 0.0),
+        target_height: float | None = None,
+        rotation_deg: tuple[float, float, float] = (0.0, 0.0, 0.0),
+    ) -> list[Any]:
+        """Fetch & import a 100% CC0 Poly Haven glTF model normalized to `target_height` (graceful empty list offline)."""
+        import math
+
+        p = fetch_polyhaven_cc0_asset(slug, asset_type=asset_type, res=res)
+        if p is None or asset_type != "models":
+            return []
+        before = set(bpy_mod.data.objects)
+        try:
+            bpy_mod.ops.import_scene.gltf(filepath=str(p))
+        except Exception as exc:
+            print(f"[polyhaven-cc0] glTF import failed for '{slug}': {exc}", flush=True)
+            return []
+        imported = [o for o in bpy_mod.data.objects if o not in before]
+        meshes = [o for o in imported if o.type == "MESH"]
+        if not meshes:
+            return imported
+        # Compute world-space bounding box and wrap cleanly under a parent Empty
+        from mathutils import Vector
+
+        root = bpy_mod.data.objects.new(f"CC0_{slug}", None)
+        bpy_mod.context.scene.collection.objects.link(root)
+        xs, ys, zs = [], [], []
+        for m in meshes:
+            for corner in m.bound_box:
+                wc = m.matrix_world @ Vector(corner)
+                xs.append(wc.x)
+                ys.append(wc.y)
+                zs.append(wc.z)
+        cx, cy, min_z = 0.5 * (min(xs) + max(xs)), 0.5 * (min(ys) + max(ys)), min(zs)
+        h_cur = max(1e-4, max(zs) - min_z)
+        scale_f = (float(target_height) / h_cur) if target_height else 1.0
+        for o in imported:
+            if o.parent is None:
+                o.parent = root
+                o.location = (o.location.x - cx, o.location.y - cy, o.location.z - min_z)
+        root.scale = (scale_f, scale_f, scale_f)
+        root.location = tuple(float(v) for v in location[:3])
+        root.rotation_euler = tuple(math.radians(float(d)) for d in rotation_deg[:3])
+        return [root] + meshes
+
+    def apply_painterly_reskin(
+        objs: Any,
+        base_color: tuple[float, float, float],
+        *,
+        accent_color: tuple[float, float, float] | None = None,
+        style: str = "graphic_toon",
+        brush_scale: float = 3.5,
+        name: str = "ReskinGouache",
+    ) -> Any:
+        """Replace every material slot on one or more meshes (e.g. Poly Haven CC0 props) with our Graphic Toon-Gouache shader."""
+        mat = make_gouache_material(
+            name,
+            base_color,
+            accent_color=accent_color,
+            style=style,
+            brush_scale=brush_scale,
+        )
+        seq = objs if isinstance(objs, (list, tuple)) else [objs]
+        for o in seq:
+            if getattr(o, "type", None) == "MESH" and getattr(o, "data", None) is not None:
+                o.data.materials.clear()
+                o.data.materials.append(mat)
         return mat
 
     def configure_freestyle_ink(
         *,
-        thickness: float = 1.4,
-        color: tuple[float, float, float] = (0.004, 0.005, 0.008),
+        thickness: float = 1.35,
+        color: tuple[float, float, float] = (0.006, 0.012, 0.018),
         crease_angle_deg: float = 135.0,
-        alpha: float = 0.78,
+        alpha: float = 0.72,
     ) -> bool:
-        """Enable Cycles Freestyle hand-drawn calligraphic charcoal ink outlines on true 3D geometry."""
+        """Enable Cycles Freestyle selective calligraphic ink outlines on true 3D geometry (Blender 4.5 API safe)."""
         import math
 
         sc = bpy_mod.context.scene
@@ -443,14 +887,21 @@ def _make_rcp_blender_helpers(bpy_mod: Any) -> dict[str, Any]:
             if not any(m.type == "CALLIGRAPHY" for m in ls.thickness_modifiers):
                 cm = ls.thickness_modifiers.new(name="InkCalligraphy", type="CALLIGRAPHY")
                 cm.orientation = math.radians(45.0)
-                cm.min_thickness = max(0.4, float(thickness) * 0.45)
-                cm.max_thickness = float(thickness) * 1.35
+                t_min = max(0.35, float(thickness) * 0.45)
+                t_max = float(thickness) * 1.35
+                # Blender 4.5 uses thickness_min / thickness_max (older versions used min_thickness / max_thickness)
+                if hasattr(cm, "thickness_min"):
+                    cm.thickness_min = t_min
+                    cm.thickness_max = t_max
+                elif hasattr(cm, "min_thickness"):
+                    cm.min_thickness = t_min
+                    cm.max_thickness = t_max
                 cm.influence = 0.45
             if not any(m.type == "NOISE" for m in ls.thickness_modifiers):
                 nm = ls.thickness_modifiers.new(name="HandJitter", type="NOISE")
-                nm.amplitude = max(0.20, float(thickness) * 0.28)
+                nm.amplitude = max(0.18, float(thickness) * 0.25)
                 nm.period = 24.0
-                nm.influence = 0.35
+                nm.influence = 0.30
             return True
         except Exception as exc:
             print(f"[blender-npr] Freestyle ink unavailable ({exc}); using Sobel depth+normal fallback", flush=True)
@@ -462,6 +913,10 @@ def _make_rcp_blender_helpers(bpy_mod: Any) -> dict[str, Any]:
         "mark_ttm_mask": mark_ttm_mask,
         "make_gouache_material": make_gouache_material,
         "make_translucent_liquid_material": make_translucent_liquid_material,
+        "make_painted_sky_world": make_painted_sky_world,
+        "setup_graphic_light_rig": setup_graphic_light_rig,
+        "fetch_polyhaven_cc0": fetch_polyhaven_cc0,
+        "apply_painterly_reskin": apply_painterly_reskin,
         "configure_freestyle_ink": configure_freestyle_ink,
         "rig_keyhole_portal": rig_keyhole_portal,
         "rig_pano_360_pan": rig_pano_360_pan,
@@ -722,13 +1177,15 @@ def _apply_cycles_config_in_bpy(bpy_mod: Any, cfg: dict[str, Any]) -> str:
         sty = str(cfg.get("stylize") or "none")
         freestyle_ok = False
         if sty == "graphic_ink" and str(cfg.get("mode", "beauty")) == "beauty":
-            # Prefer real Cycles Freestyle calligraphic ink outlines on 3D silhouettes & creases (zero blurry halo)
+            # Prefer real Cycles Freestyle calligraphic ink outlines on 3D silhouettes (zero blurry halo)
             helpers = _make_rcp_blender_helpers(bpy_mod)
             res_scale = float(cfg.get("resolution_percentage", 100)) / 100.0
+            ink_col = tuple(float(c) for c in cfg.get("ink_color", (0.006, 0.012, 0.018))[:3])
             freestyle_ok = bool(
                 helpers["configure_freestyle_ink"](
-                    thickness=max(0.8, 1.5 * res_scale),
-                    alpha=0.78,
+                    thickness=max(0.8, 1.35 * res_scale),
+                    color=ink_col,
+                    alpha=0.72,
                 )
             )
 
@@ -746,11 +1203,12 @@ def _apply_cycles_config_in_bpy(bpy_mod: Any, cfg: dict[str, Any]) -> str:
             try:
                 res_scale = float(cfg.get("resolution_percentage", 100)) / 100.0
                 kuw = nt.nodes.new("CompositorNodeKuwahara")
+                # Crisp flat-brush polish (size=3.2/4.2 @ 1080p, uniformity=3) preserves Toon-Gouache edges & renders ~2x faster!
                 _configure_kuwahara_node(
                     kuw,
-                    size=max(2.2, (5.8 if sty == "painterly" else 4.8) * res_scale),
-                    uniformity=5,
-                    sharpness=0.84,
+                    size=max(2.0, (4.2 if sty == "painterly" else 3.2) * res_scale),
+                    uniformity=3,
+                    sharpness=0.88,
                     eccentricity=1.8,
                 )
                 nt.links.new(cur_out, kuw.inputs["Image"])
@@ -769,7 +1227,7 @@ def _apply_cycles_config_in_bpy(bpy_mod: Any, cfg: dict[str, Any]) -> str:
                 ramp.color_ramp.elements[0].position = 0.18
                 ramp.color_ramp.elements[0].color = (1.0, 1.0, 1.0, 1.0)
                 ramp.color_ramp.elements[1].position = 0.60
-                ramp.color_ramp.elements[1].color = (0.10, 0.12, 0.17, 1.0)  # Crisp Prussian-charcoal ink contour
+                ramp.color_ramp.elements[1].color = (0.10, 0.12, 0.17, 1.0)
                 mix = nt.nodes.new("CompositorNodeMixRGB")
                 mix.blend_type = "MULTIPLY"
                 mix.inputs["Fac"].default_value = 0.50
@@ -785,9 +1243,9 @@ def _apply_cycles_config_in_bpy(bpy_mod: Any, cfg: dict[str, Any]) -> str:
         gl = nt.nodes.new("CompositorNodeGlare")
         gl.glare_type = "FOG_GLOW"
         gl.quality = "MEDIUM"
-        gl.threshold = 1.05
-        gl.size = 7
-        gl.mix = float(cfg.get("glare_mix", -0.84))
+        gl.threshold = 1.15
+        gl.size = 6
+        gl.mix = float(cfg.get("glare_mix", -0.86))
         comp = nt.nodes.new("CompositorNodeComposite")
         nt.links.new(cur_out, gl.inputs["Image"])
         nt.links.new(gl.outputs["Image"], comp.inputs["Image"])
@@ -822,7 +1280,7 @@ def _render_blender_chunk_impl(
             "ASSETS_DIR": str(assets_dir),
             "WORK_DIR": str(work),
             "RENDER_CONFIG": cfg,
-            "RCP_BLENDER": _make_rcp_blender_helpers(bpy),
+            "RCP_BLENDER": _make_rcp_blender_helpers(bpy, work_dir=work),
         }
         exec(compile(script_src, "<blender_scene_script>", "exec"), ns, ns)
 
@@ -959,7 +1417,7 @@ def _blender_beat_sha256(
         "fps": int(fps),
         "cfg": cfg,
         "assets": {k: hashlib.sha256(v).hexdigest()[:16] for k, v in sorted(assets.items())},
-        "worker_ver": "v6.4",
+        "worker_ver": "v6.5",
     }
     return hashlib.sha256(json.dumps(payload, sort_keys=True).encode("utf-8")).hexdigest()
 

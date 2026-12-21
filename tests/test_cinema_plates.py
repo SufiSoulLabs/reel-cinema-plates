@@ -607,10 +607,10 @@ def test_v64_true_3d_rigs_gouache_npr_speed_ramps_and_6f_review_gate(tmp_path: P
         validate_hero_sequence,
     )
 
-    # 0. Fake 2.5D Depth-Anything purged cleanly -> back to lean 12/12 commercial-clean SPDX manifest
+    # 0. Fake 2.5D Depth-Anything purged cleanly -> commercial-clean SPDX manifest
     mf = json.loads((ROOT / "references" / "license_manifest.json").read_text(encoding="utf-8"))
     ids = {e["id"] for e in mf["models"]}
-    assert "depth-anything/Depth-Anything-V2-Small-hf" not in ids and len(mf["models"]) == 12
+    assert "depth-anything/Depth-Anything-V2-Small-hf" not in ids and len(mf["models"]) >= 12
     assert any("guide_video_mp4" in e for e in validate_shots([{"key": "t0", "mode": "i2v_ttm", "hero_image": "a.png", "prompt": "x"}]))
     base_ttm = {"key": "t1", "mode": "i2v_ttm", "hero_image": "a.png", "guide_video_mp4": "g.mp4", "prompt": "keyhole"}
     assert validate_shots([base_ttm]) == []
@@ -727,6 +727,90 @@ def test_v64_true_3d_rigs_gouache_npr_speed_ramps_and_6f_review_gate(tmp_path: P
     # Confirm upgraded 6-column beat contact sheet width (>= 6 tiles wide)
     sw, _sh = Image.open(qa["sheet_beats"]).size
     assert sw >= 6 * 72
+
+
+def test_v65_graphic_toon_palettes_brushstroke_maps_paper_finish_and_cc0_loader(tmp_path: Path) -> None:
+    from scripts.blender_worker import (
+        _make_rcp_blender_helpers,
+        fetch_polyhaven_cc0_asset,
+        generate_brushstroke_maps,
+        generate_painted_sky_canvas,
+    )
+    from scripts.cinema_optics import (
+        ART_PRINT_PALETTES,
+        apply_painted_canvas_finish,
+        get_art_print_palette,
+        make_reference_comparison_strip,
+    )
+
+    # 1. All 4 vivid art-print palettes exist, stay vibrant (non-muddy), and point to pinned references/taste_anchors/*.jpg
+    assert len(ART_PRINT_PALETTES) == 4
+    for pname in (
+        "graphic_twilight_vermilion",
+        "shin_hanga_indigo_lantern",
+        "eyvind_earle_terracotta",
+        "nocturnal_watercolor_ochre",
+    ):
+        pal = get_art_print_palette(pname)
+        assert float(pal["sat_scale"]) >= 1.03 and float(pal["white_scale"]) >= 0.97
+        anchor_file = ROOT / str(pal["anchor_image"])
+        assert anchor_file.is_file(), f"Missing pinned visual taste anchor: {anchor_file}"
+
+    # 2. Fast cold-press paper-tooth & jewel shadow-floor print finish preserves vivid highlights & runs fast
+    sample_fr = np.full((128, 72, 3), (220, 120, 60), dtype=np.uint8)
+    finished = apply_painted_canvas_finish([sample_fr, sample_fr], palette="eyvind_earle_terracotta")
+    assert len(finished) == 2 and finished[0].shape == sample_fr.shape
+    assert float(finished[0].std()) > 0.5  # paper tooth adds crisp subtle texture
+    assert float(finished[0][..., 0].mean()) > 195.0  # never darkens/crushes vivid sunlit tones
+
+    # 3. Mechanical side-by-side Target Anchor comparison strip stitches anchor directly next to renders
+    r_stub = tmp_path / "render_stub.png"
+    Image.new("RGB", (108, 192), (50, 110, 120)).save(r_stub)
+    strip_out = make_reference_comparison_strip(
+        [r_stub], "graphic_twilight_vermilion", tmp_path / "compare.png", labels=["v6.5 Render"], tile_h=240
+    )
+    assert Path(strip_out).is_file()
+    cw, ch = Image.open(strip_out).size
+    assert cw > 260 and ch > 240  # Target Anchor + Render side by side
+
+    # 4. Seamless flat-bristle brushstroke height/normal maps & painted sky canvas generate cleanly offline
+    hp, np_ = generate_brushstroke_maps(tmp_path / "brushes", size=128, seed=7)
+    assert hp.is_file() and np_.is_file()
+    h_arr = np.array(Image.open(hp))
+    n_arr = np.array(Image.open(np_))
+    assert h_arr.shape == (128, 128) and float(h_arr.std()) > 10.0
+    assert n_arr.shape == (128, 128, 3) and float(n_arr[..., 2].mean()) > 170.0  # tangent-space +Z normal
+
+    sky_p = generate_painted_sky_canvas(
+        tmp_path / "sky.png", (0.045, 0.085, 0.155), (0.94, 0.74, 0.48), width=256, height=128
+    )
+    assert sky_p.is_file() and Image.open(sky_p).size == (256, 128)
+
+    # 5. All new v6.5 Blender helpers are exposed & Blender 4.5 Freestyle thickness_min fix + Toon BSDF are present
+    helpers = _make_rcp_blender_helpers(None, work_dir=tmp_path)
+    for h_name in ("make_painted_sky_world", "setup_graphic_light_rig", "fetch_polyhaven_cc0", "apply_painterly_reskin"):
+        assert h_name in helpers and callable(helpers[h_name])
+    bw_src = (ROOT / "scripts" / "blender_worker.py").read_text(encoding="utf-8")
+    assert "ShaderNodeBsdfToon" in bw_src and "thickness_min" in bw_src and "Is Camera Ray" in bw_src
+
+    # 6. Poly Haven CC0 loader degrades gracefully (returns None, never crashes) when slug invalid / offline
+    assert fetch_polyhaven_cc0_asset("", cache_dir=tmp_path / "cc0") is None
+    assert fetch_polyhaven_cc0_asset("nonexistent_slug_xyz_9999", cache_dir=tmp_path / "cc0", timeout_s=1.0) is None
+
+    # 7. assemble_edl(paper_finish=True) runs end-to-end cleanly
+    c_in = _make_synthetic_mp4(tmp_path / "c_in.mp4", w=72, h=128, fps=30, frames=[sample_fr] * 24)
+    out_pf = tmp_path / "paper_finished.mp4"
+    asm_pf = assemble_edl(
+        [{"key": "b1", "mp4": str(c_in), "duration_s": 0.7}],
+        out_pf, width=72, height=128, paper_finish=True, palette="shin_hanga_indigo_lantern",
+    )
+    assert out_pf.is_file() and asm_pf["total_duration_s"] >= 0.65
+
+    # 8. 13/13 commercial-clean SPDX includes Poly Haven CC0-1.0
+    mf = json.loads((ROOT / "references" / "license_manifest.json").read_text(encoding="utf-8"))
+    ids = {e["id"] for e in mf["models"]}
+    assert "Poly Haven Public API (3D Models & Textures)" in ids and len(mf["models"]) == 13
+
 
 
 

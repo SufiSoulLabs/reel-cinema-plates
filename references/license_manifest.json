@@ -85,6 +85,13 @@
       "spdx": "Apache-2.0",
       "commercial_ok": true,
       "url": "https://huggingface.co/rzgar/Wan2.2_I2V_LightX2V_Slow-Mo_Fix"
+    },
+    {
+      "id": "Poly Haven Public API (3D Models & Textures)",
+      "role": "100% CC0-1.0 sculpted 3D glTF props & textures imported into Blender 4.5 and re-skinned with Graphic Toon-Gouache shaders",
+      "spdx": "CC0-1.0",
+      "commercial_ok": true,
+      "url": "https://polyhaven.com/license"
     }
   ]
 }

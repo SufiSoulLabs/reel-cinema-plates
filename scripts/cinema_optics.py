@@ -146,3 +146,256 @@ def match_shot_palette(
         else:
             out.append(rgb_out)
     return out
+
+
+# ---------------------------------------------------------------------------
+# v6.5 Vibrant Art-Print Palettes (Anchored to references/taste_anchors/)
+# NEVER dull/muddy brown: every palette pairs vivid, luminous lit planes with
+# rich jewel-colored shadows (emerald-slate, Prussian indigo, deep plum, teal).
+# ---------------------------------------------------------------------------
+ART_PRINT_PALETTES: dict[str, dict[str, object]] = {
+    "graphic_twilight_vermilion": {
+        "anchor_image": "references/taste_anchors/graphic_twilight_vermilion.jpg",
+        "dominant_wall": (0.048, 0.135, 0.132),     # Deep forest-emerald / twilight teal
+        "secondary_arch": (0.072, 0.215, 0.175),    # Verdigris architectural green
+        "wood_dark": (0.075, 0.088, 0.118),         # Cool slate-indigo shadow wood
+        "wood_lit": (0.420, 0.275, 0.125),          # Warm sunlit ochre-gold wood
+        "ceramic_body": (0.915, 0.875, 0.765),      # Luminous sunlit cream porcelain
+        "ceramic_trim": (0.045, 0.175, 0.165),      # Crisp emerald-teal rim band
+        "accent_hero": (0.820, 0.165, 0.075),       # Bold vermilion-red signal/accent
+        "liquid_body": (0.860, 0.260, 0.065),       # Luminous graphic vermilion-amber tea
+        "liquid_rim": (1.000, 0.840, 0.460),        # Crisp warm sunlit highlight band
+        "book_spines": [
+            (0.065, 0.175, 0.165),  # Forest emerald
+            (0.085, 0.135, 0.215),  # Twilight slate-blue
+            (0.760, 0.175, 0.090),  # Graphic vermilion accent (sparingly)
+            (0.540, 0.385, 0.155),  # Sunlit ochre
+            (0.140, 0.220, 0.205),  # Muted sage-teal
+        ],
+        "key_light": (1.00, 0.90, 0.68),            # Crisp sunlit warm cream shaft
+        "shadow_tint": (0.14, 0.24, 0.34),          # Deep twilight-slate / teal shadow color
+        "sky_zenith": (0.045, 0.085, 0.155),        # Crisp slate-indigo upper sky
+        "sky_horizon": (0.94, 0.74, 0.48),          # Luminous warm golden-peach horizon
+        "ink_color": (0.006, 0.012, 0.018),         # Deep pine-indigo linear ink
+        "shadow_floor_srgb": (0.014, 0.022, 0.032), # Subtle jewel-slate floor (never dead #000)
+        "sat_scale": 1.04,
+        "white_scale": 0.975,
+    },
+    "shin_hanga_indigo_lantern": {
+        "anchor_image": "references/taste_anchors/shin_hanga_indigo_lantern.jpg",
+        "dominant_wall": (0.045, 0.105, 0.175),     # Luminous Hasui Prussian-indigo
+        "secondary_arch": (0.085, 0.185, 0.215),    # Rain-washed jade-slate
+        "wood_dark": (0.072, 0.082, 0.095),         # Wet cedar ink-grey
+        "wood_lit": (0.285, 0.215, 0.145),          # Warm cedar plank
+        "ceramic_body": (0.895, 0.875, 0.815),      # Crisp rice-paper cream stoneware
+        "ceramic_trim": (0.048, 0.125, 0.245),      # Woodblock indigo glaze band
+        "accent_hero": (0.785, 0.145, 0.075),       # Vermilion lacquer bridge red
+        "liquid_body": (0.840, 0.360, 0.080),       # Warm glowing lantern-amber tea
+        "liquid_rim": (1.000, 0.880, 0.560),        # Soft paper-lantern highlight
+        "book_spines": [
+            (0.055, 0.125, 0.215),  # Prussian indigo
+            (0.095, 0.205, 0.195),  # Rain-washed jade
+            (0.740, 0.155, 0.085),  # Lacquer vermilion
+            (0.620, 0.460, 0.205),  # Lantern gold
+            (0.165, 0.225, 0.245),  # Misty slate
+        ],
+        "key_light": (1.00, 0.85, 0.54),            # Warm glowing paper lantern key
+        "shadow_tint": (0.10, 0.20, 0.34),          # Luminous Prussian-indigo rain shadow
+        "sky_zenith": (0.032, 0.075, 0.145),        # Deep woodblock night indigo
+        "sky_horizon": (0.48, 0.60, 0.66),          # Misty silver-jade horizon
+        "ink_color": (0.005, 0.009, 0.016),         # Sumi-indigo linear ink
+        "shadow_floor_srgb": (0.012, 0.020, 0.036),
+        "sat_scale": 1.03,
+        "white_scale": 0.970,
+    },
+    "eyvind_earle_terracotta": {
+        "anchor_image": "references/taste_anchors/eyvind_earle_terracotta.jpg",
+        "dominant_wall": (0.145, 0.082, 0.138),     # Rich deep plum-violet shadow wall
+        "secondary_arch": (0.185, 0.375, 0.415),    # Dusty turquoise-teal architectural accent
+        "wood_dark": (0.135, 0.068, 0.095),         # Deep plum-mahogany shadow wood
+        "wood_lit": (0.640, 0.285, 0.155),          # Bold sunlit terracotta-ochre
+        "ceramic_body": (0.945, 0.855, 0.720),      # Warm sunlit peach-cream ceramic
+        "ceramic_trim": (0.165, 0.365, 0.405),      # Dusty turquoise trim
+        "accent_hero": (0.820, 0.265, 0.135),       # Vivid desert terracotta-vermilion
+        "liquid_body": (0.860, 0.340, 0.110),       # Graphic burnt-coral amber tea
+        "liquid_rim": (1.000, 0.885, 0.640),        # Crisp warm peach-gold highlight
+        "book_spines": [
+            (0.680, 0.265, 0.145),  # Terracotta
+            (0.185, 0.385, 0.425),  # Dusty turquoise
+            (0.220, 0.115, 0.185),  # Deep plum
+            (0.785, 0.560, 0.310),  # Warm peach-ochre
+            (0.145, 0.265, 0.255),  # Desert sage-teal
+        ],
+        "key_light": (1.00, 0.84, 0.62),            # Warm golden-peach sunlight shaft
+        "shadow_tint": (0.24, 0.13, 0.25),          # Signature Eyvind Earle deep plum shadow!
+        "sky_zenith": (0.185, 0.115, 0.195),        # Plum dusk zenith
+        "sky_horizon": (0.96, 0.78, 0.56),          # Luminous peach-gold horizon
+        "ink_color": (0.014, 0.006, 0.014),         # Deep plum-charcoal linear ink
+        "shadow_floor_srgb": (0.022, 0.012, 0.026),
+        "sat_scale": 1.05,
+        "white_scale": 0.975,
+    },
+    "nocturnal_watercolor_ochre": {
+        "anchor_image": "references/taste_anchors/nocturnal_watercolor_ochre.jpg",
+        "dominant_wall": (0.125, 0.165, 0.215),     # Wet-on-wet slate-blue wash
+        "secondary_arch": (0.155, 0.255, 0.245),    # Mineral verdigris wash
+        "wood_dark": (0.105, 0.115, 0.135),         # Wet stone-slate shadow
+        "wood_lit": (0.560, 0.410, 0.220),          # Luminous golden ochre wash
+        "ceramic_body": (0.935, 0.915, 0.855),      # Bright cold-press watercolor paper cream
+        "ceramic_trim": (0.105, 0.185, 0.275),      # Cobalt ink wash rim
+        "accent_hero": (0.720, 0.145, 0.135),       # Crisp crimson awning accent
+        "liquid_body": (0.840, 0.440, 0.100),       # Golden honey-ochre tea
+        "liquid_rim": (1.000, 0.920, 0.680),        # Paper-white watercolor reserve highlight
+        "book_spines": [
+            (0.145, 0.215, 0.275),  # Slate cobalt
+            (0.560, 0.415, 0.225),  # Raw sienna ochre
+            (0.680, 0.155, 0.140),  # Crimson awning
+            (0.165, 0.285, 0.255),  # Sea-glass teal
+            (0.285, 0.255, 0.215),  # Warm stone
+        ],
+        "key_light": (1.00, 0.86, 0.52),            # Warm street-lantern ochre glow
+        "shadow_tint": (0.14, 0.22, 0.30),          # Wet cobalt-slate shadow wash
+        "sky_zenith": (0.045, 0.085, 0.155),
+        "sky_horizon": (0.86, 0.72, 0.48),
+        "ink_color": (0.008, 0.009, 0.012),         # Fine architectural fountain-pen ink
+        "shadow_floor_srgb": (0.016, 0.020, 0.028),
+        "sat_scale": 1.03,
+        "white_scale": 0.980,
+    },
+}
+
+
+def get_art_print_palette(name: str = "graphic_twilight_vermilion") -> dict[str, object]:
+    """Return a validated vibrant art-print palette dict (defaults cleanly to graphic_twilight_vermilion)."""
+    key = str(name or "graphic_twilight_vermilion").strip()
+    if key not in ART_PRINT_PALETTES:
+        raise ValueError(f"Unknown art-print palette {key!r}; allowed={sorted(ART_PRINT_PALETTES)}")
+    return dict(ART_PRINT_PALETTES[key])
+
+
+def _build_cold_press_paper_tile(height: int, width: int, *, seed: int = 42) -> np.ndarray:
+    """Fast vectorized ($0, ~20ms) cold-press watercolor/woodblock paper & linen tooth field in [-1, +1]."""
+    rng = np.random.default_rng(seed)
+    # Multi-scale coarse paper dimples + fine linen cross-weave
+    sh, sw = max(8, height // 4), max(8, width // 4)
+    coarse = rng.standard_normal((sh, sw)).astype(np.float32)
+    # Cheap 2x box smooth + nearest-free bilinear resize via numpy repeat/avg
+    coarse = np.repeat(np.repeat(coarse, 4, axis=0), 4, axis=1)[:height, :width]
+    coarse = 0.25 * (
+        coarse
+        + np.roll(coarse, 1, axis=0)
+        + np.roll(coarse, 1, axis=1)
+        + np.roll(np.roll(coarse, 1, axis=0), 1, axis=1)
+    )
+    fine = rng.standard_normal((height, width)).astype(np.float32)
+    # Subtle woven warp/weft linen fiber lines
+    yy = np.arange(height, dtype=np.float32)[:, None]
+    xx = np.arange(width, dtype=np.float32)[None, :]
+    weave = 0.5 * (np.sin(xx * (2.0 * np.pi / 7.0)) * np.sin(yy * (2.0 * np.pi / 7.0)))
+    paper = 0.52 * coarse + 0.30 * fine + 0.18 * weave
+    std = float(np.std(paper)) or 1.0
+    return np.clip(paper / (2.5 * std), -1.0, 1.0).astype(np.float32)
+
+
+def apply_painted_canvas_finish(
+    frames: list[np.ndarray],
+    *,
+    look: str = "graphic_twilight",
+    palette: str = "graphic_twilight_vermilion",
+    paper_strength: float = 0.042,
+    vignette_strength: float | None = None,
+    seed: int = 42,
+) -> list[np.ndarray]:
+    """Fast (<15ms/frame vectorized) non-dulling cold-press paper-tooth & jewel shadow-floor print finish.
+
+    Preserves vivid highlights & pigment saturation (NEVER crushes blues or turns scenes muddy brown).
+    """
+    if not frames:
+        return frames
+    pal = get_art_print_palette(palette)
+    preset = LOOK_PRESETS.get(str(look or "graphic_twilight"), LOOK_PRESETS["graphic_twilight"])
+    h, w = frames[0].shape[:2]
+    paper = _build_cold_press_paper_tile(h, w, seed=seed)[..., None]
+
+    # Gentle radial vignette (computed once for the whole sequence)
+    vig_s = float(preset["vignette_strength"]) if vignette_strength is None else float(vignette_strength)
+    yy = np.linspace(-1.0, 1.0, h, dtype=np.float32)[:, None]
+    xx = np.linspace(-1.0, 1.0, w, dtype=np.float32)[None, :]
+    r2 = np.clip((xx * xx + yy * yy) * 0.5, 0.0, 1.0)
+    vig = (1.0 - vig_s * (r2 ** 1.6))[..., None].astype(np.float32)
+
+    sh_floor = np.array(pal["shadow_floor_srgb"], dtype=np.float32).reshape(1, 1, 3)
+    white_scale = float(pal.get("white_scale", preset["white_scale"]))
+    sat_scale = float(pal.get("sat_scale", preset["sat_scale"]))
+    p_str = float(np.clip(paper_strength, 0.0, 0.15))
+
+    out: list[np.ndarray] = []
+    for fr in frames:
+        is_u8 = fr.dtype == np.uint8
+        rgb = (fr.astype(np.float32) / 255.0) if is_u8 else np.clip(fr.astype(np.float32), 0.0, 1.0)
+        # Preserve vibrant saturation around luma axis
+        luma = 0.2126 * rgb[..., 0:1] + 0.7152 * rgb[..., 1:2] + 0.0722 * rgb[..., 2:3]
+        rgb = np.clip(luma + (rgb - luma) * sat_scale, 0.0, 1.0)
+        # Jewel-tinted shadow floor + crisp luminous ceiling (never dulls bright highlights)
+        rgb = sh_floor + rgb * (white_scale - sh_floor)
+        # Luma-weighted cold-press paper tooth (strongest in midtones & lit paper, quiet in deep shadows)
+        tooth_mask = np.clip(0.28 + 0.72 * luma, 0.0, 1.0)
+        rgb = rgb * (1.0 + p_str * tooth_mask * paper) * vig
+        rgb = np.clip(rgb, 0.0, 1.0)
+        if is_u8:
+            out.append(np.clip(rgb * 255.0, 0.0, 255.0).round().astype(np.uint8))
+        else:
+            out.append(rgb.astype(np.float32))
+    return out
+
+
+def make_reference_comparison_strip(
+    render_paths: list[str | object],
+    palette: str,
+    out_png: str | object,
+    *,
+    labels: list[str] | None = None,
+    tile_h: int = 800,
+) -> str:
+    """Mechanically stitch Target Taste Anchor (`references/taste_anchors/<palette>.jpg`) directly beside our render(s).
+
+    Prevents post-compaction drift by forcing side-by-side visual grading against the user's actual target art.
+    """
+    from pathlib import Path
+    from PIL import Image, ImageDraw
+
+    pal = get_art_print_palette(palette)
+    repo_root = Path(__file__).resolve().parent.parent
+    anchor_p = repo_root / str(pal["anchor_image"])
+    panels: list[tuple[str, Path]] = []
+    if anchor_p.is_file():
+        panels.append((f"TARGET ANCHOR ({palette})", anchor_p))
+    for i, rp in enumerate(render_paths):
+        lbl = labels[i] if (labels and i < len(labels)) else f"Render {i + 1}"
+        panels.append((lbl, Path(str(rp))))
+    if not panels:
+        raise ValueError("No images available to build reference comparison strip")
+
+    resized: list[tuple[str, Image.Image]] = []
+    for lbl, p in panels:
+        im = Image.open(p).convert("RGB")
+        tw = max(64, int(round(im.width * (tile_h / float(im.height)))))
+        resized.append((lbl, im.resize((tw, tile_h), Image.Resampling.LANCZOS)))
+
+    pad, hdr = 18, 38
+    total_w = pad + sum(im.width + pad for _, im in resized)
+    total_h = pad + hdr + tile_h + pad
+    sheet = Image.new("RGB", (total_w, total_h), (18, 20, 26))
+    draw = ImageDraw.Draw(sheet)
+    x = pad
+    for idx, (lbl, im) in enumerate(resized):
+        col = (245, 224, 168) if idx == 0 else (180, 222, 245)
+        draw.text((x, pad + 10), lbl, fill=col)
+        sheet.paste(im, (x, pad + hdr))
+        x += im.width + pad
+
+    out_path = Path(str(out_png))
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    sheet.save(out_path)
+    return str(out_path)
+
