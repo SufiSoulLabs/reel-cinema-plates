@@ -212,6 +212,8 @@ def evaluate_hero_video(
             f_med, f_p95 = _normal_flow_speed(prev_gray, gray, diag, fps)
 
         sharp = _laplacian_var(gray) if not black else 0.0
+        half_w = sw // 2
+        sym_diff = float(np.mean(np.abs(gray[:, :half_w] - gray[:, sw - half_w :][:, ::-1]))) if (not black and half_w > 4) else 0.0
         rows.append({
             "frame": idx,
             "t": round(idx / fps, 4),
@@ -222,6 +224,7 @@ def evaluate_hero_video(
             "flow_med": round(f_med, 5),
             "flow_p95": round(f_p95, 5),
             "sharp": round(sharp, 2),
+            "sym_diff": round(sym_diff, 4),
         })
         if out_dir is not None:
             thumbs.append(rgb_u8.copy())
@@ -229,6 +232,9 @@ def evaluate_hero_video(
         prev_hist = hist
 
     shots = _segment_shots(rows, fps, cut_thr=cut_thr)
+    for sh in shots:
+        seg = rows[sh["f0"] : sh["f1"] + 1]
+        sh["sym_diff_mean"] = round(float(np.mean([r["sym_diff"] for r in seg])), 4) if seg else 0.0
     n_frames = len(rows)
     dur_s = n_frames / max(1.0, fps)
     flow_p95_arr = np.array([r["flow_p95"] for r in rows[1:]], dtype=np.float32) if n_frames > 1 else np.zeros(1, dtype=np.float32)
@@ -246,6 +252,8 @@ def evaluate_hero_video(
     flow_cv = float(flow_p95_arr.std() / max(1e-5, flow_mean))
     num_cuts = max(0, len(shots) - 1)
     mean_p99 = float(p99_arr.mean())
+    sharp_mean = float(np.mean([r["sharp"] for r in rows])) if rows else 0.0
+    sym_mean = float(np.mean([r["sym_diff"] for r in rows if not r["black"]])) if rows else 0.0
     black_frames = sum(1 for r in rows if r["black"])
 
     failures: list[str] = []
@@ -256,7 +264,7 @@ def evaluate_hero_video(
     if black_frames > max(2, int(0.05 * n_frames)):
         failures.append(f"Excessive black frames detected ({black_frames}/{n_frames})")
     if dead_windows:
-        failures.append(f"Dead static >=1s windows at t={dead_windows}s (flow_p95 < {dead_flow_thr})")
+        failures.append(f"Dead static >=1s windows at t={dead_windows}s (flow_p99 < {dead_flow_thr})")
     if require_multibeat and dur_s >= 4.5 and num_cuts == 0 and flow_cv < 0.25:
         failures.append(
             f"Single monotonous shot detected (dur={dur_s:.2f}s, cuts=0, flow_cv={flow_cv:.2f} < 0.25); "
@@ -264,6 +272,13 @@ def evaluate_hero_video(
         )
     if mean_p99 < min_p99_luma:
         warnings.append(f"Crushed/dark highlights (mean p99 luma={mean_p99:.3f} < {min_p99_luma})")
+    if n_frames > 0 and sharp_mean < 120.0:
+        warnings.append(f"Over-smoothed / soft micro-texture (sharpness_mean={sharp_mean:.1f} < 120.0)")
+    if len(shots) >= 2 and all(s.get("sym_diff_mean", 1.0) < 0.085 for s in shots):
+        warnings.append(
+            f"All {len(shots)} beats show extreme bilateral symmetry (mean sym_diff={sym_mean:.3f} < 0.085); "
+            "break dead-center symmetry on at least one beat (rule of thirds / asymmetric framing)."
+        )
     if require_audio:
         if not stream["has_audio"]:
             failures.append("Missing audio stream")
@@ -295,6 +310,8 @@ def evaluate_hero_video(
         "shots": shots,
         "motion": {
             "flow_med_mean": round(float(flow_med_arr.mean()), 4),
+            "flow_p99_mean": round(flow_mean, 4),
+            "flow_p99_max": round(float(flow_p95_arr.max()), 4),
             "flow_p95_mean": round(flow_mean, 4),
             "flow_p95_max": round(float(flow_p95_arr.max()), 4),
             "flow_cv": round(flow_cv, 3),
@@ -302,7 +319,8 @@ def evaluate_hero_video(
         },
         "visual": {
             "luma_p99_mean": round(mean_p99, 4),
-            "sharpness_mean": round(float(np.mean([r["sharp"] for r in rows])) if rows else 0.0, 2),
+            "sharpness_mean": round(sharp_mean, 2),
+            "symmetry_diff_mean": round(sym_mean, 4),
             "black_frames": black_frames,
         },
         "sheet_beats": sheet_path,

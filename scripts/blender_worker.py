@@ -264,6 +264,26 @@ def _dispatch_chunks(
             return list(render_blender_chunk.starmap(args))
 
 
+def _blender_beat_sha256(
+    script_src: str,
+    all_frames: list[int],
+    assets: dict[str, bytes],
+    cfg: dict[str, Any],
+    fps: int,
+) -> str:
+    import hashlib
+
+    payload = {
+        "script_sha": hashlib.sha256(script_src.encode("utf-8")).hexdigest(),
+        "frames": all_frames,
+        "fps": int(fps),
+        "cfg": cfg,
+        "assets": {k: hashlib.sha256(v).hexdigest()[:16] for k, v in sorted(assets.items())},
+        "worker_ver": "v6.1",
+    }
+    return hashlib.sha256(json.dumps(payload, sort_keys=True).encode("utf-8")).hexdigest()
+
+
 def render_blender_beat(
     script_path: Path,
     out_dir: Path,
@@ -281,7 +301,7 @@ def render_blender_beat(
     assets_paths: dict[str, Path] | None = None,
     out_mp4: Path | None = None,
 ) -> dict[str, Any]:
-    """Render an animated Blender 4.5 beat across parallel Modal L4 GPUs into PNGs + optional CFR BT.709 MP4."""
+    """Render an animated Blender 4.5 beat across parallel Modal L4 GPUs into PNGs + optional CFR BT.709 MP4 (SHA-256 cached)."""
     t0 = time.perf_counter()
     script_src = Path(script_path).read_text(encoding="utf-8")
     assets = {k: Path(v).read_bytes() for k, v in (assets_paths or {}).items() if Path(v).is_file()}
@@ -290,13 +310,32 @@ def render_blender_beat(
     )
 
     all_frames = list(frame_list) if frame_list else list(range(1, int(num_frames) + 1))
+    out_dir = Path(out_dir)
+    frames_dir = out_dir / ("draft_frames" if draft else "frames")
+    frames_dir.mkdir(parents=True, exist_ok=True)
+
+    beat_hash = _blender_beat_sha256(script_src, all_frames, assets, cfg, fps)
+    mf_path = out_dir / "blender_manifest.json"
+    cache = json.loads(mf_path.read_text(encoding="utf-8")) if mf_path.is_file() else {}
+    cache_key = "draft" if draft else "beauty"
+    expected_pngs = [frames_dir / f"frame_{int(f_idx):04d}.png" for f_idx in all_frames]
+    mp4_ready = (out_mp4 is None) or bool(frame_list) or Path(out_mp4).is_file()
+    if cache.get(cache_key) == beat_hash and all(p.is_file() for p in expected_pngs) and mp4_ready:
+        return {
+            "status": "CACHE_HIT",
+            "frames_dir": str(frames_dir),
+            "num_frames": len(expected_pngs),
+            "chunks": 0,
+            "backends": ["CACHE"],
+            "draft": bool(draft),
+            "out_mp4": str(out_mp4) if (out_mp4 is not None and not frame_list) else None,
+            "elapsed_s": round(time.perf_counter() - t0, 2),
+        }
+
     cs = max(1, int(chunk_size))
     chunks = [all_frames[i : i + cs] for i in range(0, len(all_frames), cs)]
 
     results = _dispatch_chunks(script_src, chunks, assets, cfg)
-    out_dir = Path(out_dir)
-    frames_dir = out_dir / ("draft_frames" if draft else "frames")
-    frames_dir.mkdir(parents=True, exist_ok=True)
 
     saved: list[Path] = []
     backends: set[str] = set()
@@ -325,6 +364,9 @@ def render_blender_beat(
             check=True,
         )
         mp4_str = str(out_mp4)
+
+    cache[cache_key] = beat_hash
+    mf_path.write_text(json.dumps(cache, indent=2, sort_keys=True) + "\n", encoding="utf-8")
 
     return {
         "status": "OK",

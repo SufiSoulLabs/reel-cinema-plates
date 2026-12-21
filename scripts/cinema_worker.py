@@ -1,14 +1,14 @@
 #!/usr/bin/env python3
-"""Standalone Modal H100 Living Brushstroke Cinema Studio v5.0 (1080x1920 @ 30fps CFR BT.709).
+"""Standalone Modal H100 Directed Hero Cinema Worker v6.1 (1080x1920 @ 30fps CFR BT.709).
 
-Supports 4 SPDX-clean (Apache-2.0 / MIT / BSD-3-Clause / CC0-1.0) painted cinema engines in ONE warm H100 boot:
-  1. `vace_3d_project` (Hero Living Painting): Blender 3D painting projection + native-30fps Pixel-Space Blend-Back -> Wan2.1-VACE-14B + LightX2V 6-step + MIT NAG
-  2. `vace_matchcut` (Portal Match-Cut): First+Last painted keyframe seamless portal bridge -> Wan2.1-VACE-14B + LightX2V 6-step + MIT NAG
-  3. `vace_3d_photo` (Single-Painting 3D Move): Sky-aware Depth-Anything-3 Mono Large 3D camera warp + native-30fps blend-back -> Wan2.1-VACE-14B + MIT NAG
-  4. `i2v_a14b` (Framed Painted B-Roll): Wan2.2-I2V-A14B + LightX2V 4-step + PainterI2V motion boost + MIT NAG
+Supports 3 SPDX-clean (Apache-2.0 / MIT) H100 video engines:
+  1. `i2v_a14b`: Wan2.2-I2V-A14B (27B MoE) + LightX2V 4-step + PainterI2V motion boost + MIT NAG
+  2. `vace_depth_style`: Modal L4 Blender 4.5 3D Mist depth video + stylized Frame-1 ref -> Wan2.1-VACE-14B + LightX2V 6-step + MIT NAG
+  3. `vace_matchcut`: Paint-locked First+Last keyframe portal bridge -> Wan2.1-VACE-14B + LightX2V 6-step + MIT NAG
 
-All shots finish inside the container via MIT RIFE v4.26 arbitrary-timestep 30fps + crisp antialias bicubic 1080x1920,
-followed by $0.00 local CPU Pixel-Space Blend-Back + `apply_painted_canvas_finish()`. SHA-256 cached in `<out_dir>/cinema_manifest.json`.
+All shots finish inside the H100 container via TF32 + MIT RIFE v4.26 30fps + antialias bicubic 1080x1920
++ non-destructive PyTorch GPU look finish & subtle luma-weighted organic paper/film micro-grain (<2ms/frame).
+SHA-256 cached locally in `<out_dir>/cinema_manifest.json`.
 """
 from __future__ import annotations
 
@@ -23,14 +23,6 @@ from typing import Any
 
 import modal
 
-ALLOWED_PHOTO_RIGS = frozenset({
-    "dolly_push_3d",
-    "parallax_orbit_35",
-    "vertigo_warp_3d",
-    "crane_plunge_3d",
-    "whip_surge_3d",
-})
-
 APP_NAME = "reel-cinema-plates-worker"
 VOLUME_NAME = "blender-vace-model-cache"
 CACHE_MOUNT = "/cache/vace"
@@ -44,7 +36,7 @@ LIGHTX2V_A14B_HIGH = "wan2.2_i2v_A14b_high_noise_lora_rank64_lightx2v_4step_1022
 LIGHTX2V_A14B_LOW = "wan2.2_i2v_A14b_low_noise_lora_rank64_lightx2v_4step_1022.safetensors"
 RIFE_ZIP_URL = "https://huggingface.co/hzwer/RIFE/resolve/main/RIFEv4.26_0921.zip"
 
-ALLOWED_MODES = frozenset({"vace_3d_project", "vace_matchcut", "vace_3d_photo", "vace_depth_style", "i2v_a14b"})
+ALLOWED_MODES = frozenset({"i2v_a14b", "vace_depth_style", "vace_matchcut"})
 ALLOWED_ROLES = frozenset({"framed_plate", "hero_full"})
 ALLOWED_LOOKS = frozenset({"graphic_twilight", "optical_nocturne", "noir_painted", "custom"})
 DEFAULT_LOOK = "graphic_twilight"
@@ -99,15 +91,14 @@ cinema_gpu_image = (
         "HF_XET_HIGH_PERFORMANCE": "1",
         "PYTHONUNBUFFERED": "1",
     })
-    .apt_install("ffmpeg", "git", "gcc")
+    .apt_install("ffmpeg", "git")
     .pip_install("torch==2.6.0", "torchvision==0.21.0", index_url="https://download.pytorch.org/whl/cu124")
     .pip_install(
         "diffusers>=0.35.0", "transformers>=4.49.0", "accelerate>=1.3.0",
         "sentencepiece>=0.2.0", "ftfy>=6.2.0", "imageio>=2.36.0", "imageio-ffmpeg>=0.5.1",
         "Pillow>=10.4.0", "numpy>=2.0.0,<3", "hf-xet>=1.1.0",
-        "einops>=0.8.0", "opencv-python-headless>=4.10.0", "safetensors>=0.5.0", "tqdm>=4.66.0",
+        "einops>=0.8.0", "safetensors>=0.5.0", "tqdm>=4.66.0", "peft>=0.14.0",
     )
-    .pip_install("peft>=0.14.0")
 )
 
 cpu_cache_image = (
@@ -135,7 +126,7 @@ def warm_model_cache_cpu(modes: list[str]) -> dict[str, Any]:
         snapshot_download(repo_id=WAN22_A14B_ID)
         hf_hub_download(repo_id=LIGHTX2V_A14B_REPO, filename=LIGHTX2V_A14B_HIGH)
         hf_hub_download(repo_id=LIGHTX2V_A14B_REPO, filename=LIGHTX2V_A14B_LOW)
-    if any(m in modes for m in ("vace_3d_project", "vace_matchcut", "vace_3d_photo", "vace_depth_style")):
+    if any(m in modes for m in ("vace_matchcut", "vace_depth_style")):
         snapshot_download(repo_id=VACE_MODEL_ID)
         hf_hub_download(repo_id=LIGHTX2V_VACE_REPO, filename=LIGHTX2V_VACE_FILE)
     after = sum(1 for _ in Path(CACHE_MOUNT).rglob("*") if _.is_file()) if Path(CACHE_MOUNT).exists() else 0
@@ -147,56 +138,44 @@ def warm_model_cache_cpu(modes: list[str]) -> dict[str, Any]:
 def default_frames_for_mode(mode: str) -> int:
     if mode == "vace_matchcut":
         return 33
-    if mode in ("vace_3d_project", "vace_depth_style"):
+    if mode == "vace_depth_style":
         return 49
-    if mode == "vace_3d_photo":
-        return 65
-    return 65  # i2v_a14b: ~4.0s @ 16fps native (trimmed in Fine Cut to peak 1.5-2.5s beat)
+    return 65
 
 
 def resolve_look(shot: dict[str, Any]) -> str:
-    """Resolve visual look preset (`graphic_twilight` default, `optical_nocturne`, `noir_painted`, or open `custom`)."""
     return str(shot.get("look") or DEFAULT_LOOK).strip()
 
 
 def resolve_exhibit_b_safe(shot: dict[str, Any]) -> bool:
-    """Auto-enforce exhibit-b brand bans on `graphic_twilight` unless explicitly overridden."""
     if "exhibit_b_safe" in shot and shot["exhibit_b_safe"] is not None:
         return bool(shot["exhibit_b_safe"])
     return resolve_look(shot) == "graphic_twilight"
 
 
 def resolve_style_suffix(shot: dict[str, Any]) -> str | None:
-    """Resolve prompt style suffix respecting explicit override (including empty/None) and look preset."""
     if "style_suffix" in shot:
         return shot["style_suffix"]
     return LOOK_STYLE_SUFFIXES.get(resolve_look(shot), "")
 
 
 def resolve_negative_prompt(shot: dict[str, Any]) -> str:
-    """Resolve negative prompt fed into MIT NAG & diffusion pipeline."""
     if shot.get("negative_prompt"):
         return str(shot["negative_prompt"])
     return LOOK_NEG_PROMPTS.get(resolve_look(shot), LOOK_NEG_PROMPTS["custom"])
 
 
 def resolve_native_720p(shot: dict[str, Any]) -> bool:
-    """Cost/speed routing: vace_3d_project w/ blendback defaults to 480x832 (3.4x faster, identical locked pixels)."""
     if "native_720p" in shot and shot["native_720p"] is not None:
         return bool(shot["native_720p"])
     role = str(shot.get("role") or "framed_plate").strip()
     if role != "hero_full":
         return False
     mode = str(shot.get("mode") or "i2v_a14b").strip()
-    if mode == "vace_3d_project" and bool(shot.get("blendback", True)):
-        return False
-    if mode == "vace_depth_style":
-        return False
-    return mode in ("vace_3d_project", "vace_3d_photo", "i2v_a14b")
+    return mode == "i2v_a14b"
 
 
 def resolve_steps(shot: dict[str, Any]) -> int:
-    """Resolve diffusion steps (4 steps for i2v_a14b, 6 steps for VACE modes)."""
     mode = str(shot.get("mode") or "i2v_a14b").strip()
     if shot.get("steps") is not None:
         return max(4, min(20, int(shot["steps"])))
@@ -204,78 +183,70 @@ def resolve_steps(shot: dict[str, Any]) -> int:
 
 
 def resolve_conditioning_scale(shot: dict[str, Any]) -> float:
-    """Resolve VACE control conditioning scale."""
     mode = str(shot.get("mode") or "i2v_a14b").strip()
     if shot.get("conditioning_scale") is not None:
         return float(shot["conditioning_scale"])
-    if mode == "vace_3d_project":
-        return 0.95
-    if mode == "vace_3d_photo":
-        return 0.92
-    if mode == "vace_depth_style":
-        return 0.88
-    return 1.0
+    return 0.88 if mode == "vace_depth_style" else 1.0
 
 
 def resolve_nag_scale(shot: dict[str, Any]) -> float:
-    """Resolve MIT Normalized Attention Guidance scale (3.5 suppresses drift without oversaturation)."""
     if shot.get("nag_scale") is not None:
         return float(shot["nag_scale"])
     return 3.5
 
 
-def resolve_painted_finish(shot: dict[str, Any]) -> bool:
-    """Auto-apply look finish (in-container H100 GPU finish or local CPU fallback for blend-back rigs)."""
-    if "painted_finish" in shot and shot["painted_finish"] is not None:
-        return bool(shot["painted_finish"])
-    return True
-
-
-def resolve_brush_strength(shot: dict[str, Any]) -> float:
-    """Mode/look-aware Kuwahara brush strength: 0.0 on crisp looks & projected shots (zero blur smear!)."""
-    if shot.get("brush_strength") is not None:
-        return max(0.0, min(0.85, float(shot["brush_strength"])))
-    mode = str(shot.get("mode") or "i2v_a14b").strip()
-    look = resolve_look(shot)
-    if mode == "vace_3d_project" or look in ("graphic_twilight", "optical_nocturne", "custom"):
-        return 0.0
-    return 0.32
-
-
 def resolve_motion_amplitude(shot: dict[str, Any]) -> float:
-    """Resolve PainterI2V latent motion-amplitude boost (1.18 default on i2v_a14b fixes 4-step slow-motion damping)."""
     mode = str(shot.get("mode") or "i2v_a14b").strip()
     if shot.get("motion_amplitude") is not None:
         return float(shot["motion_amplitude"])
     return 1.18 if mode == "i2v_a14b" else 1.0
 
 
-def resolve_keyframe_indices(kf_keys: list[int | str], num_frames: int) -> list[int]:
-    """Normalize keyframe frame indices (0-based or negative like -1 for last frame) into valid [0, num_frames-1]."""
-    out: list[int] = []
-    n = max(1, int(num_frames))
-    for k in kf_keys:
-        idx = int(k)
-        if idx < 0:
-            idx = n + idx
-        idx = max(0, min(n - 1, idx))
-        if idx not in out:
-            out.append(idx)
-    return sorted(out)
+def _get_look_preset(look: str) -> dict[str, float]:
+    """Load SSOT preset from cinema_optics.LOOK_PRESETS (with safe self-contained fallback inside remote Modal container)."""
+    try:
+        root = Path(__file__).resolve().parent.parent
+        if str(root) not in sys.path:
+            sys.path.insert(0, str(root))
+        from scripts.cinema_optics import LOOK_PRESETS
+
+        raw = LOOK_PRESETS.get(str(look or "custom").strip(), LOOK_PRESETS["custom"])
+        return {k: float(v) for k, v in raw.items() if isinstance(v, (int, float)) and not isinstance(v, bool)}
+    except Exception:
+        fallback = {
+            "graphic_twilight": {"blue_restraint": 0.0, "sat_scale": 1.02, "black_floor": 0.012, "white_scale": 0.968, "gamma": 1.02, "halation": 0.04, "vignette_strength": 0.12, "grain_strength": 0.008},
+            "optical_nocturne": {"blue_restraint": 0.0, "sat_scale": 1.04, "black_floor": 0.008, "white_scale": 0.980, "gamma": 1.00, "halation": 0.07, "vignette_strength": 0.14, "grain_strength": 0.007},
+            "noir_painted": {"blue_restraint": 0.08, "sat_scale": 0.95, "black_floor": 0.016, "white_scale": 0.900, "gamma": 1.04, "halation": 0.03, "vignette_strength": 0.16, "grain_strength": 0.012},
+            "custom": {"blue_restraint": 0.0, "sat_scale": 1.00, "black_floor": 0.000, "white_scale": 1.000, "gamma": 1.00, "halation": 0.02, "vignette_strength": 0.08, "grain_strength": 0.000},
+        }
+        return fallback.get(str(look or "custom").strip(), fallback["custom"])
 
 
-def apply_gpu_look_finish_torch(frame_bchw, *, look: str = DEFAULT_LOOK):
-    """Fast vectorized PyTorch GPU/CPU non-destructive v6.0 look finish (<2ms/frame on H100)."""
+_VIGNETTE_CACHE: dict[tuple[int, int, str, float], Any] = {}
+
+
+def apply_gpu_look_finish_torch(
+    frame_bchw,
+    *,
+    look: str = DEFAULT_LOOK,
+    preset: dict[str, float] | None = None,
+    frame_idx: int = 0,
+    seed: int = 42,
+):
+    """Fast vectorized PyTorch GPU/CPU non-destructive v6.1 look finish + cached vignette + subtle luma-weighted micro-grain."""
     import torch
     import torch.nn.functional as F
 
-    presets = {
-        "graphic_twilight": (0.0, 1.02, 0.012, 0.968, 1.02, 0.04, 0.12),
-        "optical_nocturne": (0.0, 1.04, 0.008, 0.980, 1.00, 0.07, 0.14),
-        "noir_painted": (0.08, 0.95, 0.016, 0.935, 1.04, 0.03, 0.16),
-        "custom": (0.0, 1.00, 0.000, 1.000, 1.00, 0.02, 0.08),
-    }
-    blue_r, sat_s, b_fl, w_sc, gam, hal, vig_s = presets.get(str(look or "custom").strip(), presets["custom"])
+    p = preset if preset is not None else _get_look_preset(look)
+    blue_r = float(p.get("blue_restraint", 0.0))
+    sat_s = float(p.get("sat_scale", 1.0))
+    b_fl = float(p.get("black_floor", 0.0))
+    w_sc = float(p.get("white_scale", 1.0))
+    gam = float(p.get("gamma", 1.0))
+    hal = float(p.get("halation", 0.0))
+    vig_s = float(p.get("vignette_strength", 0.0))
+    grain_s = float(p.get("grain_strength", 0.0))
+
     x = frame_bchw.float().clamp_(0.0, 1.0)
     if blue_r > 1e-4:
         max_rg = torch.maximum(x[:, 0:1], x[:, 1:2])
@@ -298,11 +269,22 @@ def apply_gpu_look_finish_torch(frame_bchw, *, look: str = DEFAULT_LOOK):
         x = (x + glow * hal).clamp_(0.0, 1.0)
     if vig_s > 1e-4:
         h, w = x.shape[2], x.shape[3]
-        yy = torch.linspace(0.0, 1.0, h, device=x.device).view(1, 1, h, 1)
-        xx = torch.linspace(0.0, 1.0, w, device=x.device).view(1, 1, 1, w)
-        rad2 = ((xx - 0.50) / 0.58) ** 2 + ((yy - 0.48) / 0.62) ** 2
-        vig = 1.0 - vig_s * rad2.clamp_(0.0, 1.4) / 1.4
+        vk = (h, w, str(x.device), round(vig_s, 4))
+        vig = _VIGNETTE_CACHE.get(vk)
+        if vig is None:
+            yy = torch.linspace(0.0, 1.0, h, device=x.device).view(1, 1, h, 1)
+            xx = torch.linspace(0.0, 1.0, w, device=x.device).view(1, 1, 1, w)
+            rad2 = ((xx - 0.50) / 0.58) ** 2 + ((yy - 0.48) / 0.62) ** 2
+            vig = 1.0 - vig_s * rad2.clamp_(0.0, 1.4) / 1.4
+            _VIGNETTE_CACHE[vk] = vig
         x = (x * vig).clamp_(0.0, 1.0)
+    if grain_s > 1e-4:
+        # Subtle luma-weighted monochromatic organic paper/film micro-grain (strongest in midtones, quiet in blacks & highlights)
+        lum_g = 0.2126 * x[:, 0:1] + 0.7152 * x[:, 1:2] + 0.0722 * x[:, 2:3]
+        mid_w = (4.0 * lum_g * (1.0 - lum_g)).clamp_(0.15, 1.0)
+        gen = torch.Generator(device=x.device).manual_seed(int(seed) * 1009 + int(frame_idx) * 37)
+        noise = torch.randn((x.shape[0], 1, x.shape[2], x.shape[3]), generator=gen, device=x.device, dtype=torch.float32)
+        x = (x + noise * (grain_s * mid_w)).clamp_(0.0, 1.0)
     return x
 
 
@@ -341,108 +323,49 @@ def validate_shots(shots: list[dict[str, Any]]) -> list[str]:
         ma = s.get("motion_amplitude")
         if ma is not None and (not isinstance(ma, (int, float)) or not (0.5 <= float(ma) <= 2.0)):
             errors.append(f"shots[{i}] ({key}): motion_amplitude must be in [0.5, 2.0], got {ma!r}")
-        if s.get("light_event") is not None or s.get("atmosphere") is not None:
-            root = Path(__file__).resolve().parent.parent
-            if str(root) not in sys.path:
-                sys.path.insert(0, str(root))
-            from scripts.cinema_optics import (
-                ALLOWED_PAINTED_ATMOSPHERES,
-                ALLOWED_PAINTED_LIGHT_EVENTS,
-                EXHIBIT_B_BANNED_LIGHT_EVENTS,
-            )
-            le = s.get("light_event")
-            if le is not None and str(le).strip() not in ALLOWED_PAINTED_LIGHT_EVENTS:
+        if s.get("light_event") is not None:
+            from scripts.cinema_optics import ALLOWED_PAINTED_LIGHT_EVENTS, EXHIBIT_B_BANNED_LIGHT_EVENTS
+
+            le = str(s["light_event"]).strip()
+            if le not in ALLOWED_PAINTED_LIGHT_EVENTS:
                 errors.append(f"shots[{i}] ({key}): invalid light_event {le!r}; allowed={sorted(ALLOWED_PAINTED_LIGHT_EVENTS)}")
-            elif le is not None and resolve_exhibit_b_safe(s) and str(le).strip() in EXHIBIT_B_BANNED_LIGHT_EVENTS:
-                errors.append(f"shots[{i}] ({key}): light_event {le!r} is banned when exhibit_b_safe=True (exhibit-b/docs/brand.md)")
-            atm = s.get("atmosphere")
-            if atm is not None and str(atm).strip() not in ALLOWED_PAINTED_ATMOSPHERES:
-                errors.append(f"shots[{i}] ({key}): invalid atmosphere {atm!r}; allowed={sorted(ALLOWED_PAINTED_ATMOSPHERES)}")
+            elif resolve_exhibit_b_safe(s) and le in EXHIBIT_B_BANNED_LIGHT_EVENTS:
+                errors.append(f"shots[{i}] ({key}): light_event {le!r} is banned when exhibit_b_safe=True")
         if not str(s.get("prompt") or "").strip():
             errors.append(f"shots[{i}] ({key}): non-empty prompt required")
-        photo_rig = s.get("photo_rig")
-        if photo_rig and photo_rig not in ALLOWED_PHOTO_RIGS:
-            errors.append(f"shots[{i}] ({key}): unknown photo_rig {photo_rig!r}; allowed={sorted(ALLOWED_PHOTO_RIGS)}")
         if mode == "vace_depth_style" and not (s.get("control_video_mp4") and s.get("hero_image")):
             errors.append(f"shots[{i}] ({key}): mode='vace_depth_style' requires 'control_video_mp4' and 'hero_image'")
-        if s.get("scene_spec") is not None:
-            root = Path(__file__).resolve().parent.parent
-            if str(root) not in sys.path:
-                sys.path.insert(0, str(root))
-            from scripts.scene_composer import validate_scene_spec
-            for se in validate_scene_spec(s["scene_spec"]):
-                errors.append(f"shots[{i}] ({key}): scene_spec: {se}")
-        if mode == "vace_3d_project":
-            has_pre = bool(s.get("projected_rgb_mp4") and s.get("disocclusion_mask_mp4"))
-            has_auto = bool(s.get("scene_spec") and isinstance(s.get("keyframes"), dict) and len(s["keyframes"]) >= 1)
-            if not (has_pre or has_auto):
-                errors.append(
-                    f"shots[{i}] ({key}): mode='vace_3d_project' requires ('projected_rgb_mp4' + 'disocclusion_mask_mp4') "
-                    "or ('scene_spec' + non-empty 'keyframes' dict)"
-                )
-        if s.get("keyframes") is not None:
-            if not isinstance(s["keyframes"], dict):
-                errors.append(f"shots[{i}] ({key}): keyframes must be a dict mapping frame index -> image path")
-            else:
-                for kf_k, kf_v in s["keyframes"].items():
-                    try:
-                        int(kf_k)
-                    except (TypeError, ValueError):
-                        errors.append(f"shots[{i}] ({key}): invalid keyframe index {kf_k!r}")
-                    if not str(kf_v or "").strip():
-                        errors.append(f"shots[{i}] ({key}): empty path for keyframe {kf_k!r}")
-        if mode == "vace_3d_photo" and not s.get("hero_image"):
-            errors.append(f"shots[{i}] ({key}): mode='vace_3d_photo' requires 'hero_image'")
         if mode == "vace_matchcut" and not (s.get("frame_start") and s.get("frame_end")):
             errors.append(f"shots[{i}] ({key}): mode='vace_matchcut' requires 'frame_start' and 'frame_end'")
         if mode == "i2v_a14b" and not s.get("hero_image"):
-            errors.append(f"shots[{i}] ({key}): mode={mode!r} requires 'hero_image'")
+            errors.append(f"shots[{i}] ({key}): mode='i2v_a14b' requires 'hero_image'")
     return errors
 
 
 def shot_sha256(shot: dict[str, Any], asset_hashes: list[str]) -> str:
     mode = str(shot.get("mode") or "i2v_a14b")
+    look = resolve_look(shot)
     payload = {
         "key": shot["key"],
         "mode": mode,
-        "look": resolve_look(shot),
+        "look": look,
+        "look_preset": _get_look_preset(look),
+        "exhibit_b_safe": resolve_exhibit_b_safe(shot),
         "role": str(shot.get("role") or "framed_plate").strip(),
         "prompt": str(shot["prompt"]).strip(),
         "style_suffix": resolve_style_suffix(shot),
         "negative_prompt": resolve_negative_prompt(shot),
-        "photo_rig": shot.get("photo_rig"),
-        "scene_spec": shot.get("scene_spec"),
-        "keyframes": sorted(str(k) for k in (shot.get("keyframes") or {}).keys()),
-        "living_mask_boxes": shot.get("living_mask_boxes"),
         "native_720p": resolve_native_720p(shot),
         "steps": resolve_steps(shot),
         "conditioning_scale": resolve_conditioning_scale(shot),
         "nag_scale": resolve_nag_scale(shot),
-        "painted_finish": resolve_painted_finish(shot),
-        "brush_strength": resolve_brush_strength(shot) if resolve_painted_finish(shot) else 0.0,
         "motion_amplitude": resolve_motion_amplitude(shot),
+        "gpu_finish": bool(shot.get("gpu_finish", True)),
         "frames": int(shot.get("frames", default_frames_for_mode(mode))),
         "out_frames": shot.get("out_frames"),
         "seed": int(shot.get("seed", 42)),
-        "keyframe_overscans": shot.get("keyframe_overscans"),
-        "bleed_guard_px": shot.get("bleed_guard_px", 5),
-        "feather_mask_px": shot.get("feather_mask_px", 2.5),
-        "light_pos_xy": list(shot["light_pos_xy"]) if isinstance(shot.get("light_pos_xy"), (list, tuple)) and len(shot["light_pos_xy"]) == 2 else [0.50, 0.56],
-        "breathe_strength": float(shot.get("breathe_strength", 0.12)),
-        "impasto_strength": float(shot.get("impasto_strength", 0.16)),
-        "linen_strength": float(shot.get("linen_strength", 0.014)),
-        "mist_strength": float(shot.get("mist_strength", 0.12)),
-        "light_event": str(shot.get("light_event", "passing_lantern")),
-        "event_strength": float(shot.get("event_strength", 0.24)),
-        "facet_normals": bool(shot.get("facet_normals", True)),
-        "edge_breakup": float(shot.get("edge_breakup", 0.26)),
-        "step_cadence": int(shot.get("step_cadence", 2)),
-        "atmosphere": str(shot.get("atmosphere", "dust_motes")),
-        "blendback": bool(shot.get("blendback", True)),
-        "surface_locked_linen": bool(shot.get("surface_locked_linen", True)),
-        "palette_lock_strength": float(shot.get("palette_lock_strength", 0.55 if shot.get("palette_ref_image") else 0.0)),
         "asset_hashes": asset_hashes,
-        "pipeline_ver": "rcp-v5.0-living-brushstroke-cinema",
+        "pipeline_ver": "rcp-v6.1-directed-hero-cinema",
     }
     return hashlib.sha256(json.dumps(payload, sort_keys=True).encode("utf-8")).hexdigest()
 
@@ -462,11 +385,10 @@ def build_prompt(prompt: str, style_suffix: str | None = PAINTED_STYLE_SUFFIX) -
     volumes={CACHE_MOUNT: model_cache},
 )
 class CinemaH100Worker:
-    """Memory-snapshotted H100 worker (deploy once via `modal deploy scripts/cinema_worker.py` to activate CPU snapshots)."""
+    """Memory-snapshotted H100 worker (deploy once via `modal deploy scripts/cinema_worker.py`)."""
 
     @modal.enter(snap=True)
     def _snapshot_imports(self) -> None:
-        """Pre-import heavy CUDA-safe Python/PyTorch runtime BEFORE Modal takes the CPU memory snapshot."""
         import imageio.v3  # noqa: F401
         import numpy  # noqa: F401
         import torch  # noqa: F401
@@ -478,7 +400,6 @@ class CinemaH100Worker:
 
     @modal.enter(snap=False)
     def _post_snapshot_gpu_imports(self) -> None:
-        """Import CUDA-probing libraries (diffusers) only after restoring onto the live H100 GPU."""
         from diffusers import AutoencoderKLWan, WanImageToVideoPipeline, WanVACEPipeline  # noqa: F401
         from diffusers.schedulers.scheduling_unipc_multistep import UniPCMultistepScheduler  # noqa: F401
 
@@ -488,7 +409,7 @@ class CinemaH100Worker:
 
 
 def _run_batch_h100_impl(jobs: list[dict[str, Any]]) -> dict[str, Any]:
-    """Run all VACE + Wan2.2-I2V-A14B (MIT NAG + direct-VRAM 480p fast path) + RIFE 30fps + bicubic 1080p in 1 GPU boot."""
+    """Run Wan2.2-I2V-A14B and/or Wan2.1-VACE + MIT NAG + RIFE 30fps + H100 GPU Look Finish & Micro-Grain."""
     import gc, subprocess, tempfile, types, urllib.request, zipfile
     import imageio.v3 as iio
     import numpy as np
@@ -506,9 +427,9 @@ def _run_batch_h100_impl(jobs: list[dict[str, Any]]) -> dict[str, Any]:
     before_count = sum(1 for _ in Path(CACHE_MOUNT).rglob("*") if _.is_file()) if Path(CACHE_MOUNT).exists() else 0
 
     class _NAGCrossAttnProcessor:
-        """MIT Normalized Attention Guidance (arXiv:2505.21179) for Wan attn2 cross-attention on CFG-free 4-6 step models."""
+        """MIT Normalized Attention Guidance (arXiv:2505.21179) for CFG-free 4-6 step LightX2V models."""
 
-        def __init__(self, neg_embeds: torch.Tensor | None = None, nag_scale: float = 4.0, nag_tau: float = 2.5, nag_alpha: float = 0.25):
+        def __init__(self, neg_embeds: torch.Tensor | None = None, nag_scale: float = 3.5, nag_tau: float = 2.5, nag_alpha: float = 0.25):
             self.neg_embeds = neg_embeds
             self.nag_scale = float(nag_scale)
             self.nag_tau = float(nag_tau)
@@ -577,7 +498,6 @@ def _run_batch_h100_impl(jobs: list[dict[str, Any]]) -> dict[str, Any]:
             return out
 
     def _install_nag(pipe, neg_text: str) -> list[_NAGCrossAttnProcessor]:
-        """Attach _NAGCrossAttnProcessor strictly to attn2 cross-attention layers; return handle list."""
         procs: list[_NAGCrossAttnProcessor] = []
         try:
             with torch.no_grad():
@@ -603,14 +523,13 @@ def _run_batch_h100_impl(jobs: list[dict[str, Any]]) -> dict[str, Any]:
                         attached += 1
                 if attached:
                     procs.append(proc)
-                    print(f"[nag] attached MIT NAG processor to {attached} attn2 cross-attention blocks")
         except Exception as exc:
             print(f"[nag] skipped gracefully ({exc})")
         return procs
 
     raw_clips: dict[str, tuple[list[np.ndarray], float, int | None, bool]] = {}
     timings: dict[str, float] = {}
-    vace_jobs = [j for j in jobs if j["mode"] in ("vace_3d_project", "vace_matchcut", "vace_3d_photo", "vace_depth_style")]
+    vace_jobs = [j for j in jobs if j["mode"] in ("vace_matchcut", "vace_depth_style")]
     a14b_jobs = [j for j in jobs if j["mode"] == "i2v_a14b"]
 
     def _to_u8(frames_seq) -> list[np.ndarray]:
@@ -623,7 +542,7 @@ def _run_batch_h100_impl(jobs: list[dict[str, Any]]) -> dict[str, Any]:
     with tempfile.TemporaryDirectory() as td:
         tmp = Path(td)
 
-        # 1) Wan2.2-I2V-A14B (27B MoE, 14B active) + LightX2V 4-step + PainterI2V motion boost + MIT NAG
+        # 1) Wan2.2-I2V-A14B + LightX2V 4-step + PainterI2V motion boost + MIT NAG
         if a14b_jobs:
             tl = time.perf_counter()
             vae = AutoencoderKLWan.from_pretrained(WAN22_A14B_ID, subfolder="vae", torch_dtype=torch.float32)
@@ -637,26 +556,19 @@ def _run_batch_h100_impl(jobs: list[dict[str, Any]]) -> dict[str, Any]:
             if hasattr(pipe.vae, "enable_tiling"):
                 pipe.vae.enable_tiling()
 
-            # Direct-VRAM H100 fast path for 480x832 framed_plate batches (eliminates PCIe CPU<->GPU shuffling)
             direct_vram = all(not j.get("native_720p", False) for j in a14b_jobs)
             if direct_vram:
                 try:
                     pipe.to("cuda")
-                    timings["a14b_placement"] = 1.0  # direct_cuda
                 except torch.cuda.OutOfMemoryError:
                     torch.cuda.empty_cache()
                     pipe.enable_model_cpu_offload()
-                    direct_vram = False
-                    timings["a14b_placement"] = 0.0
             else:
                 pipe.enable_model_cpu_offload()
-                timings["a14b_placement"] = 0.0
             active_a14b_neg: str | None = None
             nag_procs: list[_NAGCrossAttnProcessor] = []
             timings["a14b_load_s"] = round(time.perf_counter() - tl, 1)
-            print(f"[a14b] loaded Wan2.2-I2V-A14B ({'direct_cuda' if direct_vram else 'cpu_offload'}) in {timings['a14b_load_s']}s")
 
-            # PainterI2V mean-centered latent motion-amplitude wrapper (fixes 4-step LightX2V slow-motion damping)
             orig_prepare_latents = pipe.prepare_latents
             active_motion_amp = [1.0]
 
@@ -665,7 +577,6 @@ def _run_batch_h100_impl(jobs: list[dict[str, Any]]) -> dict[str, Any]:
                 amp = float(active_motion_amp[0])
                 if abs(amp - 1.0) > 1e-3 and isinstance(res, tuple) and len(res) >= 2 and torch.is_tensor(res[1]) and res[1].ndim == 5 and res[1].shape[2] > 1:
                     cond = res[1].clone()
-                    # Wan I2V condition layout: [mask_ch..., vae_latent_ch(16)]; scale mean-centered delta of latent channels
                     c_lat = cond[:, -16:] if cond.shape[1] >= 16 else cond
                     base = c_lat[:, :, 0:1]
                     diff = c_lat[:, :, 1:] - base
@@ -676,20 +587,20 @@ def _run_batch_h100_impl(jobs: list[dict[str, Any]]) -> dict[str, Any]:
                         cond[:, -16:, 1:] = new_sub
                     else:
                         cond[:, :, 1:] = new_sub
-                    return (res[0], cond, *res[2:])
+                    return (res[0], cond) + res[2:]
                 return res
 
             pipe.prepare_latents = _painter_prepare_latents
 
             for j in a14b_jobs:
                 tg = time.perf_counter()
-                w, h = (720, 1280) if j.get("native_720p", False) else (480, 832)
+                w, h = (720, 1280) if j.get("native_720p") else (480, 832)
                 n_f = ((int(j["frames"]) - 1) // 4) * 4 + 1
                 n_steps = int(j.get("steps") or 4)
                 role = str(j.get("role") or "framed_plate")
                 hi_w = 1.35 if (role == "hero_full" and n_steps >= 6) else 1.0
                 pipe.set_adapters(["high", "low"], adapter_weights=[hi_w, 1.0])
-                active_motion_amp[0] = float(j.get("motion_amplitude", 1.15))
+                active_motion_amp[0] = float(j.get("motion_amplitude", 1.18))
                 neg_text = str(j.get("negative_prompt") or PAINTED_NEG)
                 if float(j.get("nag_scale", 3.5)) > 1.0 and neg_text != active_a14b_neg:
                     nag_procs = _install_nag(pipe, neg_text)
@@ -714,16 +625,13 @@ def _run_batch_h100_impl(jobs: list[dict[str, Any]]) -> dict[str, Any]:
                     out = pipe(**kw).frames[0]
                 dt = round(time.perf_counter() - tg, 1)
                 timings[f"gen_{j['key']}_s"] = dt
-                print(
-                    f"[a14b] {j['key']} ({w}x{h} {n_f}f {n_steps}st hi={hi_w} ma={active_motion_amp[0]} "
-                    f"nag={j.get('nag_scale', 3.5)}) generated in {dt}s"
-                )
+                print(f"[a14b] {j['key']} ({w}x{h} {n_f}f {n_steps}st) generated in {dt}s")
                 raw_clips[j["key"]] = (_to_u8(out), 16.0, j.get("out_frames"), False)
             del pipe, vae
             gc.collect()
             torch.cuda.empty_cache()
 
-        # 2) Wan2.1-VACE-14B + LightX2V 6-step LoRA (3D Painting Projection, Portal Match-Cuts, Single-Painting 3D Moves)
+        # 2) Wan2.1-VACE-14B + LightX2V 6-step (vace_depth_style & vace_matchcut)
         if vace_jobs:
             tl = time.perf_counter()
             vae = AutoencoderKLWan.from_pretrained(VACE_MODEL_ID, subfolder="vae", torch_dtype=torch.float32)
@@ -733,13 +641,13 @@ def _run_batch_h100_impl(jobs: list[dict[str, Any]]) -> dict[str, Any]:
             pipe.set_adapters(["lightx2v"], adapter_weights=[1.0])
             pipe.to("cuda")
             active_neg: str | None = None
-            nag_procs: list[_NAGCrossAttnProcessor] = []
+            nag_procs = []
             timings["vace_load_s"] = round(time.perf_counter() - tl, 1)
 
             for j in vace_jobs:
                 tg = time.perf_counter()
                 w, h = (720, 1280) if j.get("native_720p") else (480, 832)
-                c_scale = float(j.get("conditioning_scale", 0.95 if j["mode"] == "vace_3d_project" else (0.92 if j["mode"] == "vace_3d_photo" else 1.0)))
+                c_scale = float(j.get("conditioning_scale", 0.88 if j["mode"] == "vace_depth_style" else 1.0))
                 n_steps = int(j.get("steps") or 6)
                 neg_text = str(j.get("negative_prompt") or PAINTED_NEG)
                 if float(j.get("nag_scale", 3.5)) > 1.0 and neg_text != active_neg:
@@ -751,10 +659,7 @@ def _run_batch_h100_impl(jobs: list[dict[str, Any]]) -> dict[str, Any]:
                     n_f = ((int(j["frames"]) - 1) // 4) * 4 + 1
                     img_a = ImageOps.fit(Image.open(io.BytesIO(j["frame_start_bytes"])).convert("RGB"), (w, h), method=Image.Resampling.LANCZOS)
                     img_b = ImageOps.fit(Image.open(io.BytesIO(j["frame_end_bytes"])).convert("RGB"), (w, h), method=Image.Resampling.LANCZOS)
-                    extra_refs = [
-                        ImageOps.fit(Image.open(io.BytesIO(b)).convert("RGB"), (w, h), method=Image.Resampling.LANCZOS)
-                        for b in (j.get("ref_bytes") or [])
-                    ]
+                    extra_refs = [ImageOps.fit(Image.open(io.BytesIO(b)).convert("RGB"), (w, h), method=Image.Resampling.LANCZOS) for b in (j.get("ref_bytes") or [])]
                     gray = Image.new("RGB", (w, h), (128, 128, 128))
                     bm, wm = Image.new("L", (w, h), 0), Image.new("L", (w, h), 255)
                     out = pipe(
@@ -767,31 +672,7 @@ def _run_batch_h100_impl(jobs: list[dict[str, Any]]) -> dict[str, Any]:
                         generator=torch.Generator(device="cuda").manual_seed(int(j["seed"])),
                     ).frames[0]
                     raw_clips[j["key"]] = (_to_u8(out), 16.0, int(j.get("out_frames") or 41), True)
-                elif j["mode"] == "vace_3d_project":
-                    pp = tmp / f"{j['key']}_proj.mp4"
-                    mp = tmp / f"{j['key']}_proj_mask.mp4"
-                    pp.write_bytes(j["projected_bytes"])
-                    mp.write_bytes(j["mask_bytes"])
-                    src_p = [Image.fromarray(f).convert("RGB") for f in iio.imiter(str(pp), plugin="FFMPEG")]
-                    src_m = [Image.fromarray(f).convert("L") for f in iio.imiter(str(mp), plugin="FFMPEG")]
-                    n_f = ((min(len(src_p), len(src_m), int(j["frames"])) - 1) // 4) * 4 + 1
-                    idxs = [int(round(i * (len(src_p) - 1) / max(1, n_f - 1))) for i in range(n_f)]
-                    p_frames = [src_p[i].resize((w, h), Image.Resampling.LANCZOS) for i in idxs]
-                    m_frames = [src_m[i].resize((w, h), Image.Resampling.NEAREST) for i in idxs]
-                    refs = [
-                        ImageOps.fit(Image.open(io.BytesIO(b)).convert("RGB"), (w, h), method=Image.Resampling.LANCZOS)
-                        for b in (j.get("ref_bytes") or [])
-                    ]
-                    kw = dict(
-                        video=p_frames, mask=m_frames, prompt=j["prompt"], negative_prompt=neg_text,
-                        height=h, width=w, num_frames=len(p_frames), num_inference_steps=n_steps,
-                        guidance_scale=1.0, conditioning_scale=c_scale,
-                        generator=torch.Generator(device="cuda").manual_seed(int(j["seed"])),
-                    )
-                    if refs:
-                        kw["reference_images"] = refs
-                    raw_clips[j["key"]] = (_to_u8(pipe(**kw).frames[0]), 16.0, j.get("out_frames"), False)
-                elif j["mode"] == "vace_depth_style":
+                else:  # vace_depth_style
                     cp = tmp / f"{j['key']}_ctrl.mp4"
                     cp.write_bytes(j["control_bytes"])
                     src_c = [Image.fromarray(f).convert("RGB") for f in iio.imiter(str(cp), plugin="FFMPEG")]
@@ -800,10 +681,7 @@ def _run_batch_h100_impl(jobs: list[dict[str, Any]]) -> dict[str, Any]:
                     c_frames = [src_c[i].resize((w, h), Image.Resampling.LANCZOS) for i in idxs]
                     wm = Image.new("L", (w, h), 255)
                     hero_ref = ImageOps.fit(Image.open(io.BytesIO(j["hero_bytes"])).convert("RGB"), (w, h), method=Image.Resampling.LANCZOS)
-                    extra_refs = [
-                        ImageOps.fit(Image.open(io.BytesIO(b)).convert("RGB"), (w, h), method=Image.Resampling.LANCZOS)
-                        for b in (j.get("ref_bytes") or [])
-                    ]
+                    extra_refs = [ImageOps.fit(Image.open(io.BytesIO(b)).convert("RGB"), (w, h), method=Image.Resampling.LANCZOS) for b in (j.get("ref_bytes") or [])]
                     out = pipe(
                         video=c_frames, mask=[wm] * len(c_frames), reference_images=([hero_ref] + extra_refs)[:3],
                         prompt=j["prompt"], negative_prompt=neg_text,
@@ -812,34 +690,14 @@ def _run_batch_h100_impl(jobs: list[dict[str, Any]]) -> dict[str, Any]:
                         generator=torch.Generator(device="cuda").manual_seed(int(j["seed"])),
                     ).frames[0]
                     raw_clips[j["key"]] = (_to_u8(out), 16.0, j.get("out_frames"), False)
-                else:  # vace_3d_photo
-                    wp = tmp / f"{j['key']}_warped.mp4"
-                    mp = tmp / f"{j['key']}_mask.mp4"
-                    wp.write_bytes(j["warped_bytes"])
-                    mp.write_bytes(j["mask_bytes"])
-                    src_w = [Image.fromarray(f).convert("RGB") for f in iio.imiter(str(wp), plugin="FFMPEG")]
-                    src_m = [Image.fromarray(f).convert("L") for f in iio.imiter(str(mp), plugin="FFMPEG")]
-                    n_f = ((min(len(src_w), len(src_m), int(j["frames"])) - 1) // 4) * 4 + 1
-                    idxs = [int(round(i * (len(src_w) - 1) / max(1, n_f - 1))) for i in range(n_f)]
-                    w_frames = [src_w[i].resize((w, h), Image.Resampling.LANCZOS) for i in idxs]
-                    m_frames = [src_m[i].resize((w, h), Image.Resampling.NEAREST) for i in idxs]
-                    hero_ref = ImageOps.fit(Image.open(io.BytesIO(j["hero_bytes"])).convert("RGB"), (w, h), method=Image.Resampling.LANCZOS)
-                    out = pipe(
-                        video=w_frames, mask=m_frames, reference_images=[hero_ref],
-                        prompt=j["prompt"], negative_prompt=neg_text,
-                        height=h, width=w, num_frames=len(w_frames), num_inference_steps=n_steps,
-                        guidance_scale=1.0, conditioning_scale=c_scale,
-                        generator=torch.Generator(device="cuda").manual_seed(int(j["seed"])),
-                    ).frames[0]
-                    raw_clips[j["key"]] = (_to_u8(out), 16.0, j.get("out_frames"), False)
                 dt = round(time.perf_counter() - tg, 1)
                 timings[f"gen_{j['key']}_s"] = dt
-                print(f"[vace] {j['key']} ({j['mode']} {w}x{h} {n_steps}st cs={c_scale} nag={j.get('nag_scale', 3.5)}) generated in {dt}s")
+                print(f"[vace] {j['key']} ({j['mode']} {w}x{h} {n_steps}st cs={c_scale}) generated in {dt}s")
             del pipe, vae
             gc.collect()
             torch.cuda.empty_cache()
 
-        # 3) In-container MIT RIFE v4.26 arbitrary-timestep 30fps + crisp antialias bicubic 1080x1920 + optional PyTorch GPU finish
+        # 3) MIT RIFE v4.26 30fps + crisp antialias bicubic 1080x1920 + H100 PyTorch GPU Look Finish & Micro-Grain
         job_by_key = {str(j["key"]): j for j in jobs}
         polish_dir = Path(CACHE_MOUNT) / "polish"
         polish_dir.mkdir(parents=True, exist_ok=True)
@@ -878,14 +736,15 @@ def _run_batch_h100_impl(jobs: list[dict[str, Any]]) -> dict[str, Any]:
             for key, (frs, sfps, custom_out_f, ease_s) in raw_clips.items():
                 tp = time.perf_counter()
                 j_meta = job_by_key.get(key, {})
-                do_gpu_fin = bool(j_meta.get("gpu_finish", False))
+                do_gpu_fin = bool(j_meta.get("gpu_finish", True))
                 look_name = str(j_meta.get("look") or DEFAULT_LOOK)
+                look_preset = j_meta.get("look_preset")
+                j_seed = int(j_meta.get("seed", 42))
                 n_src, h0, w0 = len(frs), frs[0].shape[0], frs[0].shape[1]
                 n_out = int(custom_out_f) if custom_out_f else (int(round(((n_src - 1) / sfps) * 30.0)) + 1)
                 ph, pw = ((h0 - 1) // 64 + 1) * 64, ((w0 - 1) // 64 + 1) * 64
                 t_src = [F.pad(torch.from_numpy(f).cuda().permute(2, 0, 1).unsqueeze(0).float().div_(255.0), (0, pw - w0, 0, ph - h0), mode="replicate") for f in frs]
 
-                # Step 3A: MIT RIFE v4.26 arbitrary-timestep interpolation -> smooth 30fps frames [n_out, 3, h0, w0]
                 rife_frames: list[torch.Tensor] = []
                 for k_i in range(n_out):
                     if ease_s:
@@ -910,7 +769,7 @@ def _run_batch_h100_impl(jobs: list[dict[str, Any]]) -> dict[str, Any]:
                 )
                 assert proc.stdin is not None
 
-                for rf in rife_frames:
+                for f_idx, rf in enumerate(rife_frames):
                     fr = rf.unsqueeze(0).cuda().float().clamp_(0.0, 1.0)
                     sc = max(1920 / fr.shape[2], 1080 / fr.shape[3])
                     nh, nw = int(round(fr.shape[2] * sc)), int(round(fr.shape[3] * sc))
@@ -918,7 +777,7 @@ def _run_batch_h100_impl(jobs: list[dict[str, Any]]) -> dict[str, Any]:
                     y0, x0 = (nh - 1920) // 2, (nw - 1080) // 2
                     crop = rs[:, :, y0 : y0 + 1920, x0 : x0 + 1080].clamp_(0.0, 1.0)
                     if do_gpu_fin:
-                        crop = apply_gpu_look_finish_torch(crop, look=look_name)
+                        crop = apply_gpu_look_finish_torch(crop, look=look_name, preset=look_preset, frame_idx=f_idx, seed=j_seed)
                     proc.stdin.write((crop[0].clamp_(0.0, 1.0).permute(1, 2, 0) * 255.0).round().byte().cpu().numpy().tobytes())
                 if do_gpu_fin:
                     gpu_finished_keys.append(key)
@@ -941,210 +800,35 @@ def _run_batch_h100_impl(jobs: list[dict[str, Any]]) -> dict[str, Any]:
     }
 
 
-def finish_noir_painted_plate(
-    raw_mp4: Path,
-    out_mp4: Path,
-    shot: dict[str, Any],
-    *,
-    rig_dir: Path | None = None,
-    z_maps_npy: Path | None = None,
-    work_dir: Path | None = None,
-    base_dir: Path | None = None,
-) -> Path:
-    """Apply $0.00 local CPU Pixel-Space Blend-Back + `apply_painted_canvas_finish()` to any rendered `noir_painted` plate."""
-    import subprocess
-    import numpy as np
-    from PIL import Image
-
-    root = Path(__file__).resolve().parent.parent
-    if str(root) not in sys.path:
-        sys.path.insert(0, str(root))
-    from scripts.blender_projector import blend_vace_over_projection, load_blendback_layers
-    from scripts.cinema_optics import (
-        apply_painted_canvas_finish,
-        load_rig_depth_meters,
-        load_rig_normals,
-        load_rig_shafts,
-    )
-    from scripts.composite_helpers import probe_reel_mp4
-    from scripts.scene_composer import eval_spec_mist_bounds
-
-    info = probe_reel_mp4(raw_mp4)
-    w, h = int(info["width"]), int(info["height"])
-    raw_bytes = subprocess.check_output(
-        ["ffmpeg", "-v", "error", "-i", str(raw_mp4), "-f", "rawvideo", "-pix_fmt", "rgb24", "-"]
-    )
-    frame_sz = w * h * 3
-    n = len(raw_bytes) // frame_sz
-    if n <= 0:
-        raise RuntimeError(f"Decoded 0 frames from {raw_mp4}")
-    frames = [
-        np.frombuffer(raw_bytes[i * frame_sz : (i + 1) * frame_sz], dtype=np.uint8).reshape((h, w, 3)).copy()
-        for i in range(n)
-    ]
-
-    # v5.0 Pixel-Space Blend-Back: keep 90-95% locked brushwork 100% razor-sharp (zero VAE blur / RIFE shimmer!)
-    if bool(shot.get("blendback", True)):
-        if rig_dir is not None:
-            bb = load_blendback_layers(
-                rig_dir,
-                target_n=n,
-                target_size=(w, h),
-                living_mask_boxes=shot.get("living_mask_boxes"),
-            )
-            if bb is not None:
-                frames = blend_vace_over_projection(frames, bb[0], bb[1])
-        elif z_maps_npy is not None and z_maps_npy.is_file():
-            stem = z_maps_npy.name.replace("_z_maps.npy", "")
-            bb_w = z_maps_npy.parent / f"{stem}_bb_warped.mp4"
-            bb_m = z_maps_npy.parent / f"{stem}_bb_mask.mp4"
-            w_mp4 = bb_w if (bb_w.is_file() and bb_m.is_file()) else (z_maps_npy.parent / f"{stem}_warped.mp4")
-            m_mp4 = bb_m if (bb_w.is_file() and bb_m.is_file()) else (z_maps_npy.parent / f"{stem}_mask.mp4")
-            if w_mp4.is_file() and m_mp4.is_file():
-                wb = subprocess.check_output(
-                    ["ffmpeg", "-v", "error", "-i", str(w_mp4), "-vf", f"scale={w}:{h}:flags=lanczos", "-f", "rawvideo", "-pix_fmt", "rgb24", "-"]
-                )
-                mb = subprocess.check_output(
-                    ["ffmpeg", "-v", "error", "-i", str(m_mp4), "-vf", f"scale={w}:{h}:flags=bilinear", "-f", "rawvideo", "-pix_fmt", "gray", "-"]
-                )
-                wn = len(wb) // (w * h * 3)
-                mn = len(mb) // (w * h)
-                # Only blend-back on exact 1:1 timestamp match (never linearly double-expose 16fps onto 30fps!)
-                if wn == n and mn == n:
-                    p_proj = [np.frombuffer(wb[i * w * h * 3 : (i + 1) * w * h * 3], dtype=np.uint8).reshape((h, w, 3)) for i in range(n)]
-                    p_mask = [np.frombuffer(mb[i * w * h : (i + 1) * w * h], dtype=np.uint8).reshape((h, w)).astype(np.float32) / 255.0 for i in range(n)]
-                    frames = blend_vace_over_projection(frames, p_proj, p_mask)
-
-    z_maps: list[np.ndarray] | None = None
-    n_maps: list[np.ndarray] | None = None
-    s_maps: list[np.ndarray] | None = None
-
-    if rig_dir is not None and any(rig_dir.glob("depth_*.png")):
-        if shot.get("scene_spec") is not None:
-            ms, md = eval_spec_mist_bounds(shot["scene_spec"])
-        else:
-            ms, md = 0.14, 11.0
-        z_maps = load_rig_depth_meters(rig_dir, ms, md, target_n=n, target_size=(w, h))
-        if any(rig_dir.glob("normal_*.png")):
-            n_maps = load_rig_normals(rig_dir, target_n=n, target_size=(w, h))
-        s_maps = load_rig_shafts(rig_dir, target_n=n, target_size=(w, h))
-    elif z_maps_npy is not None and z_maps_npy.is_file():
-        z_src = np.load(str(z_maps_npy))
-        n_src = len(z_src)
-        z_maps = []
-        for k in range(n):
-            pos = (k / max(1, n - 1)) * (n_src - 1)
-            i0 = min(n_src - 1, int(pos))
-            i1 = min(n_src - 1, i0 + 1)
-            frac = pos - i0
-            zb = z_src[i0].astype(np.float32) * (1.0 - frac) + z_src[i1].astype(np.float32) * frac
-            z_maps.append(np.asarray(Image.fromarray(zb, mode="F").resize((w, h), Image.Resampling.BILINEAR), dtype=np.float32))
-    else:
-        # Universal $0.00 CPU Apache-2.0 Depth-Anything fallback (i2v_a14b / vace_matchcut / pre-baked depth)
-        from scripts.video_depth import extract_video_depth_maps
-
-        vd_dir = (work_dir or out_mp4.parent) / f"_vdepth_{shot['key']}"
-        d_files = extract_video_depth_maps(raw_mp4, vd_dir)
-        raw_near = [np.asarray(Image.open(p).convert("L"), dtype=np.float32) / 255.0 for p in d_files]
-        n_src = len(raw_near)
-        z_near, z_far = 1.4, 8.5
-        z_maps = []
-        for k in range(n):
-            pos = (k / max(1, n - 1)) * (n_src - 1)
-            i0 = min(n_src - 1, int(pos))
-            i1 = min(n_src - 1, i0 + 1)
-            frac = pos - i0
-            nm = raw_near[i0] * (1.0 - frac) + raw_near[i1] * frac
-            inv_z = (1.0 / z_far) + nm * ((1.0 / z_near) - (1.0 / z_far))
-            zm = (1.0 / np.maximum(inv_z, 1e-4)).astype(np.float32)
-            z_maps.append(np.asarray(Image.fromarray(zm, mode="F").resize((w, h), Image.Resampling.BILINEAR), dtype=np.float32))
-
-    pal_ref_rgb: np.ndarray | None = None
-    pal_ref_raw = shot.get("palette_ref_image")
-    if pal_ref_raw:
-        prp = Path(pal_ref_raw)
-        if not prp.is_absolute() and base_dir is not None:
-            prp = base_dir / prp
-        if prp.is_file():
-            pal_ref_rgb = np.asarray(Image.open(prp).convert("RGB"), dtype=np.uint8)
-    pal_strength = float(shot.get("palette_lock_strength", 0.55 if pal_ref_rgb is not None else 0.0))
-
-    lp = shot.get("light_pos_xy")
-    light_xy = (float(lp[0]), float(lp[1])) if isinstance(lp, (list, tuple)) and len(lp) == 2 else (0.50, 0.56)
-    finished = apply_painted_canvas_finish(
-        frames,
-        z_maps,
-        look=resolve_look(shot),
-        normal_maps=n_maps,
-        shaft_maps=s_maps,
-        light_pos_xy=light_xy,
-        breathe_strength=float(shot.get("breathe_strength", 0.12)),
-        brush_strength=resolve_brush_strength(shot),
-        impasto_strength=float(shot.get("impasto_strength", 0.16)),
-        linen_strength=float(shot.get("linen_strength", 0.014)),
-        surface_locked_linen=bool(shot.get("surface_locked_linen", True)),
-        mist_strength=float(shot.get("mist_strength", 0.12)),
-        light_event=str(shot.get("light_event", "passing_lantern")),
-        event_strength=float(shot.get("event_strength", 0.24)),
-        facet_normals=bool(shot.get("facet_normals", True)),
-        edge_breakup=float(shot.get("edge_breakup", 0.26)),
-        step_cadence=int(shot.get("step_cadence", 2)),
-        atmosphere=str(shot.get("atmosphere", "dust_motes")),
-        palette_ref_rgb=pal_ref_rgb,
-        palette_lock_strength=pal_strength,
-        seed=int(shot.get("seed", 42)),
-    )
-
-    out_mp4.parent.mkdir(parents=True, exist_ok=True)
-    enc = subprocess.Popen(
-        [
-            "ffmpeg", "-y", "-v", "error",
-            "-f", "rawvideo", "-vcodec", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{w}x{h}", "-r", "30", "-i", "-",
-            "-an", "-c:v", "libx264", "-preset", "medium", "-crf", "16", "-pix_fmt", "yuv420p",
-            "-r", "30", "-vsync", "cfr",
-            "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709",
-            "-movflags", "+faststart", str(out_mp4),
-        ],
-        stdin=subprocess.PIPE,
-    )
-    assert enc.stdin is not None
-    for fr in finished:
-        enc.stdin.write(fr.tobytes())
-    enc.stdin.close()
-    if enc.wait() != 0:
-        raise RuntimeError(f"FFmpeg encode failed for painted finish: {out_mp4}")
-    return out_mp4
-
-
 def _dispatch_modal_batch(
     pending: list[dict[str, Any]],
     *,
     modes_needed: list[str],
-    warm_cache: bool = False,
+    warm_cache: bool,
 ) -> dict[str, Any]:
-    """Use deployed memory-snapshotted CinemaH100Worker when available, falling back to ephemeral app.run()."""
+    """Use deployed snapshotted `CinemaH100Worker` when available, falling back seamlessly to ephemeral `app.run()`."""
     try:
-        worker_cls = modal.Cls.from_name(APP_NAME, "CinemaH100Worker")
+        cls_ref = modal.Cls.from_name(APP_NAME, "CinemaH100Worker")
         if warm_cache:
-            warm_fn = modal.Function.from_name(APP_NAME, "warm_model_cache_cpu")
-            warm_info = warm_fn.remote(modes_needed)
-            print(f"[cache] deployed cpu pre-warm: {warm_info}", flush=True)
-        return worker_cls().render_batch.remote(pending)
+            try:
+                warm_fn = modal.Function.from_name(APP_NAME, "warm_model_cache_cpu")
+                print("[modal] pre-warming cache (deployed):", warm_fn.remote(modes_needed))
+            except Exception:
+                pass
+        return cls_ref().render_batch.remote(pending)
     except Exception as exc:
-        print(f"[modal] deployed CinemaH100Worker fallback ({exc}); running ephemeral app...", flush=True)
+        print(f"[modal] deployed snapshot lookup fallback ({exc}); running ephemeral app...")
         with modal.enable_output(), app.run():
             if warm_cache:
-                warm_info = warm_model_cache_cpu.remote(modes_needed)
-                print(f"[cache] cpu pre-warm: {warm_info}", flush=True)
+                print("[modal] pre-warming cache on cheap CPU:", warm_model_cache_cpu.remote(modes_needed))
             return CinemaH100Worker().render_batch.remote(pending)
 
 
-def generate_plates(manifest_path: Path, out_dir: Path, *, warm_cache: bool = False) -> dict[str, Any]:
-    """Generate, auto-finish (`noir_painted`), and SHA-256 cache all declared shots in one warm Modal H100 batch."""
-    manifest_path = manifest_path.resolve()
-    base_dir = manifest_path.parent
-    raw = json.loads(manifest_path.read_text(encoding="utf-8"))
-    shots = raw.get("shots", raw) if isinstance(raw, dict) else raw
+def generate_plates(shots_json: Path, out_dir: Path, *, warm_cache: bool = False) -> dict[str, Any]:
+    """Generate/cache 1080x1920@30fps CFR BT.709 cinema plates from shots.json in ONE warm Modal H100 boot."""
+    data = json.loads(shots_json.read_text(encoding="utf-8"))
+    shots = data["shots"] if isinstance(data, dict) else data
+    base_dir = shots_json.parent
     errs = validate_shots(shots)
     if errs:
         raise ValueError("Invalid shots manifest:\n  - " + "\n  - ".join(errs))
@@ -1162,66 +846,33 @@ def generate_plates(manifest_path: Path, out_dir: Path, *, warm_cache: bool = Fa
     pending: list[dict[str, Any]] = []
     cached: list[str] = []
     hashes: dict[str, str] = {}
-    finish_meta: dict[str, tuple[dict[str, Any], Path | None, Path | None]] = {}
 
     for s in shots:
         key, mode = str(s["key"]), str(s.get("mode") or "i2v_a14b")
         look = resolve_look(s)
         named_paths = [
             (field, _resolve(s.get(field)))
-            for field in (
-                "hero_image", "last_image", "frame_start", "frame_end", "control_video_mp4",
-                "projected_rgb_mp4", "disocclusion_mask_mp4", "backdrop_image", "palette_ref_image",
-            )
+            for field in ("hero_image", "last_image", "frame_start", "frame_end", "control_video_mp4")
             if s.get(field)
         ]
-        kf_named = [(f"keyframes[{k}]", _resolve(v)) for k, v in sorted((s.get("keyframes") or {}).items())]
         ref_named = [(f"ref_images[{i}]", _resolve(r)) for i, r in enumerate(s.get("ref_images") or [])]
-        for field, p in named_paths + kf_named + ref_named:
+        for field, p in named_paths + ref_named:
             if p is None or not p.is_file():
                 raise FileNotFoundError(f"Shot {key!r}: missing {field} file: {p}")
         paths = [p for _, p in named_paths if p is not None]
-        kf_paths = [p for _, p in kf_named if p is not None]
         ref_paths = [p for _, p in ref_named if p is not None]
-        asset_hashes = [hashlib.sha256(p.read_bytes()).hexdigest()[:16] for p in paths + kf_paths + ref_paths]
+        asset_hashes = [hashlib.sha256(p.read_bytes()).hexdigest()[:16] for p in paths + ref_paths]
         h = shot_sha256(s, asset_hashes)
         hashes[key] = h
         if cache.get(key) == h and (out_dir / f"{key}.mp4").is_file():
             cached.append(key)
             continue
 
-        # Resume local painted finish if a previous run already saved matching raw Modal bytes ($0.00 GPU)
-        raw_resume = out_dir / f"_raw_{key}.mp4"
-        if resolve_painted_finish(s) and cache.get(f"_raw:{key}") == h and raw_resume.is_file():
-            r_dir = _resolve(s.get("rig_dir"))
-            if r_dir is None:
-                pr_cand = _resolve(s.get("projected_rgb_mp4"))
-                for cand in (pr_cand.parent if pr_cand else None, out_dir / f"_proj_{key}"):
-                    if cand is not None and any(cand.glob("depth_*.png")):
-                        r_dir = cand
-                        break
-            z_cand = out_dir / f"_photo3d_{key}" / f"{s.get('photo_rig') or 'dolly_push_3d'}_z_maps.npy"
-            finish_noir_painted_plate(
-                raw_resume, out_dir / f"{key}.mp4", s,
-                rig_dir=r_dir, z_maps_npy=z_cand if z_cand.is_file() else None, work_dir=out_dir, base_dir=base_dir,
-            )
-            raw_resume.unlink(missing_ok=True)
-            cache.pop(f"_raw:{key}", None)
-            cache[key] = h
-            mf_path.write_text(json.dumps(cache, indent=2, sort_keys=True) + "\n", encoding="utf-8")
-            cached.append(key)
-            continue
-
-        shot_rig_dir: Path | None = _resolve(s.get("rig_dir"))
-        shot_z_npy: Path | None = None
-
-        wants_gpu_finish = bool(
-            s.get("gpu_finish", mode in ("i2v_a14b", "vace_matchcut", "vace_depth_style") and shot_rig_dir is None)
-        ) and resolve_painted_finish(s)
         job: dict[str, Any] = {
             "key": key,
             "mode": mode,
             "look": look,
+            "look_preset": _get_look_preset(look),
             "role": str(s.get("role") or "framed_plate").strip(),
             "prompt": build_prompt(s["prompt"], resolve_style_suffix(s)),
             "negative_prompt": resolve_negative_prompt(s),
@@ -1233,94 +884,29 @@ def generate_plates(manifest_path: Path, out_dir: Path, *, warm_cache: bool = Fa
             "frames": int(s.get("frames", default_frames_for_mode(mode))),
             "out_frames": s.get("out_frames"),
             "seed": int(s.get("seed", 42)),
-            "gpu_finish": wants_gpu_finish,
+            "gpu_finish": bool(s.get("gpu_finish", True)),
         }
         if mode == "i2v_a14b":
             hp = _resolve(s["hero_image"])
-            assert hp is not None and hp.is_file(), f"Missing hero_image: {hp}"
+            assert hp is not None and hp.is_file()
             job["hero_bytes"] = hp.read_bytes()
             lp = _resolve(s.get("last_image"))
             if lp and lp.is_file():
                 job["last_bytes"] = lp.read_bytes()
         elif mode == "vace_matchcut":
             fa, fb = _resolve(s["frame_start"]), _resolve(s["frame_end"])
-            assert fa and fa.is_file() and fb and fb.is_file(), f"Missing matchcut frames: {fa}, {fb}"
+            assert fa and fa.is_file() and fb and fb.is_file()
             job["frame_start_bytes"] = fa.read_bytes()
             job["frame_end_bytes"] = fb.read_bytes()
             if ref_paths:
                 job["ref_bytes"] = [p.read_bytes() for p in ref_paths if p.is_file()][:2]
-        elif mode == "vace_depth_style":
-            cp = _resolve(s["control_video_mp4"])
-            hp = _resolve(s["hero_image"])
-            assert cp and cp.is_file() and hp and hp.is_file(), f"Missing vace_depth_style inputs: {cp}, {hp}"
+        else:  # vace_depth_style
+            cp, hp = _resolve(s["control_video_mp4"]), _resolve(s["hero_image"])
+            assert cp and cp.is_file() and hp and hp.is_file()
             job["control_bytes"] = cp.read_bytes()
             job["hero_bytes"] = hp.read_bytes()
             if ref_paths:
                 job["ref_bytes"] = [p.read_bytes() for p in ref_paths if p.is_file()][:2]
-        elif mode == "vace_3d_project":
-            root = Path(__file__).resolve().parent.parent
-            if str(root) not in sys.path:
-                sys.path.insert(0, str(root))
-            pr_p = _resolve(s.get("projected_rgb_mp4"))
-            pm_p = _resolve(s.get("disocclusion_mask_mp4"))
-            if pr_p is None or pm_p is None:
-                from scripts.blender_projector import render_projected_painting
-                kf_map: dict[int, Path] = {}
-                for kf_k, kf_v in (s.get("keyframes") or {}).items():
-                    kp = _resolve(kf_v)
-                    assert kp is not None and kp.is_file(), f"Missing keyframe image {kf_k}: {kp}"
-                    idx0 = resolve_keyframe_indices([kf_k], job["frames"])[0]
-                    kf_map[idx0 + 1] = kp  # Blender frames are 1-based
-                ov_map: dict[int, float] = {}
-                for ok, ov in (s.get("keyframe_overscans") or {}).items():
-                    idx0 = resolve_keyframe_indices([ok], job["frames"])[0]
-                    ov_map[idx0 + 1] = float(ov)
-                bd_p = _resolve(s.get("backdrop_image"))
-                proj_res = render_projected_painting(
-                    s["scene_spec"],
-                    kf_map,
-                    out_dir / f"_proj_{key}",
-                    num_frames=job["frames"],
-                    width=720 if job["native_720p"] else 480,
-                    height=1280 if job["native_720p"] else 832,
-                    bleed_guard_px=int(s.get("bleed_guard_px", 5)),
-                    feather_mask_px=float(s.get("feather_mask_px", 2.5)),
-                    keyframe_overscans=ov_map or None,
-                    living_mask_boxes=s.get("living_mask_boxes"),
-                    painterly_geometry=True,
-                    backdrop_image=bd_p,
-                    native_30fps_blendback=bool(s.get("blendback", True)),
-                )
-                pr_p = Path(proj_res["projected_rgb_mp4"])
-                pm_p = Path(proj_res["disocclusion_mask_mp4"])
-                shot_rig_dir = Path(proj_res["rig_dir"])
-            elif shot_rig_dir is None and any(pr_p.parent.glob("depth_*.png")):
-                shot_rig_dir = pr_p.parent
-            assert pr_p.is_file() and pm_p.is_file(), f"Missing projected_rgb_mp4/disocclusion_mask_mp4: {pr_p}, {pm_p}"
-            job["projected_bytes"] = pr_p.read_bytes()
-            job["mask_bytes"] = pm_p.read_bytes()
-            job["ref_bytes"] = [p.read_bytes() for p in (ref_paths + kf_paths) if p.is_file()][:3]
-        else:  # vace_3d_photo
-            root = Path(__file__).resolve().parent.parent
-            if str(root) not in sys.path:
-                sys.path.insert(0, str(root))
-            hp = _resolve(s["hero_image"])
-            assert hp is not None and hp.is_file(), f"Missing hero_image for vace_3d_photo: {hp}"
-            from scripts.photo_3d_cam import render_photo_3d_trajectory
-            p_res = render_photo_3d_trajectory(
-                hp,
-                out_dir / f"_photo3d_{key}",
-                preset=str(s.get("photo_rig") or "dolly_push_3d"),
-                num_frames=job["frames"],
-                width=720 if job["native_720p"] else 480,
-                height=1280 if job["native_720p"] else 832,
-                native_30fps_blendback=bool(s.get("blendback", True)),
-            )
-            shot_z_npy = Path(p_res["z_maps_npy"])
-            job["warped_bytes"] = Path(p_res["warped_mp4"]).read_bytes()
-            job["mask_bytes"] = Path(p_res["mask_mp4"]).read_bytes()
-            job["hero_bytes"] = hp.read_bytes()
-        finish_meta[key] = (s, shot_rig_dir, shot_z_npy)
         pending.append(job)
 
     if not pending:
@@ -1328,53 +914,30 @@ def generate_plates(manifest_path: Path, out_dir: Path, *, warm_cache: bool = Fa
 
     modes_needed = sorted({str(j["mode"]) for j in pending})
     res = _dispatch_modal_batch(pending, modes_needed=modes_needed, warm_cache=warm_cache)
-    gpu_finished_set = set(res.get("gpu_finished_keys") or [])
 
-    # Persist ALL raw Modal renders to disk FIRST so zero GPU work is ever lost if local finishing is interrupted
-    raw_paths: dict[str, Path] = {}
-    finished_painted: list[str] = []
+    generated: list[str] = []
     for key, mp4_bytes in res["clips"].items():
-        s_meta, _r_dir, _z_npy = finish_meta[key]
-        if key in gpu_finished_set:
-            (out_dir / f"{key}.mp4").write_bytes(mp4_bytes)
-            cache[key] = hashes[key]
-            finished_painted.append(key)
-        elif resolve_painted_finish(s_meta):
-            raw_mp4 = out_dir / f"_raw_{key}.mp4"
-            raw_mp4.write_bytes(mp4_bytes)
-            cache[f"_raw:{key}"] = hashes[key]
-            raw_paths[key] = raw_mp4
-        else:
-            (out_dir / f"{key}.mp4").write_bytes(mp4_bytes)
-            cache[key] = hashes[key]
-    mf_path.write_text(json.dumps(cache, indent=2, sort_keys=True) + "\n", encoding="utf-8")
-
-    for key, raw_mp4 in raw_paths.items():
-        dst_mp4 = out_dir / f"{key}.mp4"
-        s_meta, r_dir, z_npy = finish_meta[key]
-        finish_noir_painted_plate(raw_mp4, dst_mp4, s_meta, rig_dir=r_dir, z_maps_npy=z_npy, work_dir=out_dir, base_dir=base_dir)
-        raw_mp4.unlink(missing_ok=True)
-        finished_painted.append(key)
-        cache.pop(f"_raw:{key}", None)
+        (out_dir / f"{key}.mp4").write_bytes(mp4_bytes)
         cache[key] = hashes[key]
-        mf_path.write_text(json.dumps(cache, indent=2, sort_keys=True) + "\n", encoding="utf-8")
-
+        generated.append(key)
     mf_path.write_text(json.dumps(cache, indent=2, sort_keys=True) + "\n", encoding="utf-8")
     return {
-        "status": "OK", "generated": sorted(res["clips"]), "cached": cached,
-        "painted_finished": sorted(finished_painted),
-        "gpu_finished": sorted(gpu_finished_set),
-        "elapsed_s": res["elapsed_s"], "timings": res.get("timings", {}),
+        "status": "OK",
+        "generated": generated,
+        "cached": cached,
+        "gpu_finished": list(res.get("gpu_finished_keys") or []),
+        "elapsed_s": res["elapsed_s"],
+        "timings": res["timings"],
     }
 
 
 def main() -> int:
-    ap = argparse.ArgumentParser(description="Generate & polish 1080x1920 @ 30fps cinema plates via Modal H100.")
-    ap.add_argument("manifest", type=Path, help="Path to shots.json")
-    ap.add_argument("--out-dir", type=Path, default=Path("outputs"), help="Directory for MP4 plates and cache manifest")
-    ap.add_argument("--warm-cache", action="store_true", help="Pre-warm HF weights on CPU before H100 (only needed on empty volume)")
+    ap = argparse.ArgumentParser(description="Render 1080p@30fps hero cinema plates on Modal H100 (v6.1).")
+    ap.add_argument("shots", type=Path, help="Path to shots.json manifest")
+    ap.add_argument("--out-dir", type=Path, default=Path("outputs/cinema"))
+    ap.add_argument("--warm-cache", action="store_true", help="Pre-download missing HF weights on cheap CPU before H100")
     args = ap.parse_args()
-    print(json.dumps(generate_plates(args.manifest, args.out_dir, warm_cache=args.warm_cache), indent=2))
+    print(json.dumps(generate_plates(args.shots, args.out_dir, warm_cache=args.warm_cache), indent=2))
     return 0
 
 

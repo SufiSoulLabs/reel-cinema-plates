@@ -1,10 +1,10 @@
 {
-  "schema_version": 4,
+  "schema_version": 5,
   "allowed_spdx": ["Apache-2.0", "MIT", "BSD-3-Clause", "CC0-1.0", "OFL-1.1"],
   "models": [
     {
       "id": "Wan-AI/Wan2.2-I2V-A14B-Diffusers",
-      "role": "27B MoE (14B active) image-to-video engine for cheap framed painted B-roll plates",
+      "role": "27B MoE (14B active) image-to-video engine for single-beat organic hero motion & framed B-roll",
       "spdx": "Apache-2.0",
       "commercial_ok": true,
       "url": "https://huggingface.co/Wan-AI/Wan2.2-I2V-A14B-Diffusers"
@@ -18,7 +18,7 @@
     },
     {
       "id": "Wan-AI/Wan2.1-VACE-14B-diffusers",
-      "role": "3D projected living-painting inpainting, paint-locked portal match-cuts, and single-painting 3D camera moves",
+      "role": "Blender 3D depth-guided style transfer (vace_depth_style) and paint-locked portal match-cuts (vace_matchcut)",
       "spdx": "Apache-2.0",
       "commercial_ok": true,
       "url": "https://huggingface.co/Wan-AI/Wan2.1-VACE-14B-diffusers"
@@ -52,27 +52,6 @@
       "url": "https://huggingface.co/OpenMOSS-Team/MOSS-SoundEffect-v2.0"
     },
     {
-      "id": "depth-anything/DA3MONO-LARGE::Jens-Duttke/Depth-Anything-3-MONO-ONNX",
-      "role": "Local CPU ($0.00) sky-aware monocular depth with baked sky-segmentation head for zero-tear vace_3d_photo",
-      "spdx": "Apache-2.0",
-      "commercial_ok": true,
-      "url": "https://huggingface.co/depth-anything/DA3MONO-LARGE"
-    },
-    {
-      "id": "onnx-community/depth-anything-v2-small::onnx/model_int8.onnx",
-      "role": "Local CPU ($0.00) fast temporally stabilized monocular depth fallback for video depth maps and 3D occluded titles",
-      "spdx": "Apache-2.0",
-      "commercial_ok": true,
-      "url": "https://huggingface.co/onnx-community/depth-anything-v2-small"
-    },
-    {
-      "id": "shozebDev/birefnet-lite-512-onnx::onnx/model.onnx",
-      "role": "Optional local CPU ($0.00) fixed-512x512 salient object matting for razor-sharp 3D editorial break-out silhouettes",
-      "spdx": "MIT",
-      "commercial_ok": true,
-      "url": "https://huggingface.co/shozebDev/birefnet-lite-512-onnx"
-    },
-    {
       "id": "ChenDarYen/Normalized-Attention-Guidance",
       "role": "Cross-attention negative guidance (NAG) suppressing photo/CG drift on 4-6 step CFG-free LightX2V Wan runs",
       "spdx": "MIT",
@@ -80,22 +59,8 @@
       "url": "https://github.com/ChenDarYen/Normalized-Attention-Guidance"
     },
     {
-      "id": "maosika-ai/reshot",
-      "role": "Clip-global MiDaS depth normalization rule eliminating per-frame depth breathing",
-      "spdx": "Apache-2.0",
-      "commercial_ok": true,
-      "url": "https://github.com/maosika-ai/reshot"
-    },
-    {
-      "id": "polyhaven/3d-models-api",
-      "role": "522+ photogrammetry CC0-1.0 GLTF 3D hero props loaded on demand into headless Blender scene_composer.py",
-      "spdx": "CC0-1.0",
-      "commercial_ok": true,
-      "url": "https://polyhaven.com/models"
-    },
-    {
       "id": "remi-kailli/blender-procedural-animation-skill::measure_video.py",
-      "role": "Reference MIT Farneback optical-flow and HSV Bhattacharyya shot-cut measurement pattern adapted in scripts/tempo_gate.py",
+      "role": "Reference MIT optical-flow and histogram shot-cut measurement pattern adapted in scripts/tempo_gate.py",
       "spdx": "MIT",
       "commercial_ok": true,
       "url": "https://github.com/remi-kailli/blender-procedural-animation-skill"
