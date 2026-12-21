@@ -232,9 +232,17 @@ def evaluate_hero_video(
         prev_hist = hist
 
     shots = _segment_shots(rows, fps, cut_thr=cut_thr)
+    head_n = max(2, int(round(0.30 * fps)))
+    sluggish_heads: list[dict[str, Any]] = []
     for sh in shots:
         seg = rows[sh["f0"] : sh["f1"] + 1]
         sh["sym_diff_mean"] = round(float(np.mean([r["sym_diff"] for r in seg])), 4) if seg else 0.0
+        # Measure opening 0.30s motion energy (skip frame 0 of beat where cut delta occurs) to flag sluggish AI heads
+        h_seg = seg[1 : min(len(seg), 1 + head_n)]
+        head_p99 = round(float(np.mean([r["flow_p95"] for r in h_seg])), 4) if h_seg else 0.0
+        sh["flow_head_p99"] = head_p99
+        if float(sh["dur"]) >= 1.2 and head_p99 < 0.025:
+            sluggish_heads.append({"shot_idx": sh["idx"], "t0": sh["t0"], "flow_head_p99": head_p99})
     n_frames = len(rows)
     dur_s = n_frames / max(1.0, fps)
     flow_p95_arr = np.array([r["flow_p95"] for r in rows[1:]], dtype=np.float32) if n_frames > 1 else np.zeros(1, dtype=np.float32)
@@ -316,6 +324,7 @@ def evaluate_hero_video(
             "flow_p95_max": round(float(flow_p95_arr.max()), 4),
             "flow_cv": round(flow_cv, 3),
             "dead_windows_s": dead_windows,
+            "sluggish_heads": sluggish_heads,
         },
         "visual": {
             "luma_p99_mean": round(mean_p99, 4),

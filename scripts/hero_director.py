@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
-"""Multi-Beat Hero Sequence Director & Rough-to-Fine Cut Editor (v6.1).
+"""Multi-Beat Hero Sequence Director & Rough-to-Fine Cut Editor (v6.2).
 
 Implements documented multi-shot AI filmmaking & anti-AI-slop practices:
   - CamPilot (arXiv:2609.10943) constrained camera-work schema (`shot_size`, `camera_angle`, `camera_motion`, `focal_mm`)
   - FilMaster (arXiv:2506.18899) curated cinematography patterns + Two-Stage Rough Cut -> Fine Cut editing (`edl.json`)
-  - Anti-Slop Observable-Physics buzzword lint (`lint_antislop_prompts()`) + audio cue alignment validation
-  - 4-Way Concurrent Cloud Execution: Modal L4 (`blender_worker`) + parallel Modal H100 (`i2v_a14b` & `vace_*`) + Modal L40S (`soundstage`)
-  - Smart beat frame sizing (-25-35% H100 compute), lossless `-c:v copy` EDL concat, duration-padded audio mux & `tempo_gate.py` QA
+  - Anti-Slop Observable-Physics buzzword lint (`lint_antislop_prompts()`) + symbolic beat-locked J/L-cut audio sync
+  - 4-Way Concurrent Cloud Execution: Modal L4 (`blender_worker` + `ttm_guide`) + parallel Modal H100 (`i2v_a14b`/`i2v_ttm` & `vace_*`) + Modal L40S (`soundstage`)
+  - Per-beat tactile cadence (`smooth_30` / *Spider-Verse* `on_twos_15`), smart frame sizing, lossless `-c:v copy` EDL concat, and Fine-Cut auto-resynced `-14 LUFS` audio
 """
 from __future__ import annotations
 
@@ -34,9 +34,10 @@ ALLOWED_CAMERA_MOTIONS = frozenset({
     "static", "dolly_in", "dolly_out", "truck", "pan", "tilt", "orbit", "crane", "flythrough", "whip"
 })
 ALLOWED_ENGINES = frozenset({
-    "blender_native", "vace_depth_style", "i2v_a14b", "vace_matchcut", "prebuilt_mp4"
+    "blender_native", "vace_depth_style", "i2v_a14b", "i2v_ttm", "vace_matchcut", "prebuilt_mp4"
 })
 ALLOWED_TRANSITIONS = frozenset({"hard_cut", "match_cut"})
+ALLOWED_CADENCES = frozenset({"smooth_30", "on_twos_15"})
 
 # Hollow buzzwords that cameras, light meters, microphones, and stopwatches cannot measure (trigger AI statistical-average slop).
 SLOP_BUZZWORDS = (
@@ -93,8 +94,32 @@ def smart_frames_for_beat(beat: dict[str, Any], *, base_fps: float = 16.0) -> in
     return min(65, snapped)
 
 
+def resolve_soundstage_cues_to_beats(
+    sound_spec: dict[str, Any],
+    beat_boundaries: list[tuple[str, float, float]],
+) -> dict[str, Any]:
+    """Resolve symbolic `at_beat` + `offset_s` (J/L-cut pre-laps) into exact `start_s` timestamps from measured beat cuts."""
+    by_key = {k: (float(t0), float(t1)) for k, t0, t1 in beat_boundaries}
+    total_dur = max((float(t1) for _, _, t1 in beat_boundaries), default=0.0)
+    out = dict(sound_spec)
+    resolved_cues: list[dict[str, Any]] = []
+    for cue in sound_spec.get("sfx_cues") or []:
+        c = dict(cue)
+        at_beat = c.get("at_beat")
+        if at_beat and str(at_beat) in by_key:
+            t0, t1 = by_key[str(at_beat)]
+            anchor = t1 if str(c.get("anchor") or "start").strip().lower() == "end" else t0
+            offset = float(c.get("offset_s", 0.0))
+            c["start_s"] = round(max(0.0, anchor + offset), 3)
+        resolved_cues.append(c)
+    out["sfx_cues"] = resolved_cues
+    if total_dur > 0.0:
+        out["total_duration_s"] = max(float(out.get("total_duration_s") or 0.0), round(total_dur + 0.5, 3))
+    return out
+
+
 def validate_hero_sequence(spec: dict[str, Any], *, strict_antislop: bool = False) -> list[str]:
-    """Validate a v6.1 hero_sequence.json manifest offline ($0.00) against CamPilot/FilMaster/exhibit-b/anti-slop rules."""
+    """Validate a v6.2 hero_sequence.json manifest offline ($0.00) against CamPilot/FilMaster/exhibit-b/anti-slop rules."""
     from scripts.cinema_optics import EXHIBIT_B_BANNED_LIGHT_EVENTS
     from scripts.cinema_worker import ALLOWED_LOOKS, DEFAULT_LOOK
     from scripts.soundstage import check_exhibit_b_audio_safety
@@ -148,6 +173,7 @@ def validate_hero_sequence(spec: dict[str, Any], *, strict_antislop: bool = Fals
         mot = str(b.get("camera_motion") or "").strip()
         eng = str(b.get("engine") or "").strip()
         tr = str(b.get("transition_in") or "hard_cut").strip()
+        cad = str(b.get("cadence") or "smooth_30").strip()
         dur = float(b.get("duration_s") or 0.0)
 
         if sz not in ALLOWED_SHOT_SIZES:
@@ -160,6 +186,8 @@ def validate_hero_sequence(spec: dict[str, Any], *, strict_antislop: bool = Fals
             errors.append(f"beats[{i}] ({key}): invalid engine {eng!r}; allowed={sorted(ALLOWED_ENGINES)}")
         if tr not in ALLOWED_TRANSITIONS:
             errors.append(f"beats[{i}] ({key}): invalid transition_in {tr!r}; allowed={sorted(ALLOWED_TRANSITIONS)}")
+        if cad not in ALLOWED_CADENCES:
+            errors.append(f"beats[{i}] ({key}): invalid cadence {cad!r}; allowed={sorted(ALLOWED_CADENCES)}")
         if not (0.6 <= dur <= 6.0):
             errors.append(f"beats[{i}] ({key}): duration_s must be in [0.6, 6.0], got {dur}")
         if not str(b.get("action") or "").strip():
@@ -176,6 +204,8 @@ def validate_hero_sequence(spec: dict[str, Any], *, strict_antislop: bool = Fals
 
         if eng == "blender_native" and not b.get("blender_script"):
             errors.append(f"beats[{i}] ({key}): engine='blender_native' requires 'blender_script'")
+        if eng == "i2v_ttm" and not (b.get("hero_image") and (b.get("guide_video_mp4") or b.get("blender_script"))):
+            errors.append(f"beats[{i}] ({key}): engine='i2v_ttm' requires 'hero_image' and either 'guide_video_mp4' or 'blender_script'")
         if eng == "prebuilt_mp4" and not b.get("mp4"):
             errors.append(f"beats[{i}] ({key}): engine='prebuilt_mp4' requires 'mp4'")
 
@@ -185,7 +215,12 @@ def validate_hero_sequence(spec: dict[str, Any], *, strict_antislop: bool = Fals
             for w in check_exhibit_b_audio_safety(sound):
                 errors.append(f"soundstage (exhibit_b_safe=True): {w}")
         for ci, cue in enumerate(sound.get("sfx_cues") or []):
-            if isinstance(cue, dict) and float(cue.get("start_s", 0.0)) > total_dur + 0.5:
+            if not isinstance(cue, dict):
+                continue
+            ab = cue.get("at_beat")
+            if ab is not None and str(ab) not in seen_keys:
+                errors.append(f"soundstage.sfx_cues[{ci}] ({cue.get('key', ci)}): unknown at_beat {ab!r}; valid={sorted(seen_keys)}")
+            elif ab is None and float(cue.get("start_s", 0.0)) > total_dur + 0.5:
                 errors.append(
                     f"soundstage.sfx_cues[{ci}] ({cue.get('key', ci)}): start_s={cue.get('start_s')}s exceeds sequence duration ({total_dur:.2f}s)"
                 )
@@ -201,12 +236,14 @@ def assemble_edl(
     out_mp4: Path,
     *,
     audio_wav: Path | None = None,
+    soundstage_spec: dict[str, Any] | None = None,
+    audio_dir: Path | None = None,
     fps: int = 30,
     width: int = 1080,
     height: int = 1920,
 ) -> dict[str, Any]:
-    """Assemble editable Rough/Fine Cut EDL (trim_start_s, trim_end_s, speed) -> 1080x1920 @ 30fps CFR BT.709 MP4 via lossless concat."""
-    from scripts.soundstage import mux_video_audio
+    """Assemble editable Rough/Fine Cut EDL (trim, speed, on-twos cadence) -> 1080x1920 @ 30fps CFR BT.709 MP4 via lossless concat."""
+    from scripts.soundstage import mux_video_audio, run_soundstage
 
     if not edl:
         raise ValueError("EDL must contain at least one beat entry")
@@ -227,6 +264,7 @@ def assemble_edl(
             dur_s = item.get("duration_s")
             t_end = item.get("trim_end_s")
             speed = max(0.25, min(4.0, float(item.get("speed", 1.0))))
+            cadence = str(item.get("cadence") or "smooth_30").strip()
             seg_out = tmp / f"seg_{idx:02d}.mp4"
 
             vf_parts = [
@@ -235,6 +273,8 @@ def assemble_edl(
             ]
             if abs(speed - 1.0) > 1e-3:
                 vf_parts.append(f"setpts=PTS/{speed:.4f}")
+            if cadence == "on_twos_15":
+                vf_parts.append("fps=15")  # Spider-Verse / tactile 15fps held-twos cadence inside 30fps CFR stream
             vf_parts.extend([f"fps={fps}", "setsar=1"])
 
             cmd = ["ffmpeg", "-y", "-v", "error", "-ss", f"{t_start:.3f}", "-i", str(src)]
@@ -263,9 +303,21 @@ def assemble_edl(
             cursor_s += seg_dur
             seg_files.append(seg_out)
 
+        # Auto-resync symbolic `at_beat` J/L-cut cues on local CPU ($0.00, cached WAVs!) whenever beat boundaries change
+        effective_wav = audio_wav
+        if soundstage_spec is not None and audio_dir is not None and any(
+            isinstance(c, dict) and c.get("at_beat") for c in (soundstage_spec.get("sfx_cues") or [])
+        ):
+            synced_spec = resolve_soundstage_cues_to_beats(soundstage_spec, beat_boundaries)
+            synced_json = Path(audio_dir) / "_soundstage_synced.json"
+            synced_json.parent.mkdir(parents=True, exist_ok=True)
+            synced_json.write_text(json.dumps(synced_spec, indent=2), encoding="utf-8")
+            run_soundstage(synced_json, Path(audio_dir))
+            effective_wav = Path(audio_dir) / "master_cinema_audio.wav"
+
         concat_txt = tmp / "concat.txt"
         concat_txt.write_text("\n".join(f"file '{p.resolve()}'" for p in seg_files) + "\n", encoding="utf-8")
-        silent_mp4 = tmp / "assembled_silent.mp4" if audio_wav is not None else out_mp4
+        silent_mp4 = tmp / "assembled_silent.mp4" if effective_wav is not None else out_mp4
         # Lossless stream-copy concat (all segments share exact H.264 / 30fps / 30000 timescale / bt709 params — zero generation loss!)
         subprocess.run(
             [
@@ -276,14 +328,15 @@ def assemble_edl(
             check=True,
         )
 
-        if audio_wav is not None and Path(audio_wav).is_file():
-            mux_video_audio(silent_mp4, Path(audio_wav), out_mp4)
+        if effective_wav is not None and Path(effective_wav).is_file():
+            mux_video_audio(silent_mp4, Path(effective_wav), out_mp4)
 
     return {
         "out_mp4": str(out_mp4),
         "total_duration_s": round(cursor_s, 3),
         "beats": beat_boundaries,
-        "has_audio": bool(audio_wav is not None and Path(audio_wav).is_file()),
+        "has_audio": bool(effective_wav is not None and Path(effective_wav).is_file()),
+        "audio_wav": str(effective_wav) if (effective_wav is not None and Path(effective_wav).is_file()) else None,
     }
 
 
@@ -294,7 +347,7 @@ def direct_hero_sequence(
     run_qa: bool = True,
     warm_cache: bool = False,
 ) -> dict[str, Any]:
-    """Execute a full v6.1 multi-beat hero sequence concurrently across Modal L4 + parallel H100 (A14B & VACE) + L40S."""
+    """Execute a full v6.2 multi-beat hero sequence concurrently across Modal L4 + parallel H100 (A14B/TTM & VACE) + L40S."""
     from scripts.blender_worker import render_blender_beat
     from scripts.cinema_worker import DEFAULT_LOOK, generate_plates
     from scripts.soundstage import run_soundstage
@@ -323,9 +376,19 @@ def direct_hero_sequence(
 
     beats = spec["beats"]
     blender_beats = [b for b in beats if b["engine"] == "blender_native"]
-    a14b_beats = [b for b in beats if b["engine"] == "i2v_a14b"]
+    a14b_all = [b for b in beats if b["engine"] in ("i2v_a14b", "i2v_ttm")]
+    a14b_hq = [b for b in a14b_all if str(b.get("lora_preset") or "slowmo_fix").strip() == "base_hq"]
+    a14b_fast = [b for b in a14b_all if str(b.get("lora_preset") or "slowmo_fix").strip() != "base_hq"]
     vace_beats = [b for b in beats if b["engine"] in ("vace_matchcut", "vace_depth_style")]
     sound_spec = spec.get("soundstage")
+
+    # Pre-compute planned beat boundaries so symbolic `at_beat` audio cues render & mix cleanly on the first pass too!
+    planned_bounds: list[tuple[str, float, float]] = []
+    cur = 0.0
+    for b in beats:
+        d = float(b["duration_s"])
+        planned_bounds.append((str(b["key"]), round(cur, 3), round(cur + d, 3)))
+        cur += d
 
     def _run_blender() -> dict[str, Path]:
         out_map: dict[str, Path] = {}
@@ -344,6 +407,7 @@ def direct_hero_sequence(
                 chunk_size=int(b.get("chunk_size", 24)),
                 look=look,
                 mode="beauty",
+                stylize=str(b.get("stylize") or "none"),
                 assets_paths={k: v for k, v in assets_p.items() if v is not None},
                 out_mp4=mp4_p,
             )
@@ -356,13 +420,41 @@ def direct_hero_sequence(
         shots_payload: list[dict[str, Any]] = []
         for b in group_beats:
             sh = dict(b)
-            sh["mode"] = sh.pop("engine")
+            eng = str(sh.pop("engine"))
+            sh["mode"] = eng
             sh.setdefault("look", look)
             sh.setdefault("exhibit_b_safe", exhibit_b_safe)
             sh.setdefault("role", "hero_full")
             sh.setdefault("gpu_finish", True)
             sh["frames"] = smart_frames_for_beat(b)
-            for pf in ("hero_image", "last_image", "frame_start", "frame_end", "control_video_mp4"):
+            # If an i2v_ttm beat provides a blender_script without a prebuilt guide_video_mp4, render L4 ttm_guide first!
+            if eng == "i2v_ttm" and b.get("blender_script") and not b.get("guide_video_mp4"):
+                b_key = str(b["key"])
+                script_p = _res(b["blender_script"])
+                assert script_p is not None and script_p.is_file(), f"Missing blender_script: {script_p}"
+                ttm_dir = out_dir / "blender" / f"{b_key}_ttm"
+                guide_mp4 = ttm_dir / "guide.mp4"
+                mask_mp4 = ttm_dir / "mask.mp4"
+                assets_p = {ak: _res(av) for ak, av in (b.get("assets") or {}).items()}
+                res_ttm = render_blender_beat(
+                    script_p,
+                    ttm_dir,
+                    num_frames=int(sh["frames"]),
+                    fps=16,
+                    width=720 if sh.get("native_720p", True) else 480,
+                    height=1280 if sh.get("native_720p", True) else 832,
+                    samples=int(b.get("ttm_samples", 12)),
+                    chunk_size=int(b.get("chunk_size", 25)),
+                    look=look,
+                    mode="ttm_guide",
+                    assets_paths={k: v for k, v in assets_p.items() if v is not None},
+                    out_mp4=guide_mp4,
+                    out_mask_mp4=mask_mp4,
+                )
+                sh["guide_video_mp4"] = str(guide_mp4)
+                if res_ttm.get("out_mask_mp4") and mask_mp4.is_file():
+                    sh["mask_video_mp4"] = str(mask_mp4)
+            for pf in ("hero_image", "last_image", "frame_start", "frame_end", "control_video_mp4", "guide_video_mp4", "mask_video_mp4"):
                 if sh.get(pf):
                     sh[pf] = str(_res(sh[pf]))
             shots_payload.append(sh)
@@ -376,23 +468,23 @@ def direct_hero_sequence(
     def _run_audio() -> Path | None:
         if not sound_spec:
             return None
-        s_copy = dict(sound_spec)
-        target_dur = sum(float(b["duration_s"]) for b in beats)
-        s_copy["total_duration_s"] = max(float(s_copy.get("total_duration_s") or 0.0), target_dur + 0.5)
+        s_copy = resolve_soundstage_cues_to_beats(sound_spec, planned_bounds)
         s_json = out_dir / "_soundstage.json"
         s_json.write_text(json.dumps(s_copy, indent=2), encoding="utf-8")
         run_soundstage(s_json, out_dir / "audio")
         return out_dir / "audio" / "master_cinema_audio.wav"
 
-    # 4-way concurrent fan-out: L4 Blender + H100 A14B + H100 VACE + L40S Soundstage (eliminates serial 27B->14B model swap!)
-    with ThreadPoolExecutor(max_workers=4) as pool:
+    # 5-way concurrent fan-out: L4 Blender + H100 A14B fast + H100 A14B/TTM base_hq + H100 VACE + L40S Soundstage
+    with ThreadPoolExecutor(max_workers=5) as pool:
         f_bl = pool.submit(_run_blender)
-        f_a14b = pool.submit(_run_h100_group, "a14b", a14b_beats)
+        f_fast = pool.submit(_run_h100_group, "a14b_fast", a14b_fast)
+        f_hq = pool.submit(_run_h100_group, "a14b_hq", a14b_hq)
         f_vace = pool.submit(_run_h100_group, "vace", vace_beats)
         f_au = pool.submit(_run_audio)
         beat_mp4s: dict[str, Path] = {}
         beat_mp4s.update(f_bl.result())
-        beat_mp4s.update(f_a14b.result())
+        beat_mp4s.update(f_fast.result())
+        beat_mp4s.update(f_hq.result())
         beat_mp4s.update(f_vace.result())
         audio_wav = f_au.result()
 
@@ -411,17 +503,31 @@ def direct_hero_sequence(
             "trim_start_s": float(b.get("trim_start_s", 0.0)),
             "duration_s": float(b["duration_s"]),
             "speed": float(b.get("speed", 1.0)),
+            "cadence": str(b.get("cadence") or "smooth_30"),
         }
         if b.get("trim_end_s") is not None:
             entry["trim_end_s"] = float(b["trim_end_s"])
         edl.append(entry)
 
     edl_path = out_dir / "edl.json"
-    edl_path.write_text(json.dumps({"title": spec.get("title", "hero"), "audio_wav": str(audio_wav) if audio_wav else None, "edl": edl}, indent=2) + "\n", encoding="utf-8")
+    edl_payload: dict[str, Any] = {
+        "title": spec.get("title", "hero"),
+        "audio_wav": str(audio_wav) if audio_wav else None,
+        "audio_dir": str(out_dir / "audio") if sound_spec else None,
+        "soundstage": sound_spec,
+        "edl": edl,
+    }
+    edl_path.write_text(json.dumps(edl_payload, indent=2) + "\n", encoding="utf-8")
 
     title_slug = "".join(c if (c.isalnum() or c in "_-") else "_" for c in str(spec.get("title") or "hero_master")).strip("_") or "hero_master"
     final_mp4 = out_dir / f"{title_slug}.mp4"
-    asm = assemble_edl(edl, final_mp4, audio_wav=audio_wav)
+    asm = assemble_edl(
+        edl,
+        final_mp4,
+        audio_wav=audio_wav,
+        soundstage_spec=sound_spec,
+        audio_dir=(out_dir / "audio") if sound_spec else None,
+    )
 
     qa: dict[str, Any] | None = None
     if run_qa:
@@ -429,7 +535,7 @@ def direct_hero_sequence(
             final_mp4,
             out_dir=out_dir / "qa",
             beat_boundaries_s=asm["beats"],
-            require_audio=bool(audio_wav is not None),
+            require_audio=bool(asm.get("has_audio")),
             require_multibeat=not bool(spec.get("single_take_override", False)),
         )
 
@@ -445,16 +551,22 @@ def direct_hero_sequence(
 
 
 def main() -> int:
-    ap = argparse.ArgumentParser(description="Direct & assemble a v6.1 multi-beat hero sequence (L4 + parallel H100 + L40S).")
+    ap = argparse.ArgumentParser(description="Direct & assemble a v6.2 multi-beat hero sequence (L4 + parallel H100 + L40S).")
     ap.add_argument("manifest", type=Path, help="Path to hero_sequence.json (or edl.json with --reassemble)")
     ap.add_argument("--out-dir", type=Path, default=Path("outputs/hero"))
-    ap.add_argument("--reassemble", action="store_true", help="Fast <2s Fine Cut re-assembly from an edited edl.json")
+    ap.add_argument("--reassemble", action="store_true", help="Fast <2s Fine Cut re-assembly from an edited edl.json (auto-resyncs at_beat audio)")
     ap.add_argument("--warm-cache", action="store_true")
     args = ap.parse_args()
     if args.reassemble:
         data = json.loads(args.manifest.read_text(encoding="utf-8"))
         out_mp4 = args.out_dir / f"{data.get('title', 'hero_finecut')}.mp4"
-        res = assemble_edl(data["edl"], out_mp4, audio_wav=Path(data["audio_wav"]) if data.get("audio_wav") else None)
+        res = assemble_edl(
+            data["edl"],
+            out_mp4,
+            audio_wav=Path(data["audio_wav"]) if data.get("audio_wav") else None,
+            soundstage_spec=data.get("soundstage"),
+            audio_dir=Path(data["audio_dir"]) if data.get("audio_dir") else None,
+        )
         print(json.dumps(res, indent=2))
         return 0
     print(json.dumps(direct_hero_sequence(args.manifest, args.out_dir, warm_cache=args.warm_cache), indent=2))

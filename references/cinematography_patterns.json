@@ -218,6 +218,116 @@
           "duration_s": 2.6
         }
       ]
+    },
+    "scale_metamorphosis_match": {
+      "summary": "Elastic-style tactile macro impulse -> matched-vector Blender/TTM 3D metamorphosis -> sweeping asymmetric wide payoff.",
+      "target_duration_s": 7.2,
+      "beats": [
+        {
+          "beat_role": "hook",
+          "shot_size": "ECU",
+          "camera_angle": "eye_level",
+          "camera_motion": "static",
+          "focal_mm": 85,
+          "recommended_engine": "i2v_a14b",
+          "cadence": "on_twos_15",
+          "transition_in": "hard_cut",
+          "duration_s": 1.8
+        },
+        {
+          "beat_role": "turn",
+          "shot_size": "MS",
+          "camera_angle": "low_angle",
+          "camera_motion": "orbit",
+          "focal_mm": 35,
+          "recommended_engine": "i2v_ttm",
+          "transition_in": "match_cut",
+          "duration_s": 2.8
+        },
+        {
+          "beat_role": "payoff",
+          "shot_size": "EWS",
+          "camera_angle": "high_angle",
+          "camera_motion": "crane",
+          "focal_mm": 24,
+          "recommended_engine": "i2v_a14b",
+          "transition_in": "hard_cut",
+          "duration_s": 2.6
+        }
+      ]
+    },
+    "light_sweep_revelation": {
+      "summary": "Near-black shadow sliver -> real Cycles caustics/light-linked shadow reveal -> vast negative-space architectural payoff.",
+      "target_duration_s": 7.0,
+      "beats": [
+        {
+          "beat_role": "hook",
+          "shot_size": "CU",
+          "camera_angle": "eye_level",
+          "camera_motion": "pan",
+          "focal_mm": 85,
+          "recommended_engine": "i2v_a14b",
+          "transition_in": "hard_cut",
+          "duration_s": 1.8
+        },
+        {
+          "beat_role": "turn",
+          "shot_size": "MS",
+          "camera_angle": "low_angle",
+          "camera_motion": "orbit",
+          "focal_mm": 35,
+          "recommended_engine": "blender_native",
+          "transition_in": "hard_cut",
+          "duration_s": 2.7
+        },
+        {
+          "beat_role": "payoff",
+          "shot_size": "WS",
+          "camera_angle": "eye_level",
+          "camera_motion": "dolly_out",
+          "focal_mm": 24,
+          "recommended_engine": "i2v_a14b",
+          "transition_in": "hard_cut",
+          "duration_s": 2.5
+        }
+      ]
+    },
+    "impossible_physics_chain": {
+      "summary": "Newtonian cause-and-effect across 3 scales: macro release -> Blender+TTM 3D physical reaction -> atmospheric L-cut aftermath.",
+      "target_duration_s": 7.2,
+      "beats": [
+        {
+          "beat_role": "hook",
+          "shot_size": "ECU",
+          "camera_angle": "high_angle",
+          "camera_motion": "static",
+          "focal_mm": 85,
+          "recommended_engine": "i2v_a14b",
+          "cadence": "on_twos_15",
+          "transition_in": "hard_cut",
+          "duration_s": 1.8
+        },
+        {
+          "beat_role": "turn",
+          "shot_size": "MS",
+          "camera_angle": "low_angle",
+          "camera_motion": "orbit",
+          "focal_mm": 35,
+          "recommended_engine": "i2v_ttm",
+          "transition_in": "hard_cut",
+          "duration_s": 2.8
+        },
+        {
+          "beat_role": "payoff",
+          "shot_size": "EWS",
+          "camera_angle": "high_angle",
+          "camera_motion": "crane",
+          "focal_mm": 24,
+          "recommended_engine": "i2v_a14b",
+          "transition_in": "hard_cut",
+          "duration_s": 2.6
+        }
+      ]
     }
   }
 }

@@ -1,13 +1,14 @@
 #!/usr/bin/env python3
-"""Modal L4 Blender 4.5 GPU Render Farm (v6.0 — Cycles OptiX/CUDA + Persistent Data + GPU OIDN + AgX).
+"""Modal L4 Blender 4.5 GPU Render Farm (v6.2 — Cycles OptiX/CUDA + GPU NPR + Caustics + Light Linking + TTM Physics Export).
 
 Follows Modal's official `bpy==4.5.0` container recipe upgraded with Blender Studio production settings:
   - `scene.render.use_persistent_data = True` (keeps BVH + textures in GPU VRAM across chunked frames)
   - `use_adaptive_sampling = True` (`adaptive_threshold = 0.015`, `0.04` for fast 35% draft playblasts)
   - GPU `OPENIMAGEDENOISE` with `RGB_ALBEDO_NORMAL` passes (crisp detail at 32-64 spp, zero waxy blur)
   - `sample_clamp_indirect = 10.0` + OpenColorIO `AgX` (`AgX - Medium High Contrast`)
-  - Frame-range chunking via `.starmap()` (15-30 frames/L4 container, PNG sequence output, never direct MP4)
-  - In-L4 Blender 4.5 GPU Compositor subtle highlight bloom/vignette (zero slow local 2-vCPU finishing!)
+  - Native Blender 4.5 GPU Compositor NPR stylization (`painterly` Anisotropic Kuwahara, `graphic_ink` Sobel contours, `optical_caustics` MNEE)
+  - `RCP_BLENDER` helpers injected into scene scripts (`link_light`, `enable_caustics`, `mark_ttm_mask`)
+  - `mode="ttm_guide"` dual-output (coarse 3D physics RGB + exact Object-Index motion mask MP4s) feeding ICLR 2026 `i2v_ttm`
 """
 from __future__ import annotations
 
@@ -22,6 +23,8 @@ from typing import Any
 import modal
 
 APP_NAME = "reel-cinema-blender"
+ALLOWED_BLENDER_MODES = frozenset({"beauty", "depth_canny", "ttm_guide"})
+ALLOWED_STYLIZE = frozenset({"none", "painterly", "graphic_ink", "optical_caustics"})
 
 app = modal.App(APP_NAME)
 blender_gpu_image = (
@@ -42,12 +45,21 @@ def build_cycles_gpu_config(
     draft: bool = False,
     look: str = "graphic_twilight",
     mode: str = "beauty",
+    stylize: str = "none",
     enable_motion_blur: bool = True,
 ) -> dict[str, Any]:
     """Return deterministic Blender 4.5 Cycles GPU production settings (unit-testable offline)."""
+    if mode not in ALLOWED_BLENDER_MODES:
+        raise ValueError(f"Invalid blender mode {mode!r}; allowed={sorted(ALLOWED_BLENDER_MODES)}")
+    sty = str(stylize or "none").strip()
+    if sty not in ALLOWED_STYLIZE:
+        raise ValueError(f"Invalid stylize {sty!r}; allowed={sorted(ALLOWED_STYLIZE)}")
+    if mode != "beauty":
+        sty = "none"
+
     res_pct = 35 if draft else 100
-    spp = max(12, int(samples // 3)) if draft else max(1, int(samples))
-    adaptive_thr = 0.04 if draft else 0.015
+    spp = max(8, int(samples // 3)) if draft else (min(16, max(8, int(samples))) if mode == "ttm_guide" else max(1, int(samples)))
+    adaptive_thr = 0.04 if (draft or mode == "ttm_guide") else 0.015
     use_compositor = mode == "beauty" and not draft
     glare_mix = -0.86 if look == "graphic_twilight" else (-0.72 if look == "optical_nocturne" else -0.90)
     return {
@@ -60,7 +72,7 @@ def build_cycles_gpu_config(
         "use_persistent_data": True,
         "use_adaptive_sampling": True,
         "adaptive_threshold": adaptive_thr,
-        "use_denoising": True,
+        "use_denoising": mode != "depth_canny",
         "denoiser": "OPENIMAGEDENOISE",
         "denoising_input_passes": "RGB_ALBEDO_NORMAL",
         "denoising_use_gpu": True,
@@ -69,15 +81,89 @@ def build_cycles_gpu_config(
         "diffuse_bounces": 4,
         "glossy_bounces": 4,
         "transmission_bounces": 8,
+        "enable_caustics": sty == "optical_caustics",
         "use_motion_blur": bool(enable_motion_blur and mode == "beauty"),
         "motion_blur_shutter": 0.45,
-        "view_transform": "AgX" if mode == "beauty" else "Raw",
-        "agx_look": "AgX - Medium High Contrast" if mode == "beauty" else "None",
+        "view_transform": "AgX" if mode in ("beauty", "ttm_guide") else "Raw",
+        "agx_look": "AgX - Medium High Contrast" if mode in ("beauty", "ttm_guide") else "None",
         "use_compositor": use_compositor,
+        "stylize": sty,
         "glare_mix": glare_mix,
         "mode": mode,
         "look": look,
     }
+
+
+def _make_rcp_blender_helpers(bpy_mod: Any) -> dict[str, Any]:
+    """Build scene-script helper functions for Cycles Light Linking, MNEE Shadow Caustics, and TTM object masking."""
+
+    def link_light(light_obj: Any, target_objs: list[Any], *, include: bool = True, name: str | None = None) -> Any:
+        col = bpy_mod.data.collections.new(name or f"LL_{getattr(light_obj, 'name', 'light')}")
+        for obj in target_objs:
+            if obj is not None:
+                col.objects.link(obj)
+        try:
+            light_obj.light_linking.receiver_collection = col
+            if not include:
+                for item in getattr(col, "children", []):
+                    pass
+                for obj in target_objs:
+                    if hasattr(obj, "light_linking"):
+                        obj.light_linking.link_state = "EXCLUDE"
+        except Exception:
+            pass
+        return col
+
+    def enable_caustics(light_obj: Any, caster_objs: list[Any], receiver_objs: list[Any]) -> None:
+        sc = bpy_mod.context.scene
+        try:
+            sc.cycles.caustics_reflective = True
+            sc.cycles.caustics_refractive = True
+            sc.cycles.blur_glossy = 0.25
+        except Exception:
+            pass
+        try:
+            if getattr(light_obj, "data", None) is not None and hasattr(light_obj.data, "cycles"):
+                light_obj.data.cycles.is_caustics_light = True
+        except Exception:
+            pass
+        for c in caster_objs:
+            try:
+                c.cycles.is_caustics_caster = True
+            except Exception:
+                pass
+        for r in receiver_objs:
+            try:
+                r.cycles.is_caustics_receiver = True
+            except Exception:
+                pass
+
+    def mark_ttm_mask(objs: list[Any], index: int = 1) -> None:
+        for obj in objs:
+            if obj is not None:
+                obj.pass_index = int(index)
+
+    return {
+        "link_light": link_light,
+        "enable_caustics": enable_caustics,
+        "mark_ttm_mask": mark_ttm_mask,
+    }
+
+
+def _configure_kuwahara_node(kuw: Any, *, size: float, uniformity: int = 4, sharpness: float = 0.7, eccentricity: float = 1.5) -> None:
+    """Safely configure Blender 4.5 CompositorNodeKuwahara across socket/attribute variants."""
+    try:
+        kuw.variation = "ANISOTROPIC"
+    except Exception:
+        pass
+    for attr, val in (("uniformity", uniformity), ("sharpness", sharpness), ("eccentricity", eccentricity), ("size", size)):
+        try:
+            if attr == "size" and "Size" in kuw.inputs:
+                kuw.inputs["Size"].default_value = float(val)
+            elif hasattr(kuw, attr):
+                setattr(kuw, attr, val)
+        except Exception:
+            pass
 
 
 def _apply_cycles_config_in_bpy(bpy_mod: Any, cfg: dict[str, Any]) -> str:
@@ -101,6 +187,13 @@ def _apply_cycles_config_in_bpy(bpy_mod: Any, cfg: dict[str, Any]) -> str:
     scene.cycles.diffuse_bounces = int(cfg["diffuse_bounces"])
     scene.cycles.glossy_bounces = int(cfg["glossy_bounces"])
     scene.cycles.transmission_bounces = int(cfg["transmission_bounces"])
+    if cfg.get("enable_caustics"):
+        try:
+            scene.cycles.caustics_reflective = True
+            scene.cycles.caustics_refractive = True
+            scene.cycles.blur_glossy = 0.25
+        except Exception:
+            pass
     if cfg["use_denoising"]:
         try:
             scene.cycles.denoiser = str(cfg["denoiser"])
@@ -143,7 +236,7 @@ def _apply_cycles_config_in_bpy(bpy_mod: Any, cfg: dict[str, Any]) -> str:
         except Exception:
             continue
 
-    # Optional in-L4 Blender 4.5 GPU Compositor (subtle optical glow — zero local CPU finish!)
+    # Optional in-L4 Blender 4.5 GPU Compositor (NPR Anisotropic Kuwahara / Graphic-Ink Sobel / Optical Glow)
     if cfg.get("use_compositor") and not scene.use_nodes:
         scene.use_nodes = True
         try:
@@ -153,6 +246,48 @@ def _apply_cycles_config_in_bpy(bpy_mod: Any, cfg: dict[str, Any]) -> str:
         nt = scene.node_tree
         nt.nodes.clear()
         rl = nt.nodes.new("CompositorNodeRLayers")
+        cur_out = rl.outputs["Image"]
+        sty = str(cfg.get("stylize") or "none")
+
+        if sty in ("painterly", "graphic_ink"):
+            try:
+                kuw = nt.nodes.new("CompositorNodeKuwahara")
+                _configure_kuwahara_node(
+                    kuw,
+                    size=3.0 if sty == "painterly" else 2.0,
+                    uniformity=4,
+                    sharpness=0.72,
+                    eccentricity=1.5,
+                )
+                nt.links.new(cur_out, kuw.inputs["Image"])
+                cur_out = kuw.outputs["Image"]
+            except Exception as exc:
+                print(f"[blender-npr] Kuwahara skipped gracefully ({exc})", flush=True)
+
+        if sty == "graphic_ink":
+            try:
+                vl = scene.view_layers[0]
+                vl.use_pass_normal = True
+                flt = nt.nodes.new("CompositorNodeFilter")
+                flt.filter_type = "SOBEL"
+                bw = nt.nodes.new("CompositorNodeRGBToBW")
+                ramp = nt.nodes.new("CompositorNodeValToRGB")
+                ramp.color_ramp.elements[0].position = 0.20
+                ramp.color_ramp.elements[0].color = (1.0, 1.0, 1.0, 1.0)
+                ramp.color_ramp.elements[1].position = 0.65
+                ramp.color_ramp.elements[1].color = (0.14, 0.16, 0.22, 1.0)  # Warm charcoal-indigo ink contour
+                mix = nt.nodes.new("CompositorNodeMixRGB")
+                mix.blend_type = "MULTIPLY"
+                mix.inputs["Fac"].default_value = 0.38
+                nt.links.new(rl.outputs["Normal"], flt.inputs["Image"])
+                nt.links.new(flt.outputs["Image"], bw.inputs["Image"])
+                nt.links.new(bw.outputs["Val"], ramp.inputs["Fac"])
+                nt.links.new(cur_out, mix.inputs[1])
+                nt.links.new(ramp.outputs["Image"], mix.inputs[2])
+                cur_out = mix.outputs["Image"]
+            except Exception as exc:
+                print(f"[blender-npr] graphic_ink Sobel skipped gracefully ({exc})", flush=True)
+
         gl = nt.nodes.new("CompositorNodeGlare")
         gl.glare_type = "FOG_GLOW"
         gl.quality = "MEDIUM"
@@ -160,7 +295,7 @@ def _apply_cycles_config_in_bpy(bpy_mod: Any, cfg: dict[str, Any]) -> str:
         gl.size = 7
         gl.mix = float(cfg.get("glare_mix", -0.84))
         comp = nt.nodes.new("CompositorNodeComposite")
-        nt.links.new(rl.outputs["Image"], gl.inputs["Image"])
+        nt.links.new(cur_out, gl.inputs["Image"])
         nt.links.new(gl.outputs["Image"], comp.inputs["Image"])
 
     return active_backend
@@ -181,7 +316,6 @@ def render_blender_chunk(
     config: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Build a procedural Blender 4.5 scene once on L4 GPU and render a chunk of frames with Persistent Data."""
-    import os
     import bpy
 
     t0 = time.perf_counter()
@@ -195,13 +329,14 @@ def render_blender_chunk(
             dst.parent.mkdir(parents=True, exist_ok=True)
             dst.write_bytes(blob)
 
-        # Fresh factory scene + execute user's scene builder script
+        # Fresh factory scene + execute user's scene builder script with RCP_BLENDER helpers
         bpy.ops.wm.read_factory_settings(use_empty=True)
         ns: dict[str, Any] = {
             "__name__": "__main__",
             "ASSETS_DIR": str(assets_dir),
             "WORK_DIR": str(work),
             "RENDER_CONFIG": cfg,
+            "RCP_BLENDER": _make_rcp_blender_helpers(bpy),
         }
         exec(compile(script_src, "<blender_scene_script>", "exec"), ns, ns)
 
@@ -211,6 +346,7 @@ def render_blender_chunk(
 
         # Optional 3D Mist depth pass for `vace_depth_style` (Blender 3D geometry -> Wan2.1-VACE control)
         depth_out_node = None
+        mask_dir: Path | None = None
         if mode == "depth_canny":
             vl = scene.view_layers[0]
             vl.use_pass_mist = True
@@ -223,23 +359,56 @@ def render_blender_chunk(
             nt.links.new(rl.outputs["Mist"], inv.inputs["Color"])
             nt.links.new(inv.outputs["Color"], comp.inputs["Image"])
             depth_out_node = comp
+        elif mode == "ttm_guide":
+            # Single-pass dual export: RGB guide (Composite) + binary Object-Index=1 motion mask (OutputFile)
+            vl = scene.view_layers[0]
+            vl.use_pass_object_index = True
+            scene.use_nodes = True
+            try:
+                scene.render.compositor_device = "GPU"
+            except Exception:
+                pass
+            nt = scene.node_tree
+            nt.nodes.clear()
+            rl = nt.nodes.new("CompositorNodeRLayers")
+            comp = nt.nodes.new("CompositorNodeComposite")
+            nt.links.new(rl.outputs["Image"], comp.inputs["Image"])
+            id_m = nt.nodes.new("CompositorNodeIDMask")
+            id_m.index = 1
+            id_m.use_antialiasing = True
+            mask_dir = work / "ttm_masks"
+            mask_dir.mkdir(parents=True, exist_ok=True)
+            fout = nt.nodes.new("CompositorNodeOutputFile")
+            fout.base_path = str(mask_dir)
+            fout.format.file_format = "PNG"
+            fout.format.color_mode = "BW"
+            fout.format.color_depth = "8"
+            fout.file_slots[0].path = "mask_"
+            nt.links.new(rl.outputs["IndexOB"], id_m.inputs["ID value"])
+            nt.links.new(id_m.outputs["Alpha"], fout.inputs[0])
 
         out_frames: dict[int, bytes] = {}
+        out_masks: dict[int, bytes] = {}
         for f_idx in frames:
             scene.frame_set(int(f_idx))
             out_png = work / f"frame_{int(f_idx):04d}.png"
             scene.render.filepath = str(out_png)
             bpy.ops.render.render(write_still=True)
             out_frames[int(f_idx)] = out_png.read_bytes()
+            if mask_dir is not None:
+                m_png = mask_dir / f"mask_{int(f_idx):04d}.png"
+                if m_png.is_file():
+                    out_masks[int(f_idx)] = m_png.read_bytes()
 
         elapsed = round(time.perf_counter() - t0, 2)
         print(
             f"[blender-L4] rendered {len(frames)}f ({frames[0]}..{frames[-1]}) via {backend} "
-            f"spp={cfg['samples']} res={cfg['resolution_x']}x{cfg['resolution_y']}@{cfg['resolution_percentage']}% in {elapsed}s",
+            f"mode={mode} sty={cfg.get('stylize')} spp={cfg['samples']} res={cfg['resolution_x']}x{cfg['resolution_y']}@{cfg['resolution_percentage']}% in {elapsed}s",
             flush=True,
         )
         return {
             "frames": out_frames,
+            "mask_frames": out_masks,
             "backend": backend,
             "elapsed_s": elapsed,
             "mode": mode,
@@ -279,9 +448,25 @@ def _blender_beat_sha256(
         "fps": int(fps),
         "cfg": cfg,
         "assets": {k: hashlib.sha256(v).hexdigest()[:16] for k, v in sorted(assets.items())},
-        "worker_ver": "v6.1",
+        "worker_ver": "v6.2",
     }
     return hashlib.sha256(json.dumps(payload, sort_keys=True).encode("utf-8")).hexdigest()
+
+
+def _encode_png_seq_to_mp4(frames_dir: Path, pattern: str, out_mp4: Path, fps: int) -> None:
+    out_mp4.parent.mkdir(parents=True, exist_ok=True)
+    subprocess.run(
+        [
+            "ffmpeg", "-y", "-v", "error",
+            "-framerate", str(int(fps)),
+            "-i", str(frames_dir / pattern),
+            "-an", "-c:v", "libx264", "-preset", "medium", "-crf", "16",
+            "-pix_fmt", "yuv420p", "-r", str(int(fps)), "-vsync", "cfr",
+            "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709",
+            "-movflags", "+faststart", str(out_mp4),
+        ],
+        check=True,
+    )
 
 
 def render_blender_beat(
@@ -296,31 +481,39 @@ def render_blender_beat(
     chunk_size: int = 24,
     look: str = "graphic_twilight",
     mode: str = "beauty",
+    stylize: str = "none",
     draft: bool = False,
     frame_list: list[int] | None = None,
     assets_paths: dict[str, Path] | None = None,
     out_mp4: Path | None = None,
+    out_mask_mp4: Path | None = None,
 ) -> dict[str, Any]:
     """Render an animated Blender 4.5 beat across parallel Modal L4 GPUs into PNGs + optional CFR BT.709 MP4 (SHA-256 cached)."""
     t0 = time.perf_counter()
     script_src = Path(script_path).read_text(encoding="utf-8")
     assets = {k: Path(v).read_bytes() for k, v in (assets_paths or {}).items() if Path(v).is_file()}
     cfg = build_cycles_gpu_config(
-        width=width, height=height, samples=samples, draft=draft, look=look, mode=mode
+        width=width, height=height, samples=samples, draft=draft, look=look, mode=mode, stylize=stylize,
     )
 
     all_frames = list(frame_list) if frame_list else list(range(1, int(num_frames) + 1))
     out_dir = Path(out_dir)
     frames_dir = out_dir / ("draft_frames" if draft else "frames")
     frames_dir.mkdir(parents=True, exist_ok=True)
+    masks_dir = out_dir / "mask_frames"
+    if mode == "ttm_guide":
+        masks_dir.mkdir(parents=True, exist_ok=True)
+        if out_mask_mp4 is None and out_mp4 is not None:
+            out_mask_mp4 = out_dir / "mask.mp4"
 
     beat_hash = _blender_beat_sha256(script_src, all_frames, assets, cfg, fps)
     mf_path = out_dir / "blender_manifest.json"
     cache = json.loads(mf_path.read_text(encoding="utf-8")) if mf_path.is_file() else {}
-    cache_key = "draft" if draft else "beauty"
+    cache_key = "draft" if draft else mode
     expected_pngs = [frames_dir / f"frame_{int(f_idx):04d}.png" for f_idx in all_frames]
     mp4_ready = (out_mp4 is None) or bool(frame_list) or Path(out_mp4).is_file()
-    if cache.get(cache_key) == beat_hash and all(p.is_file() for p in expected_pngs) and mp4_ready:
+    mask_ready = (mode != "ttm_guide") or (out_mask_mp4 is None) or bool(frame_list) or Path(out_mask_mp4).is_file()
+    if cache.get(cache_key) == beat_hash and all(p.is_file() for p in expected_pngs) and mp4_ready and mask_ready:
         return {
             "status": "CACHE_HIT",
             "frames_dir": str(frames_dir),
@@ -328,7 +521,10 @@ def render_blender_beat(
             "chunks": 0,
             "backends": ["CACHE"],
             "draft": bool(draft),
+            "mode": mode,
+            "stylize": cfg["stylize"],
             "out_mp4": str(out_mp4) if (out_mp4 is not None and not frame_list) else None,
+            "out_mask_mp4": str(out_mask_mp4) if (mode == "ttm_guide" and out_mask_mp4 is not None and not frame_list) else None,
             "elapsed_s": round(time.perf_counter() - t0, 2),
         }
 
@@ -338,6 +534,7 @@ def render_blender_beat(
     results = _dispatch_chunks(script_src, chunks, assets, cfg)
 
     saved: list[Path] = []
+    saved_masks: list[Path] = []
     backends: set[str] = set()
     for res in results:
         backends.add(str(res.get("backend", "unknown")))
@@ -345,25 +542,21 @@ def render_blender_beat(
             p = frames_dir / f"frame_{int(f_idx):04d}.png"
             p.write_bytes(png_bytes)
             saved.append(p)
+        for f_idx, m_bytes in sorted((res.get("mask_frames") or {}).items()):
+            mp = masks_dir / f"mask_{int(f_idx):04d}.png"
+            mp.write_bytes(m_bytes)
+            saved_masks.append(mp)
     saved.sort()
+    saved_masks.sort()
 
     mp4_str: str | None = None
+    mask_mp4_str: str | None = None
     if out_mp4 is not None and not frame_list:
-        out_mp4 = Path(out_mp4)
-        out_mp4.parent.mkdir(parents=True, exist_ok=True)
-        subprocess.run(
-            [
-                "ffmpeg", "-y", "-v", "error",
-                "-framerate", str(int(fps)),
-                "-i", str(frames_dir / "frame_%04d.png"),
-                "-an", "-c:v", "libx264", "-preset", "medium", "-crf", "16",
-                "-pix_fmt", "yuv420p", "-r", str(int(fps)), "-vsync", "cfr",
-                "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709",
-                "-movflags", "+faststart", str(out_mp4),
-            ],
-            check=True,
-        )
+        _encode_png_seq_to_mp4(frames_dir, "frame_%04d.png", Path(out_mp4), fps)
         mp4_str = str(out_mp4)
+    if mode == "ttm_guide" and out_mask_mp4 is not None and not frame_list and saved_masks:
+        _encode_png_seq_to_mp4(masks_dir, "mask_%04d.png", Path(out_mask_mp4), fps)
+        mask_mp4_str = str(out_mask_mp4)
 
     cache[cache_key] = beat_hash
     mf_path.write_text(json.dumps(cache, indent=2, sort_keys=True) + "\n", encoding="utf-8")
@@ -372,24 +565,30 @@ def render_blender_beat(
         "status": "OK",
         "frames_dir": str(frames_dir),
         "num_frames": len(saved),
+        "num_masks": len(saved_masks),
         "chunks": len(chunks),
         "backends": sorted(backends),
         "draft": bool(draft),
+        "mode": mode,
+        "stylize": cfg["stylize"],
         "out_mp4": mp4_str,
+        "out_mask_mp4": mask_mp4_str,
         "elapsed_s": round(time.perf_counter() - t0, 2),
     }
 
 
 def main() -> int:
-    ap = argparse.ArgumentParser(description="Render a Blender 4.5 beat on Modal L4 GPU farm.")
+    ap = argparse.ArgumentParser(description="Render a Blender 4.5 beat on Modal L4 GPU farm (v6.2).")
     ap.add_argument("script", type=Path)
     ap.add_argument("--out-dir", type=Path, required=True)
     ap.add_argument("--out-mp4", type=Path, default=None)
+    ap.add_argument("--out-mask-mp4", type=Path, default=None)
     ap.add_argument("--frames", type=int, default=75)
     ap.add_argument("--samples", type=int, default=48)
     ap.add_argument("--chunk-size", type=int, default=24)
     ap.add_argument("--look", type=str, default="graphic_twilight")
-    ap.add_argument("--mode", choices=["beauty", "depth_canny"], default="beauty")
+    ap.add_argument("--mode", choices=["beauty", "depth_canny", "ttm_guide"], default="beauty")
+    ap.add_argument("--stylize", choices=["none", "painterly", "graphic_ink", "optical_caustics"], default="none")
     ap.add_argument("--draft", action="store_true")
     args = ap.parse_args()
     res = render_blender_beat(
@@ -400,8 +599,10 @@ def main() -> int:
         chunk_size=args.chunk_size,
         look=args.look,
         mode=args.mode,
+        stylize=args.stylize,
         draft=args.draft,
         out_mp4=args.out_mp4,
+        out_mask_mp4=args.out_mask_mp4,
     )
     print(json.dumps(res, indent=2))
     return 0

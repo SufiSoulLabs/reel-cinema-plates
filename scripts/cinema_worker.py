@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
-"""Standalone Modal H100 Directed Hero Cinema Worker v6.1 (1080x1920 @ 30fps CFR BT.709).
+"""Standalone Modal H100 Directed Hero Cinema Worker v6.2 (1080x1920 @ 30fps CFR BT.709).
 
-Supports 3 SPDX-clean (Apache-2.0 / MIT) H100 video engines:
-  1. `i2v_a14b`: Wan2.2-I2V-A14B (27B MoE) + LightX2V 4-step + PainterI2V motion boost + MIT NAG
-  2. `vace_depth_style`: Modal L4 Blender 4.5 3D Mist depth video + stylized Frame-1 ref -> Wan2.1-VACE-14B + LightX2V 6-step + MIT NAG
-  3. `vace_matchcut`: Paint-locked First+Last keyframe portal bridge -> Wan2.1-VACE-14B + LightX2V 6-step + MIT NAG
+Supports 4 SPDX-clean (Apache-2.0 / MIT) H100 video engines:
+  1. `i2v_a14b`: Wan2.2-I2V-A14B (27B MoE) with Apache-2.0 Slow-Mo Fix 4-step LoRA, LightX2V 1022, or un-distilled 20-step `base_hq` (CFG 3.5)
+  2. `i2v_ttm`: Training-free ICLR 2026 Time-to-Move Dual-Clock Denoising (Apache-2.0, 0.00 GB extra weights) bridging Modal L4 Blender 3D physics + masks into Wan2.2-I2V-A14B handcrafted aesthetics
+  3. `vace_depth_style`: Modal L4 Blender 4.5 3D Mist depth video + stylized Frame-1 ref -> Wan2.1-VACE-14B + LightX2V 6-step + MIT NAG
+  4. `vace_matchcut`: Paint-locked First+Last keyframe portal bridge -> Wan2.1-VACE-14B + LightX2V 6-step + MIT NAG
 
 All shots finish inside the H100 container via TF32 + MIT RIFE v4.26 30fps + antialias bicubic 1080x1920
 + non-destructive PyTorch GPU look finish & subtle luma-weighted organic paper/film micro-grain (<2ms/frame).
@@ -34,9 +35,13 @@ LIGHTX2V_VACE_FILE = "Lightx2v/lightx2v_T2V_14B_cfg_step_distill_v2_lora_rank64_
 LIGHTX2V_A14B_REPO = "lightx2v/Wan2.2-Distill-Loras"
 LIGHTX2V_A14B_HIGH = "wan2.2_i2v_A14b_high_noise_lora_rank64_lightx2v_4step_1022.safetensors"
 LIGHTX2V_A14B_LOW = "wan2.2_i2v_A14b_low_noise_lora_rank64_lightx2v_4step_1022.safetensors"
+SLOWMO_FIX_REPO = "rzgar/Wan2.2_I2V_LightX2V_Slow-Mo_Fix"
+SLOWMO_FIX_HIGH = "wan2.2_i2v_lightx2v_motion_fix_high.safetensors"
+SLOWMO_FIX_LOW = "wan2.2_i2v_lightx2v_motion_fix_low.safetensors"
 RIFE_ZIP_URL = "https://huggingface.co/hzwer/RIFE/resolve/main/RIFEv4.26_0921.zip"
 
-ALLOWED_MODES = frozenset({"i2v_a14b", "vace_depth_style", "vace_matchcut"})
+ALLOWED_MODES = frozenset({"i2v_a14b", "i2v_ttm", "vace_depth_style", "vace_matchcut"})
+ALLOWED_LORA_PRESETS = frozenset({"slowmo_fix", "lightx2v_1022", "base_hq"})
 ALLOWED_ROLES = frozenset({"framed_plate", "hero_full"})
 ALLOWED_LOOKS = frozenset({"graphic_twilight", "optical_nocturne", "noir_painted", "custom"})
 DEFAULT_LOOK = "graphic_twilight"
@@ -122,8 +127,10 @@ def warm_model_cache_cpu(modes: list[str]) -> dict[str, Any]:
     t0 = time.perf_counter()
     model_cache.reload()
     before = sum(1 for _ in Path(CACHE_MOUNT).rglob("*") if _.is_file()) if Path(CACHE_MOUNT).exists() else 0
-    if "i2v_a14b" in modes:
+    if any(m in modes for m in ("i2v_a14b", "i2v_ttm")):
         snapshot_download(repo_id=WAN22_A14B_ID)
+        hf_hub_download(repo_id=SLOWMO_FIX_REPO, filename=SLOWMO_FIX_HIGH)
+        hf_hub_download(repo_id=SLOWMO_FIX_REPO, filename=SLOWMO_FIX_LOW)
         hf_hub_download(repo_id=LIGHTX2V_A14B_REPO, filename=LIGHTX2V_A14B_HIGH)
         hf_hub_download(repo_id=LIGHTX2V_A14B_REPO, filename=LIGHTX2V_A14B_LOW)
     if any(m in modes for m in ("vace_matchcut", "vace_depth_style")):
@@ -138,7 +145,7 @@ def warm_model_cache_cpu(modes: list[str]) -> dict[str, Any]:
 def default_frames_for_mode(mode: str) -> int:
     if mode == "vace_matchcut":
         return 33
-    if mode == "vace_depth_style":
+    if mode in ("vace_depth_style", "i2v_ttm"):
         return 49
     return 65
 
@@ -172,14 +179,43 @@ def resolve_native_720p(shot: dict[str, Any]) -> bool:
     if role != "hero_full":
         return False
     mode = str(shot.get("mode") or "i2v_a14b").strip()
-    return mode == "i2v_a14b"
+    return mode in ("i2v_a14b", "i2v_ttm")
+
+
+def resolve_lora_preset(shot: dict[str, Any]) -> str:
+    mode = str(shot.get("mode") or "i2v_a14b").strip()
+    if shot.get("lora_preset"):
+        return str(shot["lora_preset"]).strip()
+    return "base_hq" if mode == "i2v_ttm" else "slowmo_fix"
 
 
 def resolve_steps(shot: dict[str, Any]) -> int:
     mode = str(shot.get("mode") or "i2v_a14b").strip()
     if shot.get("steps") is not None:
-        return max(4, min(20, int(shot["steps"])))
-    return 4 if mode == "i2v_a14b" else 6
+        return max(4, min(40, int(shot["steps"])))
+    if mode in ("i2v_a14b", "i2v_ttm"):
+        lp = resolve_lora_preset(shot)
+        if lp == "base_hq":
+            return 20
+        return 8 if mode == "i2v_ttm" else 4
+    return 6
+
+
+def resolve_flow_shift(shot: dict[str, Any]) -> float:
+    if shot.get("flow_shift") is not None:
+        return float(shot["flow_shift"])
+    return 5.0 if resolve_native_720p(shot) else 8.0
+
+
+def resolve_ttm_indices(shot: dict[str, Any]) -> tuple[int, int]:
+    """Return (tweak_index, tstrong_index) for ICLR 2026 Time-to-Move Dual-Clock Denoising."""
+    n_steps = resolve_steps(shot)
+    default_weak, default_strong = (2, 6) if n_steps >= 16 else (1, min(3, max(1, n_steps - 2)))
+    tw = int(shot.get("tweak_index") if shot.get("tweak_index") is not None else default_weak)
+    ts = int(shot.get("tstrong_index") if shot.get("tstrong_index") is not None else default_strong)
+    tw = max(0, min(n_steps - 1, tw))
+    ts = max(tw, min(n_steps - 1, ts))
+    return tw, ts
 
 
 def resolve_conditioning_scale(shot: dict[str, Any]) -> float:
@@ -192,6 +228,9 @@ def resolve_conditioning_scale(shot: dict[str, Any]) -> float:
 def resolve_nag_scale(shot: dict[str, Any]) -> float:
     if shot.get("nag_scale") is not None:
         return float(shot["nag_scale"])
+    mode = str(shot.get("mode") or "i2v_a14b").strip()
+    if mode in ("i2v_a14b", "i2v_ttm") and resolve_lora_preset(shot) == "base_hq":
+        return 0.0  # Native CFG=3.5 handles negative steering on un-distilled base_hq
     return 3.5
 
 
@@ -199,7 +238,12 @@ def resolve_motion_amplitude(shot: dict[str, Any]) -> float:
     mode = str(shot.get("mode") or "i2v_a14b").strip()
     if shot.get("motion_amplitude") is not None:
         return float(shot["motion_amplitude"])
-    return 1.18 if mode == "i2v_a14b" else 1.0
+    if mode == "i2v_a14b":
+        lp = resolve_lora_preset(shot)
+        if lp == "base_hq":
+            return 1.0
+        return 1.08 if lp == "slowmo_fix" else 1.18
+    return 1.0
 
 
 def _get_look_preset(look: str) -> dict[str, float]:
@@ -305,6 +349,9 @@ def validate_shots(shots: list[dict[str, Any]]) -> list[str]:
         seen.add(key)
         if mode not in ALLOWED_MODES:
             errors.append(f"shots[{i}] ({key}): invalid mode {mode!r}; allowed={sorted(ALLOWED_MODES)}")
+        lp = s.get("lora_preset")
+        if lp is not None and str(lp).strip() not in ALLOWED_LORA_PRESETS:
+            errors.append(f"shots[{i}] ({key}): invalid lora_preset {lp!r}; allowed={sorted(ALLOWED_LORA_PRESETS)}")
         look = s.get("look")
         if look is not None and str(look).strip() not in ALLOWED_LOOKS:
             errors.append(f"shots[{i}] ({key}): invalid look {look!r}; allowed={sorted(ALLOWED_LOOKS)}")
@@ -312,8 +359,11 @@ def validate_shots(shots: list[dict[str, Any]]) -> list[str]:
         if role is not None and str(role).strip() not in ALLOWED_ROLES:
             errors.append(f"shots[{i}] ({key}): invalid role {role!r}; allowed={sorted(ALLOWED_ROLES)}")
         steps = s.get("steps")
-        if steps is not None and (not isinstance(steps, int) or steps < 4 or steps > 20):
-            errors.append(f"shots[{i}] ({key}): steps must be an integer in [4, 20], got {steps!r}")
+        if steps is not None and (not isinstance(steps, int) or steps < 4 or steps > 40):
+            errors.append(f"shots[{i}] ({key}): steps must be an integer in [4, 40], got {steps!r}")
+        if s.get("tweak_index") is not None and s.get("tstrong_index") is not None:
+            if int(s["tweak_index"]) > int(s["tstrong_index"]):
+                errors.append(f"shots[{i}] ({key}): tweak_index ({s['tweak_index']}) must be <= tstrong_index ({s['tstrong_index']})")
         cs = s.get("conditioning_scale")
         if cs is not None and (not isinstance(cs, (int, float)) or not (0.2 <= float(cs) <= 1.5)):
             errors.append(f"shots[{i}] ({key}): conditioning_scale must be in [0.2, 1.5], got {cs!r}")
@@ -339,15 +389,22 @@ def validate_shots(shots: list[dict[str, Any]]) -> list[str]:
             errors.append(f"shots[{i}] ({key}): mode='vace_matchcut' requires 'frame_start' and 'frame_end'")
         if mode == "i2v_a14b" and not s.get("hero_image"):
             errors.append(f"shots[{i}] ({key}): mode='i2v_a14b' requires 'hero_image'")
+        if mode == "i2v_ttm" and not (s.get("hero_image") and s.get("guide_video_mp4")):
+            errors.append(f"shots[{i}] ({key}): mode='i2v_ttm' requires 'hero_image' and 'guide_video_mp4'")
     return errors
 
 
 def shot_sha256(shot: dict[str, Any], asset_hashes: list[str]) -> str:
     mode = str(shot.get("mode") or "i2v_a14b")
     look = resolve_look(shot)
+    tw, ts = resolve_ttm_indices(shot) if mode == "i2v_ttm" else (None, None)
     payload = {
         "key": shot["key"],
         "mode": mode,
+        "lora_preset": resolve_lora_preset(shot) if mode in ("i2v_a14b", "i2v_ttm") else None,
+        "flow_shift": resolve_flow_shift(shot) if mode in ("i2v_a14b", "i2v_ttm") else 5.0,
+        "tweak_index": tw,
+        "tstrong_index": ts,
         "look": look,
         "look_preset": _get_look_preset(look),
         "exhibit_b_safe": resolve_exhibit_b_safe(shot),
@@ -365,7 +422,7 @@ def shot_sha256(shot: dict[str, Any], asset_hashes: list[str]) -> str:
         "out_frames": shot.get("out_frames"),
         "seed": int(shot.get("seed", 42)),
         "asset_hashes": asset_hashes,
-        "pipeline_ver": "rcp-v6.1-directed-hero-cinema",
+        "pipeline_ver": "rcp-v6.2-world-class-hero-cinema",
     }
     return hashlib.sha256(json.dumps(payload, sort_keys=True).encode("utf-8")).hexdigest()
 
@@ -530,7 +587,7 @@ def _run_batch_h100_impl(jobs: list[dict[str, Any]]) -> dict[str, Any]:
     raw_clips: dict[str, tuple[list[np.ndarray], float, int | None, bool]] = {}
     timings: dict[str, float] = {}
     vace_jobs = [j for j in jobs if j["mode"] in ("vace_matchcut", "vace_depth_style")]
-    a14b_jobs = [j for j in jobs if j["mode"] == "i2v_a14b"]
+    a14b_jobs = [j for j in jobs if j["mode"] in ("i2v_a14b", "i2v_ttm")]
 
     def _to_u8(frames_seq) -> list[np.ndarray]:
         return [
@@ -539,20 +596,60 @@ def _run_batch_h100_impl(jobs: list[dict[str, Any]]) -> dict[str, Any]:
             for f in frames_seq
         ]
 
+    def _sample_video_frames(mp4_bytes: bytes, tag: str, n_f: int, w: int, h: int, *, gray: bool = False) -> list[np.ndarray]:
+        vp = tmp / f"{tag}.mp4"
+        vp.write_bytes(mp4_bytes)
+        src = [Image.fromarray(f).convert("L" if gray else "RGB") for f in iio.imiter(str(vp), plugin="FFMPEG")]
+        if not src:
+            raise RuntimeError(f"Empty video decoded for {tag}")
+        idxs = [int(round(i * (len(src) - 1) / max(1, n_f - 1))) for i in range(n_f)]
+        return [np.asarray(src[i].resize((w, h), Image.Resampling.BILINEAR if gray else Image.Resampling.LANCZOS)) for i in idxs]
+
     with tempfile.TemporaryDirectory() as td:
         tmp = Path(td)
 
-        # 1) Wan2.2-I2V-A14B + LightX2V 4-step + PainterI2V motion boost + MIT NAG
+        # 1) Wan2.2-I2V-A14B (i2v_a14b & training-free ICLR 2026 i2v_ttm Dual-Clock Denoising)
         if a14b_jobs:
             tl = time.perf_counter()
             vae = AutoencoderKLWan.from_pretrained(WAN22_A14B_ID, subfolder="vae", torch_dtype=torch.float32)
             pipe = WanImageToVideoPipeline.from_pretrained(WAN22_A14B_ID, vae=vae, torch_dtype=torch.bfloat16)
-            pipe.scheduler = UniPCMultistepScheduler.from_config(pipe.scheduler.config, flow_shift=5.0)
-            hi_p = hf_hub_download(repo_id=LIGHTX2V_A14B_REPO, filename=LIGHTX2V_A14B_HIGH)
-            lo_p = hf_hub_download(repo_id=LIGHTX2V_A14B_REPO, filename=LIGHTX2V_A14B_LOW)
-            pipe.load_lora_weights(hi_p, adapter_name="high")
-            pipe.load_lora_weights(lo_p, adapter_name="low", load_into_transformer_2=True)
-            pipe.set_adapters(["high", "low"], adapter_weights=[1.0, 1.0])
+            presets_needed = {str(j.get("lora_preset") or "slowmo_fix") for j in a14b_jobs}
+            loaded_presets: set[str] = set()
+
+            def _load_wan_lora_safe(lora_path: str, *, adapter_name: str, load_into_transformer_2: bool = False) -> None:
+                try:
+                    pipe.load_lora_weights(lora_path, adapter_name=adapter_name, load_into_transformer_2=load_into_transformer_2)
+                except ValueError as exc:
+                    if "state_dict" not in str(exc):
+                        raise
+                    from safetensors.torch import load_file as _st_load
+                    raw_sd = _st_load(lora_path)
+                    clean_sd = {
+                        k: v for k, v in raw_sd.items()
+                        if not k.endswith((".diff", ".diff_b"))
+                        and not (
+                            k.endswith(".alpha")
+                            and k.removeprefix("diffusion_model.").startswith(("text_embedding.", "time_embedding.", "time_projection.", "head."))
+                        )
+                    }
+                    print(
+                        f"[lora] filtered {len(raw_sd) - len(clean_sd)} non-PEFT keys from "
+                        f"{Path(lora_path).name} -> loading {len(clean_sd)} PEFT keys"
+                    )
+                    pipe.load_lora_weights(clean_sd, adapter_name=adapter_name, load_into_transformer_2=load_into_transformer_2)
+
+            if "slowmo_fix" in presets_needed:
+                s_hi = hf_hub_download(repo_id=SLOWMO_FIX_REPO, filename=SLOWMO_FIX_HIGH)
+                s_lo = hf_hub_download(repo_id=SLOWMO_FIX_REPO, filename=SLOWMO_FIX_LOW)
+                _load_wan_lora_safe(s_hi, adapter_name="slowmo_high")
+                _load_wan_lora_safe(s_lo, adapter_name="slowmo_low", load_into_transformer_2=True)
+                loaded_presets.add("slowmo_fix")
+            if "lightx2v_1022" in presets_needed:
+                l_hi = hf_hub_download(repo_id=LIGHTX2V_A14B_REPO, filename=LIGHTX2V_A14B_HIGH)
+                l_lo = hf_hub_download(repo_id=LIGHTX2V_A14B_REPO, filename=LIGHTX2V_A14B_LOW)
+                _load_wan_lora_safe(l_hi, adapter_name="l1022_high")
+                _load_wan_lora_safe(l_lo, adapter_name="l1022_low", load_into_transformer_2=True)
+                loaded_presets.add("lightx2v_1022")
             if hasattr(pipe.vae, "enable_tiling"):
                 pipe.vae.enable_tiling()
 
@@ -563,6 +660,7 @@ def _run_batch_h100_impl(jobs: list[dict[str, Any]]) -> dict[str, Any]:
                 except torch.cuda.OutOfMemoryError:
                     torch.cuda.empty_cache()
                     pipe.enable_model_cpu_offload()
+                    direct_vram = False
             else:
                 pipe.enable_model_cpu_offload()
             active_a14b_neg: str | None = None
@@ -597,35 +695,117 @@ def _run_batch_h100_impl(jobs: list[dict[str, Any]]) -> dict[str, Any]:
                 w, h = (720, 1280) if j.get("native_720p") else (480, 832)
                 n_f = ((int(j["frames"]) - 1) // 4) * 4 + 1
                 n_steps = int(j.get("steps") or 4)
+                lp = str(j.get("lora_preset") or "slowmo_fix")
+                f_shift = float(j.get("flow_shift") or (5.0 if j.get("native_720p") else 8.0))
+                pipe.scheduler = UniPCMultistepScheduler.from_config(pipe.scheduler.config, flow_shift=f_shift)
+
                 role = str(j.get("role") or "framed_plate")
-                hi_w = 1.35 if (role == "hero_full" and n_steps >= 6) else 1.0
-                pipe.set_adapters(["high", "low"], adapter_weights=[hi_w, 1.0])
-                active_motion_amp[0] = float(j.get("motion_amplitude", 1.18))
+                if lp == "base_hq":
+                    if loaded_presets and hasattr(pipe, "disable_lora"):
+                        pipe.disable_lora()
+                    cfg_hi, cfg_lo = 3.5, 3.5
+                else:
+                    if hasattr(pipe, "enable_lora"):
+                        pipe.enable_lora()
+                    hi_w = 1.25 if (role == "hero_full" and n_steps >= 6 and lp == "lightx2v_1022") else 1.0
+                    if lp == "slowmo_fix":
+                        pipe.set_adapters(["slowmo_high", "slowmo_low"], adapter_weights=[hi_w, 1.0])
+                    else:
+                        pipe.set_adapters(["l1022_high", "l1022_low"], adapter_weights=[hi_w, 1.0])
+                    cfg_hi, cfg_lo = 1.0, 1.0
+
+                active_motion_amp[0] = 1.0 if j["mode"] == "i2v_ttm" else float(j.get("motion_amplitude", 1.08))
                 neg_text = str(j.get("negative_prompt") or PAINTED_NEG)
-                if float(j.get("nag_scale", 3.5)) > 1.0 and neg_text != active_a14b_neg:
+                nag_s = float(j.get("nag_scale", 0.0 if lp == "base_hq" else 3.5))
+                if nag_s > 1.0 and neg_text != active_a14b_neg:
                     nag_procs = _install_nag(pipe, neg_text)
                     active_a14b_neg = neg_text
                 for p in nag_procs:
-                    p.nag_scale = float(j.get("nag_scale", 3.5))
+                    p.nag_scale = nag_s
                 img = ImageOps.fit(Image.open(io.BytesIO(j["hero_bytes"])).convert("RGB"), (w, h), method=Image.Resampling.LANCZOS)
                 kw: dict[str, Any] = dict(
                     image=img, prompt=j["prompt"], negative_prompt=neg_text,
                     height=h, width=w, num_frames=n_f, num_inference_steps=n_steps,
-                    guidance_scale=1.0, guidance_scale_2=1.0,
+                    guidance_scale=cfg_hi, guidance_scale_2=cfg_lo,
                     generator=torch.Generator(device="cuda").manual_seed(int(j["seed"])),
                 )
                 if j.get("last_bytes"):
                     kw["last_image"] = ImageOps.fit(Image.open(io.BytesIO(j["last_bytes"])).convert("RGB"), (w, h), method=Image.Resampling.LANCZOS)
+
+                # Training-free ICLR 2026 Time-to-Move (TTM) Dual-Clock Denoising (Apache-2.0, 0.00 GB extra weights)
+                if j["mode"] == "i2v_ttm":
+                    g_frames = _sample_video_frames(j["guide_bytes"], f"{j['key']}_guide", n_f, w, h, gray=False)
+                    vid_np = np.stack(g_frames, axis=0).astype(np.float32) / 127.5 - 1.0  # (F, H, W, 3) in [-1, 1]
+                    vid_t = torch.from_numpy(vid_np).permute(3, 0, 1, 2).unsqueeze(0).to(device="cuda", dtype=torch.float32)
+                    pipe.vae.to("cuda")
+                    with torch.no_grad():
+                        z_raw = pipe.vae.encode(vid_t).latent_dist.mode().float()
+                    del vid_t
+                    if not direct_vram:
+                        pipe.vae.to("cpu")
+                        torch.cuda.empty_cache()
+                    l_mean = torch.tensor(pipe.vae.config.latents_mean, device="cuda", dtype=torch.float32).view(1, z_raw.shape[1], 1, 1, 1)
+                    l_std = (1.0 / torch.tensor(pipe.vae.config.latents_std, device="cuda", dtype=torch.float32)).view(1, z_raw.shape[1], 1, 1, 1)
+                    z_w_f32 = (z_raw - l_mean) * l_std
+                    _, _, t_lat, h_lat, w_lat = z_w_f32.shape
+
+                    if j.get("mask_bytes"):
+                        m_frames = _sample_video_frames(j["mask_bytes"], f"{j['key']}_mask", n_f, w, h, gray=True)
+                        m_np = (np.stack(m_frames, axis=0).astype(np.float32) / 255.0)
+                        m_t = torch.from_numpy(m_np).unsqueeze(0).unsqueeze(0).to(device="cuda", dtype=torch.float32)  # (1,1,F,H,W)
+                        # Exact causal temporal alignment matching Wan-VAE (frame 0 -> t=0, groups of 4 -> t=1..T_lat-1)
+                        m_blocks = [m_t[:, :, 0:1]]
+                        for k_t in range(1, t_lat):
+                            f_a = 1 + (k_t - 1) * 4
+                            f_b = min(n_f, f_a + 4)
+                            m_blocks.append(m_t[:, :, f_a:f_b].amax(dim=2, keepdim=True))
+                        m_cat = torch.cat(m_blocks, dim=2)
+                        mask_lat = F.interpolate(
+                            m_cat.squeeze(0), size=(h_lat, w_lat), mode="bilinear", align_corners=False
+                        ).unsqueeze(0).clamp_(0.0, 1.0)
+                        del m_t, m_cat
+                    else:
+                        mask_lat = torch.ones((1, 1, t_lat, h_lat, w_lat), device="cuda", dtype=torch.float32)
+
+                    eps_f32 = torch.randn(
+                        z_w_f32.shape, generator=torch.Generator(device="cuda").manual_seed(int(j["seed"])),
+                        device="cuda", dtype=torch.float32,
+                    )
+                    tw_idx = int(j.get("tweak_index", 2))
+                    ts_idx = int(j.get("tstrong_index", 6))
+
+                    def _ttm_step_cb(cb_pipe, step_idx, timestep, callback_kwargs):
+                        lat = callback_kwargs["latents"]
+                        sigmas = cb_pipe.scheduler.sigmas
+                        nxt = step_idx + 1
+                        if nxt < len(sigmas) and step_idx < ts_idx:
+                            s_next = sigmas[nxt].to(device=lat.device, dtype=torch.float32)
+                            z_w_next = (1.0 - s_next) * z_w_f32.to(lat.device) + s_next * eps_f32.to(lat.device)
+                            if step_idx < tw_idx:
+                                blended = z_w_next
+                            else:
+                                m = mask_lat.to(lat.device)
+                                blended = (1.0 - m) * lat.float() + m * z_w_next
+                            callback_kwargs["latents"] = blended.to(lat.dtype)
+                            if hasattr(cb_pipe.scheduler, "lower_order_nums"):
+                                cb_pipe.scheduler.lower_order_nums = 0
+                        return callback_kwargs
+
+                    kw["latents"] = eps_f32.to(torch.bfloat16)
+                    kw["callback_on_step_end"] = _ttm_step_cb
+                    kw["callback_on_step_end_tensor_inputs"] = ["latents"]
+
                 try:
                     out = pipe(**kw).frames[0]
                 except torch.cuda.OutOfMemoryError:
                     torch.cuda.empty_cache()
                     pipe.enable_model_cpu_offload()
+                    direct_vram = False
                     kw["generator"] = torch.Generator(device="cuda").manual_seed(int(j["seed"]))
                     out = pipe(**kw).frames[0]
                 dt = round(time.perf_counter() - tg, 1)
                 timings[f"gen_{j['key']}_s"] = dt
-                print(f"[a14b] {j['key']} ({w}x{h} {n_f}f {n_steps}st) generated in {dt}s")
+                print(f"[{j['mode']}] {j['key']} ({w}x{h} {n_f}f {n_steps}st lp={lp} shift={f_shift}) generated in {dt}s")
                 raw_clips[j["key"]] = (_to_u8(out), 16.0, j.get("out_frames"), False)
             del pipe, vae
             gc.collect()
@@ -807,8 +987,15 @@ def _dispatch_modal_batch(
     warm_cache: bool,
 ) -> dict[str, Any]:
     """Use deployed snapshotted `CinemaH100Worker` when available, falling back seamlessly to ephemeral `app.run()`."""
+    cls_ref = None
     try:
         cls_ref = modal.Cls.from_name(APP_NAME, "CinemaH100Worker")
+        cls_ref.hydrate()
+    except Exception as exc:
+        print(f"[modal] deployed snapshot lookup fallback ({exc}); running ephemeral app...")
+        cls_ref = None
+
+    if cls_ref is not None:
         if warm_cache:
             try:
                 warm_fn = modal.Function.from_name(APP_NAME, "warm_model_cache_cpu")
@@ -816,12 +1003,11 @@ def _dispatch_modal_batch(
             except Exception:
                 pass
         return cls_ref().render_batch.remote(pending)
-    except Exception as exc:
-        print(f"[modal] deployed snapshot lookup fallback ({exc}); running ephemeral app...")
-        with modal.enable_output(), app.run():
-            if warm_cache:
-                print("[modal] pre-warming cache on cheap CPU:", warm_model_cache_cpu.remote(modes_needed))
-            return CinemaH100Worker().render_batch.remote(pending)
+
+    with modal.enable_output(), app.run():
+        if warm_cache:
+            print("[modal] pre-warming cache on cheap CPU:", warm_model_cache_cpu.remote(modes_needed))
+        return CinemaH100Worker().render_batch.remote(pending)
 
 
 def generate_plates(shots_json: Path, out_dir: Path, *, warm_cache: bool = False) -> dict[str, Any]:
@@ -852,7 +1038,7 @@ def generate_plates(shots_json: Path, out_dir: Path, *, warm_cache: bool = False
         look = resolve_look(s)
         named_paths = [
             (field, _resolve(s.get(field)))
-            for field in ("hero_image", "last_image", "frame_start", "frame_end", "control_video_mp4")
+            for field in ("hero_image", "last_image", "frame_start", "frame_end", "control_video_mp4", "guide_video_mp4", "mask_video_mp4")
             if s.get(field)
         ]
         ref_named = [(f"ref_images[{i}]", _resolve(r)) for i, r in enumerate(s.get("ref_images") or [])]
@@ -868,9 +1054,14 @@ def generate_plates(shots_json: Path, out_dir: Path, *, warm_cache: bool = False
             cached.append(key)
             continue
 
+        tw_idx, ts_idx = resolve_ttm_indices(s) if mode == "i2v_ttm" else (2, 6)
         job: dict[str, Any] = {
             "key": key,
             "mode": mode,
+            "lora_preset": resolve_lora_preset(s) if mode in ("i2v_a14b", "i2v_ttm") else "slowmo_fix",
+            "flow_shift": resolve_flow_shift(s) if mode in ("i2v_a14b", "i2v_ttm") else 5.0,
+            "tweak_index": tw_idx,
+            "tstrong_index": ts_idx,
             "look": look,
             "look_preset": _get_look_preset(look),
             "role": str(s.get("role") or "framed_plate").strip(),
@@ -890,6 +1081,17 @@ def generate_plates(shots_json: Path, out_dir: Path, *, warm_cache: bool = False
             hp = _resolve(s["hero_image"])
             assert hp is not None and hp.is_file()
             job["hero_bytes"] = hp.read_bytes()
+            lp = _resolve(s.get("last_image"))
+            if lp and lp.is_file():
+                job["last_bytes"] = lp.read_bytes()
+        elif mode == "i2v_ttm":
+            hp, gp = _resolve(s["hero_image"]), _resolve(s["guide_video_mp4"])
+            assert hp is not None and hp.is_file() and gp is not None and gp.is_file()
+            job["hero_bytes"] = hp.read_bytes()
+            job["guide_bytes"] = gp.read_bytes()
+            mp = _resolve(s.get("mask_video_mp4"))
+            if mp and mp.is_file():
+                job["mask_bytes"] = mp.read_bytes()
             lp = _resolve(s.get("last_image"))
             if lp and lp.is_file():
                 job["last_bytes"] = lp.read_bytes()
@@ -932,7 +1134,7 @@ def generate_plates(shots_json: Path, out_dir: Path, *, warm_cache: bool = False
 
 
 def main() -> int:
-    ap = argparse.ArgumentParser(description="Render 1080p@30fps hero cinema plates on Modal H100 (v6.1).")
+    ap = argparse.ArgumentParser(description="Render 1080p@30fps hero cinema plates on Modal H100 (v6.2).")
     ap.add_argument("shots", type=Path, help="Path to shots.json manifest")
     ap.add_argument("--out-dir", type=Path, default=Path("outputs/cinema"))
     ap.add_argument("--warm-cache", action="store_true", help="Pre-download missing HF weights on cheap CPU before H100")

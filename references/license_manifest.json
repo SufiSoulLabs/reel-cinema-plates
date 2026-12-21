@@ -71,6 +71,20 @@
       "spdx": "Apache-2.0",
       "commercial_ok": true,
       "url": "https://github.com/modal-labs/modal-examples"
+    },
+    {
+      "id": "time-to-move/TTM",
+      "role": "Training-free ICLR 2026 Dual-Clock Denoising (0.00 GB weights) bridging Blender 3D physics + masks into Wan2.2-I2V-A14B",
+      "spdx": "Apache-2.0",
+      "commercial_ok": true,
+      "url": "https://github.com/time-to-move/TTM"
+    },
+    {
+      "id": "rzgar/Wan2.2_I2V_LightX2V_Slow-Mo_Fix",
+      "role": "4-step high/low noise Wan2.2-I2V-A14B distillation LoRA pair eliminating slow-motion drag",
+      "spdx": "Apache-2.0",
+      "commercial_ok": true,
+      "url": "https://huggingface.co/rzgar/Wan2.2_I2V_LightX2V_Slow-Mo_Fix"
     }
   ]
 }

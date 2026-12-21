@@ -341,7 +341,7 @@ def test_blender_worker_cycles_config_and_sha256_cache(tmp_path: Path, monkeypat
 
 
 def test_cinema_worker_validation_sha256_and_gpu_finish_ssot(tmp_path: Path, monkeypatch) -> None:
-    assert ALLOWED_MODES == frozenset({"i2v_a14b", "vace_depth_style", "vace_matchcut"})
+    assert ALLOWED_MODES == frozenset({"i2v_a14b", "i2v_ttm", "vace_depth_style", "vace_matchcut"})
     assert DEFAULT_LOOK == "graphic_twilight"
     assert "miniature_twilight" not in ALLOWED_LOOKS and "custom" in ALLOWED_LOOKS
     assert resolve_exhibit_b_safe({"key": "a", "mode": "i2v_a14b", "prompt": "x"}) is True
@@ -452,7 +452,124 @@ def test_soundstage_mix_loudnorm_and_exhibit_b_guard(tmp_path: Path) -> None:
 def test_license_manifest_100pct_commercial_clean() -> None:
     mf = json.loads((ROOT / "references" / "license_manifest.json").read_text(encoding="utf-8"))
     allowed = set(mf["allowed_spdx"])
-    assert len(mf["models"]) >= 8
+    ids = {e["id"] for e in mf["models"]}
+    assert "time-to-move/TTM" in ids
+    assert "rzgar/Wan2.2_I2V_LightX2V_Slow-Mo_Fix" in ids
+    assert len(mf["models"]) >= 12
     for entry in mf["models"]:
         assert entry["commercial_ok"] is True, f"Non-commercial entry: {entry}"
         assert entry["spdx"] in allowed, f"Disallowed SPDX {entry['spdx']} on {entry['id']}"
+
+
+def test_v62_ttm_lora_presets_blender_npr_and_jcut_sync(tmp_path: Path, monkeypatch) -> None:
+    from scripts.blender_worker import build_cycles_gpu_config, render_blender_beat
+    from scripts.cinema_worker import (
+        resolve_flow_shift,
+        resolve_lora_preset,
+        resolve_motion_amplitude,
+        resolve_nag_scale,
+        resolve_steps,
+        resolve_ttm_indices,
+        shot_sha256,
+        validate_shots,
+    )
+    from scripts.hero_director import (
+        assemble_edl,
+        load_cinematography_patterns,
+        resolve_soundstage_cues_to_beats,
+        validate_hero_sequence,
+    )
+
+    # 1. Gold #1 & #2: i2v_ttm + Slow-Mo Fix + base_hq resolvers & validation
+    ttm_s = {"key": "b2", "mode": "i2v_ttm", "role": "hero_full", "hero_image": "a.png", "guide_video_mp4": "g.mp4", "prompt": "brass pendulum"}
+    assert resolve_lora_preset(ttm_s) == "base_hq"
+    assert resolve_steps(ttm_s) == 20
+    assert resolve_nag_scale(ttm_s) == 0.0
+    assert resolve_ttm_indices(ttm_s) == (2, 6)
+    assert resolve_flow_shift(ttm_s) == 5.0
+    assert resolve_flow_shift({**ttm_s, "native_720p": False}) == 8.0
+    assert validate_shots([ttm_s]) == []
+    assert any("guide_video_mp4" in e for e in validate_shots([{"key": "b2", "mode": "i2v_ttm", "hero_image": "a.png", "prompt": "x"}]))
+    assert any("tweak_index" in e for e in validate_shots([{**ttm_s, "tweak_index": 8, "tstrong_index": 3}]))
+
+    i2v_s = {"key": "b1", "mode": "i2v_a14b", "hero_image": "a.png", "prompt": "amber bead"}
+    assert resolve_lora_preset(i2v_s) == "slowmo_fix"
+    assert resolve_steps(i2v_s) == 4
+    assert resolve_motion_amplitude(i2v_s) == 1.08
+    assert resolve_motion_amplitude({**i2v_s, "lora_preset": "base_hq"}) == 1.0
+    assert shot_sha256(i2v_s, ["h1"]) != shot_sha256({**i2v_s, "lora_preset": "base_hq"}, ["h1"])
+
+    # 2. Gold #3: Blender 4.5 GPU NPR stylize & ttm_guide dual RGB+Mask config + cache
+    cfg_ink = build_cycles_gpu_config(mode="beauty", stylize="graphic_ink")
+    assert cfg_ink["stylize"] == "graphic_ink" and cfg_ink["enable_caustics"] is False
+    cfg_cau = build_cycles_gpu_config(mode="beauty", stylize="optical_caustics")
+    assert cfg_cau["enable_caustics"] is True
+    cfg_ttm = build_cycles_gpu_config(mode="ttm_guide", samples=48)
+    assert cfg_ttm["samples"] == 16 and cfg_ttm["stylize"] == "none"
+
+    import io
+    import scripts.blender_worker as bw
+    sc_py = tmp_path / "scene.py"
+    sc_py.write_text("# mock", encoding="utf-8")
+    png_rgb = io.BytesIO()
+    Image.new("RGB", (64, 64), (20, 40, 80)).save(png_rgb, format="PNG")
+    png_msk = io.BytesIO()
+    Image.new("L", (64, 64), 255).save(png_msk, format="PNG")
+
+    def _fake_bl(script_src, chunks, assets, cfg):
+        return [{
+            "frames": {f: png_rgb.getvalue() for f in ch},
+            "mask_frames": {f: png_msk.getvalue() for f in ch},
+            "backend": "OPTIX",
+            "elapsed_s": 0.1,
+        } for ch in chunks]
+
+    monkeypatch.setattr(bw, "_dispatch_chunks", _fake_bl)
+    r_ttm = render_blender_beat(
+        sc_py, tmp_path / "bl_ttm", num_frames=4, fps=16, width=64, height=64,
+        mode="ttm_guide", out_mp4=tmp_path / "bl_ttm" / "guide.mp4",
+    )
+    assert r_ttm["status"] == "OK" and r_ttm["num_masks"] == 4
+    assert Path(r_ttm["out_mp4"]).is_file() and Path(r_ttm["out_mask_mp4"]).is_file()
+    r_ttm_hit = render_blender_beat(
+        sc_py, tmp_path / "bl_ttm", num_frames=4, fps=16, width=64, height=64,
+        mode="ttm_guide", out_mp4=tmp_path / "bl_ttm" / "guide.mp4",
+    )
+    assert r_ttm_hit["status"] == "CACHE_HIT"
+
+    # 3. Gold #4: 9 patterns + symbolic at_beat J-cut resolution + on_twos_15 cadence + sluggish_heads telemetry
+    pats = load_cinematography_patterns()
+    for p_name in ("scale_metamorphosis_match", "light_sweep_revelation", "impossible_physics_chain"):
+        assert p_name in pats
+
+    resolved = resolve_soundstage_cues_to_beats(
+        {"sfx_cues": [{"key": "hit", "at_beat": "b2", "offset_s": -0.25}, {"key": "tail", "at_beat": "b2", "anchor": "end", "offset_s": -0.1}]},
+        [("b1", 0.0, 1.8), ("b2", 1.8, 4.6)],
+    )
+    assert resolved["sfx_cues"][0]["start_s"] == 1.55
+    assert resolved["sfx_cues"][1]["start_s"] == 4.5
+    assert resolved["total_duration_s"] >= 5.1
+
+    seq = {
+        "title": "v62_check",
+        "pattern": "impossible_physics_chain",
+        "look": "graphic_twilight",
+        "beats": [
+            {"key": "b1", "shot_size": "ECU", "camera_angle": "high_angle", "camera_motion": "static", "focal_mm": 85, "engine": "i2v_a14b", "cadence": "on_twos_15", "duration_s": 1.8, "action": "drop releases", "prompt": "single amber beam on wet basalt"},
+            {"key": "b2", "shot_size": "MS", "camera_angle": "low_angle", "camera_motion": "orbit", "focal_mm": 35, "engine": "i2v_ttm", "hero_image": "a.png", "blender_script": "s.py", "duration_s": 2.8, "action": "rings part", "prompt": "brass rings part over dark pool"},
+        ],
+        "soundstage": {"sfx_cues": [{"key": "impact", "at_beat": "b2", "offset_s": -0.25, "prompt": "deep bronze bell"}]},
+    }
+    assert validate_hero_sequence(seq) == []
+    bad_seq = {**seq, "soundstage": {"sfx_cues": [{"key": "x", "at_beat": "missing_beat", "prompt": "bell"}]}}
+    assert any("unknown at_beat" in e for e in validate_hero_sequence(bad_seq))
+
+    # End-to-end on_twos_15 assembly + sluggish_heads telemetry check
+    moving = [np.roll(np.indices((96, 64))[1].astype(np.uint8) * 3, shift=k * 4, axis=1) for k in range(45)]
+    frames_rgb = [np.stack([m, m, m], axis=-1) for m in moving]
+    c1 = _make_synthetic_mp4(tmp_path / "c1.mp4", w=64, h=96, fps=30, frames=frames_rgb)
+    out_edl = tmp_path / "on_twos.mp4"
+    asm = assemble_edl([{"key": "b1", "mp4": str(c1), "duration_s": 1.4, "cadence": "on_twos_15"}], out_edl, width=64, height=96)
+    assert out_edl.is_file() and asm["total_duration_s"] >= 1.35
+    rep = evaluate_hero_video(out_edl, require_audio=False, require_multibeat=False)
+    assert "sluggish_heads" in rep["motion"] and "flow_head_p99" in rep["shots"][0]
