@@ -424,6 +424,114 @@ ART_PRINT_PALETTES: dict[str, dict[str, object]] = {
         "sat_scale": 1.04,
         "white_scale": 0.980,
     },
+    "cloisonne_enamel": {
+        "anchor_image": "references/taste_anchors/cloisonne_enamel.jpg",
+        "dominant_wall": (0.055, 0.135, 0.445),     # Luminous lapis-lazuli enamel sky
+        "secondary_arch": (0.065, 0.345, 0.205),    # Rich vitrified malachite pine green
+        "wood_dark": (0.045, 0.085, 0.225),         # Deep indigo-lapis water reflection
+        "wood_lit": (0.785, 0.625, 0.245),          # Gleaming thin brass-gold cloison wire
+        "ceramic_body": (0.915, 0.875, 0.745),      # Warm gilded ivory glaze
+        "ceramic_trim": (0.825, 0.665, 0.225),      # Gold-wire outline band
+        "accent_hero": (0.840, 0.165, 0.085),       # Vermilion-red shrine lacquer enamel
+        "liquid_body": (0.075, 0.245, 0.565),       # Deep luminous cobalt glaze
+        "liquid_rim": (0.985, 0.845, 0.385),        # Burnished gold filigree rim
+        "book_spines": [
+            (0.065, 0.165, 0.485),  # Lapis blue
+            (0.075, 0.365, 0.225),  # Malachite emerald
+            (0.840, 0.175, 0.095),  # Shrine vermilion
+            (0.825, 0.655, 0.235),  # Cloisonne gold
+            (0.245, 0.195, 0.425),  # Twilight amethyst
+        ],
+        "key_light": (1.00, 0.88, 0.56),
+        "shadow_tint": (0.10, 0.16, 0.38),
+        "sky_zenith": (0.045, 0.115, 0.385),
+        "sky_horizon": (0.345, 0.265, 0.465),
+        "ink_color": (0.780, 0.620, 0.220),         # Delicate gold-wire cloison line!
+        "shadow_floor_srgb": (0.012, 0.018, 0.042),
+        "sat_scale": 1.05,
+        "white_scale": 0.980,
+    },
+    "architectural_papercut": {
+        "anchor_image": "references/taste_anchors/architectural_papercut.jpg",
+        "dominant_wall": (0.905, 0.895, 0.865),     # Crisp archival cotton cardstock white
+        "secondary_arch": (0.485, 0.615, 0.745),    # Luminous cool cobalt-blue paper shadow
+        "wood_dark": (0.145, 0.265, 0.395),         # Deep recessed Prussian-cobalt shadow
+        "wood_lit": (0.965, 0.845, 0.625),          # Warm sunlit golden slit across white paper
+        "ceramic_body": (0.955, 0.945, 0.925),      # Pure matte cotton rag paper
+        "ceramic_trim": (0.245, 0.385, 0.545),      # Crisp shadow-folded cobalt edge
+        "accent_hero": (0.965, 0.725, 0.365),       # Warm golden low-angle sunbeam
+        "liquid_body": (0.265, 0.445, 0.625),       # Cool sunlit cobalt reflection
+        "liquid_rim": (1.000, 0.925, 0.745),        # Razor sunlit cream paper edge
+        "book_spines": [
+            (0.925, 0.915, 0.885),  # Cotton cardstock
+            (0.525, 0.645, 0.765),  # Cobalt mid-shadow
+            (0.225, 0.355, 0.505),  # Deep Prussian fold
+            (0.945, 0.785, 0.525),  # Sunlit amber glow
+            (0.765, 0.785, 0.805),  # Soft silver-blue paper
+        ],
+        "key_light": (1.00, 0.84, 0.54),
+        "shadow_tint": (0.24, 0.40, 0.58),          # Luminous cobalt shadow bath
+        "sky_zenith": (0.285, 0.445, 0.645),
+        "sky_horizon": (0.945, 0.885, 0.785),
+        "ink_color": (0.045, 0.085, 0.145),
+        "shadow_floor_srgb": (0.022, 0.036, 0.056),
+        "sat_scale": 1.03,
+        "white_scale": 0.985,
+    },
+    "wet_cyanotype": {
+        "anchor_image": "references/taste_anchors/wet_cyanotype.jpg",
+        "dominant_wall": (0.045, 0.175, 0.345),     # Deep wet Prussian-blue cyanotype wash
+        "secondary_arch": (0.145, 0.365, 0.565),    # Midtone iron-rib cyanotype blue
+        "wood_dark": (0.025, 0.105, 0.235),         # Saturated darkroom indigo
+        "wood_lit": (0.725, 0.825, 0.885),          # Sun-exposed silver-white rag paper
+        "ceramic_body": (0.925, 0.945, 0.955),      # Luminous exposed cotton rag white
+        "ceramic_trim": (0.055, 0.205, 0.385),      # Crisp blueprint Prussian-blue line
+        "accent_hero": (0.865, 0.915, 0.945),       # Bright sunlit glasshouse rib highlight
+        "liquid_body": (0.085, 0.285, 0.485),       # Flowing cyanotype wash
+        "liquid_rim": (0.945, 0.965, 0.985),        # Pure white cotton paper reserve
+        "book_spines": [
+            (0.045, 0.165, 0.325),  # Deep Prussian
+            (0.145, 0.345, 0.545),  # Mid cyanotype
+            (0.385, 0.585, 0.745),  # Soft cloud blue
+            (0.765, 0.855, 0.905),  # Exposed silver-white
+            (0.025, 0.115, 0.245),  # Indigo iron
+        ],
+        "key_light": (0.92, 0.96, 1.00),
+        "shadow_tint": (0.06, 0.20, 0.38),
+        "sky_zenith": (0.035, 0.135, 0.285),
+        "sky_horizon": (0.785, 0.865, 0.915),
+        "ink_color": (0.015, 0.065, 0.145),
+        "shadow_floor_srgb": (0.010, 0.028, 0.058),
+        "sat_scale": 1.04,
+        "white_scale": 0.985,
+    },
+    "dichroic_glass": {
+        "anchor_image": "references/taste_anchors/dichroic_glass.jpg",
+        "dominant_wall": (0.165, 0.185, 0.195),     # Clean architectural satin slate
+        "secondary_arch": (0.145, 0.565, 0.365),    # Luminous refracted dichroic emerald sheet
+        "wood_dark": (0.085, 0.095, 0.105),         # Crisp window mullion dark steel
+        "wood_lit": (0.885, 0.645, 0.225),          # Projected golden-amber glass sheet
+        "ceramic_body": (0.915, 0.915, 0.895),      # Clean sunlit alabaster gallery surface
+        "ceramic_trim": (0.645, 0.225, 0.485),      # Refracted dichroic magenta-rose strip
+        "accent_hero": (0.185, 0.685, 0.445),       # Vivid emerald light projection
+        "liquid_body": (0.785, 0.265, 0.525),       # Iridescent magenta-gold glass reflection
+        "liquid_rim": (0.985, 0.845, 0.425),        # Sunlit gold prism edge
+        "book_spines": [
+            (0.145, 0.585, 0.385),  # Dichroic emerald
+            (0.865, 0.625, 0.225),  # Dichroic gold
+            (0.685, 0.245, 0.505),  # Dichroic magenta
+            (0.225, 0.255, 0.275),  # Architectural slate
+            (0.185, 0.465, 0.565),  # Dichroic cyan
+        ],
+        "key_light": (1.00, 0.92, 0.72),
+        "shadow_tint": (0.16, 0.22, 0.26),
+        "sky_zenith": (0.185, 0.425, 0.485),
+        "sky_horizon": (0.925, 0.765, 0.545),
+        "ink_color": (0.012, 0.015, 0.018),
+        "shadow_floor_srgb": (0.016, 0.020, 0.024),
+        "sat_scale": 1.05,
+        "white_scale": 0.980,
+    },
 }
 
 

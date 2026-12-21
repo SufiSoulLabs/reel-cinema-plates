@@ -743,8 +743,8 @@ def test_v65_graphic_toon_palettes_brushstroke_maps_paper_finish_and_cc0_loader(
         make_reference_comparison_strip,
     )
 
-    # 1. All 10 locked user-approved visual anchors exist, stay vibrant (non-muddy), and point to pinned references/taste_anchors/*.jpg
-    assert len(ART_PRINT_PALETTES) == 10
+    # 1. All 14 locked user-approved visual anchors exist, stay vibrant (non-muddy), and point to pinned references/taste_anchors/*.jpg
+    assert len(ART_PRINT_PALETTES) == 14
     assert "nocturnal_watercolor_ochre" not in ART_PRINT_PALETTES
     assert "handmade_diorama" not in ART_PRINT_PALETTES
     for pname in (
@@ -758,6 +758,10 @@ def test_v65_graphic_toon_palettes_brushstroke_maps_paper_finish_and_cc0_loader(
         "stained_glass_jewel",
         "monument_valley_escher",
         "aerochrome_crimson",
+        "cloisonne_enamel",
+        "architectural_papercut",
+        "wet_cyanotype",
+        "dichroic_glass",
     ):
         pal = get_art_print_palette(pname)
         assert float(pal["sat_scale"]) >= 1.03 and float(pal["white_scale"]) >= 0.97
