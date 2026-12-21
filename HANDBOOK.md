@@ -1,11 +1,33 @@
 # `reel-cinema-plates` — Living Craft & Engineering Handbook
 
-> **What this handbook is:** Our single source of truth for **why** `reel-cinema-plates` is built the way it is — capturing every high-ROI filmmaking, anti-AI-slop, 3D, AI-video, color, audio, and cloud-speed lesson earned from `v1.0` through `v6.1`, plus the traps we tested and permanently killed so we never repeat them.
+> **What this handbook is:** Our single source of truth for **what we are building toward** and **why** `reel-cinema-plates` works the way it does — capturing the Founder Mandate, every gold-standard filmmaking, physics, anti-AI-slop, 3D, AI-video, color, audio, and cloud-speed practice earned from `v1.0` through `v6.1`, plus the traps we tested and permanently killed.
 >
 > **How this handbook evolves (Living Protocol):**
-> 1. **Promote only universal, shot-agnostic ROI:** Only add rules that improve *every* future hero shot or save significant wall-clock/cost — never one-off prompt hacks.
-> 2. **Always record the *why*:** Every rule must state the failure mode, A/B proof, or benchmark that earned it.
-> 3. **Retire openly into the Graveyard:** When a newer technique supersedes an old one (or an experiment fails), move the old practice into [Section 6: The Graveyard](#6-the-graveyard--traps--low-roi-ideas-we-killed) and log the change in the [Evolution Ledger](#7-evolution-ledger).
+> 1. **The Gold Standard Filter:** Every tool, model, script, and practice kept in this repo must be **worth its weight in gold**. If it is not gold, we are doing something wrong — audit it, upgrade it, or cut it.
+> 2. **Promote only universal, shot-agnostic ROI:** Only add rules that elevate *every* future hero shot in physics, aesthetics, visual delight, retention, or speed — never one-off prompt hacks.
+> 3. **Always record the *why* & evolve the North Star:** Every rule must state the failure mode, A/B proof, or benchmark that earned it. As we discover better craft, tools, or workflows, refine Section 0 and all subsequent sections openly, move retired practices into [Section 6: The Graveyard](#6-the-graveyard--traps--low-roi-ideas-we-killed), and log every shift in the [Evolution Ledger](#7-evolution-ledger).
+
+---
+
+## 0. The North Star — Founder Mandate & The Gold Standard
+
+> **The Non-Negotiable Standard:** Every 5–10 second hero shot must be **extraordinary — in physics, and in aesthetics**. Every tool, technology, and practice in our stack must be **worth its weight in gold**. If a shot feels ordinary, synthetic, weightless, or derivative — or a tool isn't pulling gold-tier lift — we are doing something wrong.
+
+### Pillar 1 — The Creative Bar (Extraordinary Physics & Aesthetics)
+- **Extraordinary Physics:** Weight, inertia, contact, force, real 3D spatial parallax, believable optics, and motivated cause-and-effect motion on screen. Never floaty, weightless, morphing, or frozen-set drift.
+- **Extraordinary Aesthetics & Range (Never a Cage):** Scroll-stopping, tactile, handcrafted visual delight with zero synthetic AI slop (never stock-photo drift, never glossy plastic CG, never dead-center Midjourney clichés, never `miniature_twilight`). `graphic_twilight` is the default (`exhibit_b_safe=True` auto-enforced: zero venetian slats, room-tone hiss, stacked whooshes, hands, or cute props), while `optical_nocturne`, `noir_painted`, and unconstrained `custom` keep us free to create **wildly different, unforgettable worlds** — not 5–6 recycled templates.
+- **Directed Multi-Beat Cinema:** Real film grammar (`CU → MS → WS`, distinct angles & camera moves, Rough→Fine Cut pacing, beat-locked stereo sound), using Blender 3D wherever it unlocks extraordinary camera choreography or physical simulation — and never forcing a tool where it compromises the look.
+- **Clean Ecosystem Boundaries:** Drop-in ready for `SufiSoulLabs/exhibit-b` and `SufiSoulLabs/editorial-dossier-studio` while keeping `reel-cinema-plates` strictly decoupled and **100% commercial-clean** (`Apache-2.0`, `MIT`, `BSD-3-Clause`, `CC0-1.0` only).
+
+### Pillar 2 — The Engineering Bar (Gold-Tier ROI Only)
+- **Universal Multipliers Only:** Every upgrade must elevate *all* future shots (aesthetics, physics, retention, speed) — never bespoke single-shot bandages.
+- **Grounded in Real-World Craft:** Research GitHub, HuggingFace, arXiv, and working film/VFX pipelines before designing — rely on what is actually practiced at the frontier, not guesswork.
+- **Fast, Lean, Zero-Waste:** Fast cloud GPU pipelines, parallel fan-out, 100% SHA-256 caching (`$0.00` retakes on unchanged beats), `0` idle Modal containers, and Ponytail ruthlessness against bloat — always explaining clearly what was deleted and why.
+
+### Pillar 3 — How We Operate Together (Structural Trust & Self-Critique)
+- **Permanent Structural Fixes Over Promises:** Lock lessons into schemas, validators, pipelines, tests, and this handbook — never rely on "trying harder next time."
+- **Prove First & Watch the Real Video:** Gate GPU renders with cheap Stage 0 stills/playblasts, **watch every rendered `.mp4` natively** to catch weak physics, slop, or style breaks before delivery, explain visual choices with pictures when helpful, and deliver finished videos cleanly (including Google Drive when asked).
+- **Direct, Honest Partnership:** Give clear `(Recommended)` calls, admit honestly when output is lacking or a past cut deserves revisiting, and evolve this handbook continuously as our craft levels up.
 
 ---
 
@@ -90,4 +112,5 @@ Our `v6.1` studio keeps **only the 4 highest-ROI engines** (all legacy static-ro
 | `v1.0–v3.4` | `74cbf8d`..`b90a70f` | Modal H100 foundation (`Wan2.2-I2V-A14B` + `LightX2V` + `PainterI2V` + `MIT NAG`, `Wan2.1-VACE`, `RIFE v4.26`, `MIT ACE-Step-1.5`), SHA-256 caching, `480p`/`720p` cost routing. |
 | `v3.5–v5.0.2` | `b1e2aa6`..`aa22c28` | Strict 100% commercial-clean SPDX lock (`MMAudio` purged, `Apache-2.0 MOSS-SoundEffect-v2.0` 48 kHz stereo Foley added), `v4.4` photographic purge, OKLab palette lock. |
 | `v6.0–v6.0.1` | `6f40b48`..`572c14a` | Directed Multi-Beat Hero Cinema (*FilMaster*/*CamPilot* patterns + `hero_director.py`), Rough→Fine Cut `edl.json`, zero-dependency `tempo_gate.py` + mandatory native MP4 review, Modal L4 `bpy==4.5.0` GPU farm (`15s` depth pass), `vace_depth_style` (+ live A/B boundary rule), H100 GPU finish, non-destructive `AgX` + open `LOOK_PRESETS`, audio pad guard, living `HANDBOOK.md`. |
-| `v6.1` | *current* | **Ponytail Purge & Anti-AI-Slop Upgrade:** Deleted `~5,300+ LOC` (`-70%` of `scripts/`, `pytest 120s → <10s`) leaving 6 razor-sharp core modules; shipped 4-way parallel `A14B + VACE` H100 fan-out, L4 Blender SHA-256 caching, `LOOK_PRESETS` SSOT + cached vignette + subtle H100 organic micro-grain, smart beat frame sizing, lossless `-c:v copy` EDL concat, and Anti-AI-Slop Constitution + buzzword/symmetry/sharpness validators. |
+| `v6.1` | `e7a999b` | **Ponytail Purge & Anti-AI-Slop Upgrade:** Deleted `~6,896 LOC` (`-64%` total repo, `pytest 120s → 16.4s`) leaving 6 razor-sharp core modules; shipped 4-way parallel `A14B + VACE` H100 fan-out, L4 Blender SHA-256 caching, `LOOK_PRESETS` SSOT + cached vignette + subtle H100 organic micro-grain, smart beat frame sizing, lossless `-c:v copy` EDL concat, and Anti-AI-Slop Constitution + buzzword/symmetry/sharpness validators. |
+| `v6.1.1` | *current* | Anchored **Section 0 — The North Star (Founder Mandate & Gold Standard)** at the top of `HANDBOOK.md`: extraordinary physics + extraordinary aesthetics, every tool/tech/practice worth its weight in gold, evolving continuously as we discover better. |
