@@ -743,13 +743,17 @@ def test_v65_graphic_toon_palettes_brushstroke_maps_paper_finish_and_cc0_loader(
         make_reference_comparison_strip,
     )
 
-    # 1. All 4 vivid art-print palettes exist, stay vibrant (non-muddy), and point to pinned references/taste_anchors/*.jpg
-    assert len(ART_PRINT_PALETTES) == 4
+    # 1. All 8 user-selected visual anchors exist, stay vibrant (non-muddy), and point to pinned references/taste_anchors/*.jpg
+    assert len(ART_PRINT_PALETTES) == 8 and "nocturnal_watercolor_ochre" not in ART_PRINT_PALETTES
     for pname in (
         "graphic_twilight_vermilion",
+        "risograph_overprint",
         "shin_hanga_indigo_lantern",
         "eyvind_earle_terracotta",
-        "nocturnal_watercolor_ochre",
+        "handmade_diorama",
+        "bioluminescent_abyss",
+        "stained_glass_jewel",
+        "aerochrome_crimson",
     ):
         pal = get_art_print_palette(pname)
         assert float(pal["sat_scale"]) >= 1.03 and float(pal["white_scale"]) >= 0.97

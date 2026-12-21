@@ -235,31 +235,139 @@ ART_PRINT_PALETTES: dict[str, dict[str, object]] = {
         "sat_scale": 1.05,
         "white_scale": 0.975,
     },
-    "nocturnal_watercolor_ochre": {
-        "anchor_image": "references/taste_anchors/nocturnal_watercolor_ochre.jpg",
-        "dominant_wall": (0.125, 0.165, 0.215),     # Wet-on-wet slate-blue wash
-        "secondary_arch": (0.155, 0.255, 0.245),    # Mineral verdigris wash
-        "wood_dark": (0.105, 0.115, 0.135),         # Wet stone-slate shadow
-        "wood_lit": (0.560, 0.410, 0.220),          # Luminous golden ochre wash
-        "ceramic_body": (0.935, 0.915, 0.855),      # Bright cold-press watercolor paper cream
-        "ceramic_trim": (0.105, 0.185, 0.275),      # Cobalt ink wash rim
-        "accent_hero": (0.720, 0.145, 0.135),       # Crisp crimson awning accent
-        "liquid_body": (0.840, 0.440, 0.100),       # Golden honey-ochre tea
-        "liquid_rim": (1.000, 0.920, 0.680),        # Paper-white watercolor reserve highlight
+    "risograph_overprint": {
+        "anchor_image": "references/taste_anchors/risograph_overprint.jpg",
+        "dominant_wall": (0.068, 0.118, 0.175),     # Risograph Prussian ink-slate
+        "secondary_arch": (0.145, 0.205, 0.255),    # Overprinted slate stone arch
+        "wood_dark": (0.045, 0.068, 0.105),         # Deep indigo riso ink
+        "wood_lit": (0.640, 0.455, 0.195),          # Warm golden-ochre riso vault glow
+        "ceramic_body": (0.945, 0.910, 0.815),      # Warm newsprint cream paper
+        "ceramic_trim": (0.055, 0.105, 0.185),      # Indigo ink band
+        "accent_hero": (0.760, 0.155, 0.115),       # Bold risograph crimson-red awning
+        "liquid_body": (0.820, 0.240, 0.085),       # Warm vermilion-amber tea
+        "liquid_rim": (1.000, 0.875, 0.540),        # Sunlit ochre paper reserve
         "book_spines": [
-            (0.145, 0.215, 0.275),  # Slate cobalt
-            (0.560, 0.415, 0.225),  # Raw sienna ochre
-            (0.680, 0.155, 0.140),  # Crimson awning
-            (0.165, 0.285, 0.255),  # Sea-glass teal
-            (0.285, 0.255, 0.215),  # Warm stone
+            (0.065, 0.125, 0.205),  # Riso indigo
+            (0.760, 0.165, 0.120),  # Riso crimson
+            (0.680, 0.485, 0.195),  # Riso gold-ochre
+            (0.185, 0.245, 0.285),  # Slate gray-blue
+            (0.860, 0.780, 0.620),  # Cream paper
         ],
-        "key_light": (1.00, 0.86, 0.52),            # Warm street-lantern ochre glow
-        "shadow_tint": (0.14, 0.22, 0.30),          # Wet cobalt-slate shadow wash
+        "key_light": (1.00, 0.86, 0.54),            # Warm golden shopfront lantern light
+        "shadow_tint": (0.11, 0.19, 0.30),          # Crisp Prussian-indigo riso shadows
         "sky_zenith": (0.045, 0.085, 0.155),
-        "sky_horizon": (0.86, 0.72, 0.48),
-        "ink_color": (0.008, 0.009, 0.012),         # Fine architectural fountain-pen ink
-        "shadow_floor_srgb": (0.016, 0.020, 0.028),
+        "sky_horizon": (0.88, 0.68, 0.38),
+        "ink_color": (0.006, 0.010, 0.018),
+        "shadow_floor_srgb": (0.016, 0.022, 0.036),
+        "sat_scale": 1.04,
+        "white_scale": 0.975,
+    },
+    "handmade_diorama": {
+        "anchor_image": "references/taste_anchors/handmade_diorama.jpg",
+        "dominant_wall": (0.285, 0.145, 0.105),     # Hand-baked clay roof terracotta
+        "secondary_arch": (0.165, 0.245, 0.105),    # Tactile miniature moss green
+        "wood_dark": (0.165, 0.115, 0.075),         # Aged miniature walnut timber
+        "wood_lit": (0.585, 0.435, 0.275),          # Raw balsa-wood greenhouse frame
+        "ceramic_body": (0.925, 0.885, 0.805),      # Warm handmade stoneware cream
+        "ceramic_trim": (0.485, 0.235, 0.125),      # Copper-wire / clay pot trim
+        "accent_hero": (0.720, 0.295, 0.135),       # Terracotta flowerpot clay
+        "liquid_body": (0.860, 0.420, 0.090),       # Warm honey-gold fairy-light tea
+        "liquid_rim": (1.000, 0.925, 0.660),        # Warm filament highlight
+        "book_spines": [
+            (0.185, 0.275, 0.125),  # Fern moss
+            (0.640, 0.275, 0.145),  # Clay pot terracotta
+            (0.560, 0.420, 0.260),  # Balsa oak
+            (0.245, 0.195, 0.265),  # Dusk violet roof sky
+            (0.760, 0.560, 0.240),  # Warm brass wire
+        ],
+        "key_light": (1.00, 0.84, 0.52),            # Warm fairy-light golden glow
+        "shadow_tint": (0.20, 0.17, 0.28),          # Soft twilight violet-slate shadow
+        "sky_zenith": (0.155, 0.155, 0.245),
+        "sky_horizon": (0.440, 0.315, 0.365),
+        "ink_color": (0.012, 0.008, 0.010),
+        "shadow_floor_srgb": (0.018, 0.015, 0.024),
         "sat_scale": 1.03,
+        "white_scale": 0.975,
+    },
+    "bioluminescent_abyss": {
+        "anchor_image": "references/taste_anchors/bioluminescent_abyss.jpg",
+        "dominant_wall": (0.018, 0.068, 0.105),     # Deep abyssal ocean teal-navy
+        "secondary_arch": (0.045, 0.175, 0.235),    # Luminous cyan-teal water column
+        "wood_dark": (0.015, 0.042, 0.072),         # Deep pelagic slate
+        "wood_lit": (0.125, 0.285, 0.345),          # Translucent sea-glass rim
+        "ceramic_body": (0.760, 0.890, 0.945),      # Translucent opalescent cyan-white
+        "ceramic_trim": (0.085, 0.365, 0.465),      # Electric bioluminescent cyan
+        "accent_hero": (0.960, 0.680, 0.240),       # Warm glowing amber bioluminescent core
+        "liquid_body": (0.180, 0.620, 0.720),       # Glowing translucent aqua-cyan fluid
+        "liquid_rim": (1.000, 0.840, 0.480),        # Warm golden internal core gleam
+        "book_spines": [
+            (0.035, 0.135, 0.205),  # Abyssal navy
+            (0.075, 0.275, 0.355),  # Sea-glass cyan
+            (0.920, 0.640, 0.220),  # Bioluminescent gold core
+            (0.145, 0.345, 0.385),  # Deep aqua
+            (0.055, 0.185, 0.265),  # Pelagic blue
+        ],
+        "key_light": (0.58, 0.88, 0.98),            # Sunlit surface cyan shafts
+        "shadow_tint": (0.04, 0.14, 0.22),          # Deep ocean teal shadow
+        "sky_zenith": (0.015, 0.060, 0.105),
+        "sky_horizon": (0.140, 0.385, 0.465),
+        "ink_color": (0.003, 0.008, 0.014),
+        "shadow_floor_srgb": (0.008, 0.020, 0.032),
+        "sat_scale": 1.05,
+        "white_scale": 0.980,
+    },
+    "stained_glass_jewel": {
+        "anchor_image": "references/taste_anchors/stained_glass_jewel.jpg",
+        "dominant_wall": (0.135, 0.118, 0.102),     # Carved cathedral limestone shadow
+        "secondary_arch": (0.065, 0.225, 0.485),    # Stained-glass cobalt sapphire
+        "wood_dark": (0.085, 0.075, 0.068),         # Lead came & dark Gothic stone
+        "wood_lit": (0.385, 0.335, 0.245),          # Warm sunlit sandstone ledge
+        "ceramic_body": (0.935, 0.895, 0.780),      # Illuminated parchment cream
+        "ceramic_trim": (0.085, 0.345, 0.225),      # Stained-glass emerald lead trim
+        "accent_hero": (0.760, 0.155, 0.185),       # Stained-glass ruby crimson
+        "liquid_body": (0.860, 0.560, 0.085),       # Luminous amber-gold prism beam
+        "liquid_rim": (1.000, 0.920, 0.580),        # Sunlight through gold glass
+        "book_spines": [
+            (0.075, 0.245, 0.520),  # Cobalt sapphire
+            (0.740, 0.165, 0.195),  # Ruby rose
+            (0.085, 0.365, 0.225),  # Cathedral emerald
+            (0.785, 0.585, 0.145),  # Amber gold
+            (0.345, 0.175, 0.425),  # Amethyst iris
+        ],
+        "key_light": (1.00, 0.88, 0.58),            # Warm stained-glass sunbeam
+        "shadow_tint": (0.16, 0.16, 0.24),          # Cool cathedral vault shadow
+        "sky_zenith": (0.085, 0.195, 0.425),
+        "sky_horizon": (0.880, 0.680, 0.285),
+        "ink_color": (0.008, 0.008, 0.010),
+        "shadow_floor_srgb": (0.015, 0.014, 0.020),
+        "sat_scale": 1.05,
+        "white_scale": 0.980,
+    },
+    "aerochrome_crimson": {
+        "anchor_image": "references/taste_anchors/aerochrome_crimson.jpg",
+        "dominant_wall": (0.385, 0.055, 0.125),     # Infrared Aerochrome deep crimson foliage
+        "secondary_arch": (0.685, 0.245, 0.315),    # Luminous coral-rose infrared pines
+        "wood_dark": (0.045, 0.032, 0.042),         # Black obsidian mirror lake
+        "wood_lit": (0.445, 0.355, 0.315),          # Weathered pale cedar rowboat wood
+        "ceramic_body": (0.915, 0.895, 0.885),      # Misty silver-white overcast sky
+        "ceramic_trim": (0.585, 0.095, 0.185),      # Deep Aerochrome magenta-crimson band
+        "accent_hero": (0.820, 0.165, 0.265),       # Vivid Aerochrome carmine-pink
+        "liquid_body": (0.740, 0.115, 0.205),       # Rich ruby-crimson mirror liquid
+        "liquid_rim": (0.985, 0.685, 0.720),        # Pale rose mist highlight
+        "book_spines": [
+            (0.420, 0.065, 0.135),  # Deep Aerochrome crimson
+            (0.720, 0.265, 0.335),  # Coral rose
+            (0.285, 0.295, 0.315),  # Alpine mist slate
+            (0.465, 0.365, 0.315),  # Weathered boat wood
+            (0.145, 0.055, 0.085),  # Obsidian wine
+        ],
+        "key_light": (0.94, 0.92, 0.94),            # Soft crisp overcast silver light
+        "shadow_tint": (0.14, 0.05, 0.09),          # Deep wine-obsidian reflection shadow
+        "sky_zenith": (0.720, 0.760, 0.785),
+        "sky_horizon": (0.885, 0.895, 0.905),
+        "ink_color": (0.012, 0.005, 0.008),
+        "shadow_floor_srgb": (0.018, 0.008, 0.014),
+        "sat_scale": 1.04,
         "white_scale": 0.980,
     },
 }
