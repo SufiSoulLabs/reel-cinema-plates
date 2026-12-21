@@ -38,10 +38,16 @@ LIGHTX2V_A14B_LOW = "wan2.2_i2v_A14b_low_noise_lora_rank64_lightx2v_4step_1022.s
 SLOWMO_FIX_REPO = "rzgar/Wan2.2_I2V_LightX2V_Slow-Mo_Fix"
 SLOWMO_FIX_HIGH = "wan2.2_i2v_lightx2v_motion_fix_high.safetensors"
 SLOWMO_FIX_LOW = "wan2.2_i2v_lightx2v_motion_fix_low.safetensors"
+DEPTH_ANYTHING_V2_SMALL_ID = "depth-anything/Depth-Anything-V2-Small-hf"
 RIFE_ZIP_URL = "https://huggingface.co/hzwer/RIFE/resolve/main/RIFEv4.26_0921.zip"
 
 ALLOWED_MODES = frozenset({"i2v_a14b", "i2v_ttm", "vace_depth_style", "vace_matchcut"})
 ALLOWED_LORA_PRESETS = frozenset({"slowmo_fix", "lightx2v_1022", "base_hq"})
+ALLOWED_CAMERA_MOVE_PRESETS = frozenset({
+    "dolly_zoom", "bullet_arc_left", "bullet_arc_right",
+    "crash_zoom_in", "crash_zoom_out", "fpv_roll",
+    "gods_eye_drop", "whip_pan_left", "whip_pan_right",
+})
 ALLOWED_ROLES = frozenset({"framed_plate", "hero_full"})
 ALLOWED_LOOKS = frozenset({"graphic_twilight", "optical_nocturne", "noir_painted", "custom"})
 DEFAULT_LOOK = "graphic_twilight"
@@ -133,6 +139,8 @@ def warm_model_cache_cpu(modes: list[str]) -> dict[str, Any]:
         hf_hub_download(repo_id=SLOWMO_FIX_REPO, filename=SLOWMO_FIX_LOW)
         hf_hub_download(repo_id=LIGHTX2V_A14B_REPO, filename=LIGHTX2V_A14B_HIGH)
         hf_hub_download(repo_id=LIGHTX2V_A14B_REPO, filename=LIGHTX2V_A14B_LOW)
+    if "i2v_ttm" in modes:
+        snapshot_download(repo_id=DEPTH_ANYTHING_V2_SMALL_ID)
     if any(m in modes for m in ("vace_matchcut", "vace_depth_style")):
         snapshot_download(repo_id=VACE_MODEL_ID)
         hf_hub_download(repo_id=LIGHTX2V_VACE_REPO, filename=LIGHTX2V_VACE_FILE)
@@ -262,6 +270,211 @@ def build_ttm_latent_mask_np(
             ])
         out[k_t] = np.clip(rs, 0.0, 1.0)
     return out[None, None, :, :, :]
+
+
+def _fill_holes_nearest_np(rgb_u8: Any, obs_mask: Any) -> Any:
+    """Fast pure-NumPy multi-pass nearest-neighbor hole fill matching ICLR 2026 TTM Camera Control."""
+    import numpy as np
+
+    img = rgb_u8.astype(np.float32)
+    valid = (obs_mask > 0.5).astype(np.float32)
+    if float(valid.min()) > 0.5:
+        return rgb_u8
+    if float(valid.max()) < 0.5:
+        return np.zeros_like(rgb_u8)
+
+    # Downsample coarse fallback so even huge disoccluded corners get coherent neighbor pigment
+    h, w = img.shape[:2]
+    coarse = img * valid[:, :, None]
+    w_c = valid.copy()
+    for _ in range(4):
+        ch, cw = coarse.shape[:2]
+        if ch < 8 or cw < 8:
+            break
+        nh, nw = ch // 2, cw // 2
+        coarse = coarse[: nh * 2, : nw * 2].reshape(nh, 2, nw, 2, 3).sum(axis=(1, 3))
+        w_c = w_c[: nh * 2, : nw * 2].reshape(nh, 2, nw, 2).sum(axis=(1, 3))
+    c_rgb = coarse / np.maximum(w_c[:, :, None], 1e-4)
+    from PIL import Image
+    bg_fallback = np.asarray(
+        Image.fromarray(np.clip(c_rgb, 0, 255).astype(np.uint8)).resize((w, h), Image.Resampling.BILINEAR),
+        dtype=np.float32,
+    )
+
+    # Local 3x3 iterative frontier expansion for crisp boundary continuation
+    cur = img.copy()
+    cur_v = valid.copy()
+    for _ in range(14):
+        holes = cur_v < 0.5
+        if not bool(holes.any()):
+            break
+        pad_c = np.pad(cur * cur_v[:, :, None], ((1, 1), (1, 1), (0, 0)), mode="edge")
+        pad_v = np.pad(cur_v, ((1, 1), (1, 1)), mode="edge")
+        acc_c = np.zeros_like(cur)
+        acc_v = np.zeros_like(cur_v)
+        for dy in range(3):
+            for dx in range(3):
+                if dy == 1 and dx == 1:
+                    continue
+                acc_c += pad_c[dy : dy + h, dx : dx + w]
+                acc_v += pad_v[dy : dy + h, dx : dx + w]
+        fill_now = holes & (acc_v > 0.5)
+        if not bool(fill_now.any()):
+            break
+        cur[fill_now] = acc_c[fill_now] / acc_v[fill_now, None]
+        cur_v[fill_now] = 1.0
+    rem = cur_v < 0.5
+    if bool(rem.any()):
+        cur[rem] = bg_fallback[rem]
+    return np.clip(cur, 0, 255).astype(np.uint8)
+
+
+def warp_image_camera_trajectory_np(
+    rgb_u8: Any,
+    disp_01: Any,
+    n_frames: int,
+    *,
+    preset: str = "dolly_zoom",
+    strength: float = 1.0,
+    edge_grad_thresh: float = 0.045,
+) -> tuple[list[Any], Any]:
+    """Unproject single RGB still via normalized disparity and warp along an exact 6-DoF cinema trajectory.
+
+    Applies `|grad z|` depth-edge discontinuity suppression so flat illustrated foreground silhouettes never
+    rubber-stretch across background space (becoming clean `mask=0` holes for Wan2.2 Dual-Clock to repaint).
+    Returns `(guide_frames_u8, obs_masks_01)` with `obs_masks_01` shape `(n_frames, H, W)` in `[0, 1]`.
+    """
+    import math
+    import numpy as np
+
+    if preset not in ALLOWED_CAMERA_MOVE_PRESETS:
+        raise ValueError(f"Unknown camera_move preset {preset!r}; allowed={sorted(ALLOWED_CAMERA_MOVE_PRESETS)}")
+
+    rgb = np.asarray(rgb_u8, dtype=np.uint8)
+    h, w = rgb.shape[:2]
+    disp = np.clip(np.asarray(disp_01, dtype=np.float32), 0.0, 1.0)
+    if disp.shape != (h, w):
+        from PIL import Image
+        disp = np.asarray(
+            Image.fromarray(np.clip(disp * 255.0, 0, 255).astype(np.uint8)).resize((w, h), Image.Resampling.BILINEAR),
+            dtype=np.float32,
+        ) / 255.0
+
+    # Gold Upgrade #1: Depth-edge discontinuity suppression (prevents stretched rubber streaks on gouache edges)
+    gx = np.abs(np.diff(disp, axis=1, prepend=disp[:, :1]))
+    gy = np.abs(np.diff(disp, axis=0, prepend=disp[:1, :]))
+    edge_bad = np.maximum(gx, gy) > float(edge_grad_thresh)
+    valid_src = ~edge_bad
+
+    # Metric bounded depth Z in [1.0, 5.55]m + hero focal plane anchor
+    z_map = 1.0 / (0.18 + 0.82 * disp)
+    z_focus = float(np.median(z_map[h // 4 : (3 * h) // 4, w // 4 : (3 * w) // 4]))
+    f0 = 1.15 * float(max(h, w))
+    cx, cy = (w - 1) * 0.5, (h - 1) * 0.5
+
+    uu, vv = np.meshgrid(np.arange(w, dtype=np.float32), np.arange(h, dtype=np.float32))
+    xs = (uu - cx) * z_map / f0
+    ys = (vv - cy) * z_map / f0
+    zs = z_map
+
+    # Flatten valid source points once and sort back-to-front by Z so closer foreground naturally wins Z-buffer
+    v_idx = np.flatnonzero(valid_src)
+    pts = np.stack([xs.ravel()[v_idx], ys.ravel()[v_idx], zs.ravel()[v_idx]], axis=1)  # (N, 3)
+    cols = rgb.reshape(-1, 3)[v_idx]  # (N, 3)
+
+    st = float(strength)
+    frames_out: list[Any] = []
+    masks_out = np.zeros((int(n_frames), h, w), dtype=np.float32)
+
+    for fi in range(int(n_frames)):
+        if fi == 0:
+            frames_out.append(rgb.copy())
+            masks_out[0] = 1.0
+            continue
+        u = fi / float(max(1, int(n_frames) - 1))
+        s = u * u * (3.0 - 2.0 * u)
+        accel = u ** 2.2
+
+        tx = ty = tz = yaw = pitch = roll = 0.0
+        f_t = f0
+        if preset == "dolly_zoom":
+            # Pull-back + zoom-in Hitchcock Vertigo: focal subject stays pixel-locked while background looms huge (zero border voids)
+            tz = -0.38 * z_focus * st * s
+            f_t = f0 * (z_focus - tz) / max(0.25, z_focus)
+        elif preset in ("bullet_arc_left", "bullet_arc_right"):
+            # Exact orbital pivot around (0, 0, z_focus): C = (z_focus*sin(yaw), 0, z_focus*(1-cos(yaw))) -> ry(yaw)@(P-C) == (0, 0, z_focus)
+            sgn = -1.0 if preset == "bullet_arc_left" else 1.0
+            yaw = math.radians(26.0 * st * s) * sgn
+            tx = z_focus * math.sin(yaw)
+            tz = z_focus * (1.0 - math.cos(yaw))
+            pitch = math.radians(-3.5 * st * math.sin(math.pi * u))
+        elif preset == "crash_zoom_in":
+            f_t = f0 * (1.0 + 1.15 * st * accel)
+            tz = 0.28 * z_focus * st * accel
+        elif preset == "crash_zoom_out":
+            f_t = max(0.42 * f0, f0 / (1.0 + 0.85 * st * accel))
+            tz = -0.35 * z_focus * st * accel
+        elif preset == "fpv_roll":
+            tz = 0.34 * z_focus * st * s
+            roll = math.radians(18.0 * st * math.sin(math.pi * u))
+            pitch = math.radians(6.0 * st * s)
+        elif preset == "gods_eye_drop":
+            ty = -0.22 * z_focus * st * s
+            tz = 0.20 * z_focus * st * s
+            pitch = math.atan2(-ty, max(0.25, z_focus - tz))
+        elif preset in ("whip_pan_left", "whip_pan_right"):
+            sgn = -1.0 if preset == "whip_pan_left" else 1.0
+            yaw = math.radians(24.0 * st * (u ** 2.0)) * sgn
+
+        cyw, syw = math.cos(yaw), math.sin(yaw)
+        cpt, spt = math.cos(pitch), math.sin(pitch)
+        crl, srl = math.cos(roll), math.sin(roll)
+        ry = np.array([[cyw, 0.0, syw], [0.0, 1.0, 0.0], [-syw, 0.0, cyw]], dtype=np.float32)
+        rx = np.array([[1.0, 0.0, 0.0], [0.0, cpt, -spt], [0.0, spt, cpt]], dtype=np.float32)
+        rz = np.array([[crl, -srl, 0.0], [srl, crl, 0.0], [0.0, 0.0, 1.0]], dtype=np.float32)
+        r_mat = rz @ rx @ ry
+
+        shifted = pts - np.array([tx, ty, tz], dtype=np.float32)
+        pc = shifted @ r_mat.T
+        zc = pc[:, 2]
+        in_front = zc > 0.15
+        pc = pc[in_front]
+        zc = zc[in_front]
+        c_sub = cols[in_front]
+
+        up = np.rint(f_t * (pc[:, 0] / zc) + cx).astype(np.int32)
+        vp = np.rint(f_t * (pc[:, 1] / zc) + cy).astype(np.int32)
+        in_b = (up >= 0) & (up < w) & (vp >= 0) & (vp < h)
+        up, vp, zc, c_sub = up[in_b], vp[in_b], zc[in_b], c_sub[in_b]
+
+        order = np.argsort(-zc)  # Painter's algorithm: far -> near so foreground overwrites cleanly
+        up, vp, c_sub = up[order], vp[order], c_sub[order]
+
+        canvas = np.zeros((h, w, 3), dtype=np.uint8)
+        obs = np.zeros((h, w), dtype=np.float32)
+        canvas[vp, up] = c_sub
+        obs[vp, up] = 1.0
+
+        # Tiny 2x2 splat closure for sub-pixel cracks inside valid observed surfaces (keeps disocclusion holes intact)
+        if w >= 64:
+            obs_pad = np.pad(obs, ((0, 1), (0, 1)), mode="edge")
+            both_adj = (obs < 0.5) & ((obs_pad[1:, :-1] + obs_pad[:-1, 1:] + obs_pad[1:, 1:]) >= 2.5)
+            if bool(both_adj.any()):
+                c_pad = np.pad(canvas.astype(np.float32), ((0, 1), (0, 1), (0, 0)), mode="edge")
+                w_sum = obs_pad[1:, :-1] + obs_pad[:-1, 1:] + obs_pad[1:, 1:]
+                c_avg = (
+                    c_pad[1:, :-1] * obs_pad[1:, :-1, None]
+                    + c_pad[:-1, 1:] * obs_pad[:-1, 1:, None]
+                    + c_pad[1:, 1:] * obs_pad[1:, 1:, None]
+                ) / np.maximum(w_sum[:, :, None], 1.0)
+                canvas[both_adj] = np.clip(c_avg[both_adj], 0, 255).astype(np.uint8)
+                obs[both_adj] = 1.0
+
+        filled = _fill_holes_nearest_np(canvas, obs)
+        frames_out.append(filled)
+        masks_out[fi] = obs
+
+    return frames_out, masks_out
 
 
 def resolve_conditioning_scale(shot: dict[str, Any]) -> float:
@@ -435,8 +648,16 @@ def validate_shots(shots: list[dict[str, Any]]) -> list[str]:
             errors.append(f"shots[{i}] ({key}): mode='vace_matchcut' requires 'frame_start' and 'frame_end'")
         if mode == "i2v_a14b" and not s.get("hero_image"):
             errors.append(f"shots[{i}] ({key}): mode='i2v_a14b' requires 'hero_image'")
-        if mode == "i2v_ttm" and not (s.get("hero_image") and s.get("guide_video_mp4")):
-            errors.append(f"shots[{i}] ({key}): mode='i2v_ttm' requires 'hero_image' and 'guide_video_mp4'")
+        cm = s.get("camera_move")
+        if cm is not None:
+            cm_preset = str(cm.get("preset") if isinstance(cm, dict) else cm).strip()
+            if cm_preset not in ALLOWED_CAMERA_MOVE_PRESETS:
+                errors.append(f"shots[{i}] ({key}): invalid camera_move preset {cm_preset!r}; allowed={sorted(ALLOWED_CAMERA_MOVE_PRESETS)}")
+        ofps = s.get("out_fps")
+        if ofps is not None and int(ofps) not in (30, 60):
+            errors.append(f"shots[{i}] ({key}): out_fps must be 30 or 60, got {ofps!r}")
+        if mode == "i2v_ttm" and not (s.get("hero_image") and (s.get("guide_video_mp4") or cm)):
+            errors.append(f"shots[{i}] ({key}): mode='i2v_ttm' requires 'hero_image' and either 'guide_video_mp4' or 'camera_move'")
     return errors
 
 
@@ -444,6 +665,12 @@ def shot_sha256(shot: dict[str, Any], asset_hashes: list[str]) -> str:
     mode = str(shot.get("mode") or "i2v_a14b")
     look = resolve_look(shot)
     tw, ts = resolve_ttm_indices(shot) if mode == "i2v_ttm" else (None, None)
+    cm = shot.get("camera_move")
+    cm_norm = (
+        {"preset": str(cm.get("preset", "")).strip(), "strength": float(cm.get("strength", 1.0)), "edge_grad_thresh": float(cm.get("edge_grad_thresh", 0.045))}
+        if isinstance(cm, dict)
+        else ({"preset": str(cm).strip(), "strength": 1.0, "edge_grad_thresh": 0.045} if cm else None)
+    )
     payload = {
         "key": shot["key"],
         "mode": mode,
@@ -451,8 +678,9 @@ def shot_sha256(shot: dict[str, Any], asset_hashes: list[str]) -> str:
         "flow_shift": resolve_flow_shift(shot) if mode in ("i2v_a14b", "i2v_ttm") else 5.0,
         "tweak_index": tw,
         "tstrong_index": ts,
-        "ttm_union_frame0": bool(shot.get("ttm_union_frame0", True)) if mode == "i2v_ttm" else None,
-        "ttm_mask_dilate": int(shot.get("ttm_mask_dilate", 1)) if mode == "i2v_ttm" else None,
+        "camera_move": cm_norm if mode == "i2v_ttm" else None,
+        "ttm_union_frame0": bool(shot.get("ttm_union_frame0", not bool(cm_norm))) if mode == "i2v_ttm" else None,
+        "ttm_mask_dilate": int(shot.get("ttm_mask_dilate", 0 if cm_norm else 1)) if mode == "i2v_ttm" else None,
         "look": look,
         "look_preset": _get_look_preset(look),
         "exhibit_b_safe": resolve_exhibit_b_safe(shot),
@@ -468,9 +696,10 @@ def shot_sha256(shot: dict[str, Any], asset_hashes: list[str]) -> str:
         "gpu_finish": bool(shot.get("gpu_finish", True)),
         "frames": int(shot.get("frames", default_frames_for_mode(mode))),
         "out_frames": shot.get("out_frames"),
+        "out_fps": int(shot.get("out_fps") or 30),
         "seed": int(shot.get("seed", 42)),
         "asset_hashes": asset_hashes,
-        "pipeline_ver": "rcp-v6.2-world-class-hero-cinema",
+        "pipeline_ver": "rcp-v6.3-impossible-camera-gold",
     }
     return hashlib.sha256(json.dumps(payload, sort_keys=True).encode("utf-8")).hexdigest()
 
@@ -780,9 +1009,37 @@ def _run_batch_h100_impl(jobs: list[dict[str, Any]]) -> dict[str, Any]:
                 if j.get("last_bytes"):
                     kw["last_image"] = ImageOps.fit(Image.open(io.BytesIO(j["last_bytes"])).convert("RGB"), (w, h), method=Image.Resampling.LANCZOS)
 
-                # Training-free ICLR 2026 Time-to-Move (TTM) Dual-Clock Denoising (Apache-2.0, 0.00 GB extra weights)
+                # Training-free ICLR 2026 Time-to-Move (TTM) Dual-Clock Denoising (Apache-2.0, 0.00 GB diffusion weights)
                 if j["mode"] == "i2v_ttm":
-                    g_frames = _sample_video_frames(j["guide_bytes"], f"{j['key']}_guide", n_f, w, h, gray=False)
+                    auto_mask_np = None
+                    if j.get("guide_bytes"):
+                        g_frames = _sample_video_frames(j["guide_bytes"], f"{j['key']}_guide", n_f, w, h, gray=False)
+                    elif j.get("camera_move"):
+                        cm_cfg = j["camera_move"] if isinstance(j["camera_move"], dict) else {"preset": str(j["camera_move"])}
+                        from transformers import AutoImageProcessor, AutoModelForDepthEstimation
+                        tdp = time.perf_counter()
+                        d_proc = AutoImageProcessor.from_pretrained(DEPTH_ANYTHING_V2_SMALL_ID)
+                        d_mod = AutoModelForDepthEstimation.from_pretrained(DEPTH_ANYTHING_V2_SMALL_ID).to("cuda").eval()
+                        with torch.no_grad():
+                            d_in = d_proc(images=img, return_tensors="pt").to("cuda")
+                            d_pred = d_mod(**d_in).predicted_depth
+                            d_pred = F.interpolate(d_pred.unsqueeze(1), size=(h, w), mode="bicubic", align_corners=False)[0, 0]
+                            d_min, d_max = float(d_pred.min()), float(d_pred.max())
+                            disp_01 = ((d_pred - d_min) / max(1e-5, d_max - d_min)).clamp_(0.0, 1.0).cpu().numpy()
+                        del d_mod, d_proc, d_in, d_pred
+                        torch.cuda.empty_cache()
+                        g_frames, auto_mask_np = warp_image_camera_trajectory_np(
+                            np.asarray(img, dtype=np.uint8),
+                            disp_01,
+                            n_f,
+                            preset=str(cm_cfg.get("preset") or "dolly_zoom"),
+                            strength=float(cm_cfg.get("strength", 1.0)),
+                            edge_grad_thresh=float(cm_cfg.get("edge_grad_thresh", 0.045)),
+                        )
+                        print(f"[ttm-cam] {j['key']} depth-warped {n_f}f ({cm_cfg.get('preset')}) in {time.perf_counter() - tdp:.2f}s")
+                    else:
+                        raise ValueError(f"i2v_ttm job {j['key']!r} missing guide_bytes or camera_move")
+
                     vid_np = np.stack(g_frames, axis=0).astype(np.float32) / 127.5 - 1.0  # (F, H, W, 3) in [-1, 1]
                     vid_t = torch.from_numpy(vid_np).permute(3, 0, 1, 2).unsqueeze(0).to(device="cuda", dtype=torch.float32)
                     pipe.vae.to("cuda")
@@ -797,7 +1054,14 @@ def _run_batch_h100_impl(jobs: list[dict[str, Any]]) -> dict[str, Any]:
                     z_w_f32 = (z_raw - l_mean) * l_std
                     _, _, t_lat, h_lat, w_lat = z_w_f32.shape
 
-                    if j.get("mask_bytes"):
+                    if auto_mask_np is not None:
+                        mask_np = build_ttm_latent_mask_np(
+                            auto_mask_np, t_lat, h_lat, w_lat,
+                            union_frame0=bool(j.get("ttm_union_frame0", False)),
+                            dilate_cells=int(j.get("ttm_mask_dilate", 0)),
+                        )
+                        mask_lat = torch.from_numpy(mask_np).to(device="cuda", dtype=torch.float32)
+                    elif j.get("mask_bytes"):
                         m_frames = _sample_video_frames(j["mask_bytes"], f"{j['key']}_mask", n_f, w, h, gray=True)
                         m_np = np.stack(m_frames, axis=0).astype(np.float32) / 255.0
                         mask_np = build_ttm_latent_mask_np(
@@ -963,7 +1227,8 @@ def _run_batch_h100_impl(jobs: list[dict[str, Any]]) -> dict[str, Any]:
                 look_preset = j_meta.get("look_preset")
                 j_seed = int(j_meta.get("seed", 42))
                 n_src, h0, w0 = len(frs), frs[0].shape[0], frs[0].shape[1]
-                n_out = int(custom_out_f) if custom_out_f else (int(round(((n_src - 1) / sfps) * 30.0)) + 1)
+                out_fps = 60 if int(j_meta.get("out_fps") or 30) >= 60 else 30
+                n_out = int(custom_out_f) if custom_out_f else (int(round(((n_src - 1) / sfps) * float(out_fps))) + 1)
                 ph, pw = ((h0 - 1) // 64 + 1) * 64, ((w0 - 1) // 64 + 1) * 64
                 t_src = [F.pad(torch.from_numpy(f).cuda().permute(2, 0, 1).unsqueeze(0).float().div_(255.0), (0, pw - w0, 0, ph - h0), mode="replicate") for f in frs]
 
@@ -973,7 +1238,7 @@ def _run_batch_h100_impl(jobs: list[dict[str, Any]]) -> dict[str, Any]:
                         u = k_i / max(1, n_out - 1)
                         pos = (u * u * (3.0 - 2.0 * u)) * (n_src - 1)
                     else:
-                        pos = (k_i / 30.0) * sfps
+                        pos = (k_i / float(out_fps)) * sfps
                     i0, i1 = min(n_src - 1, int(pos)), min(n_src - 1, int(pos) + 1)
                     frac = pos - i0
                     tf = t_src[i0] if (i0 == i1 or frac < 1e-3) else (t_src[i1] if frac > 0.999 else flownet(torch.cat([t_src[i0], t_src[i1]], 1), frac, [16.0, 8.0, 4.0, 2.0, 1.0])[2][-1])
@@ -984,7 +1249,7 @@ def _run_batch_h100_impl(jobs: list[dict[str, Any]]) -> dict[str, Any]:
                 out_mp4 = tmp / f"{key}.mp4"
                 proc = subprocess.Popen(
                     ["ffmpeg", "-y", "-v", "error", "-f", "rawvideo", "-vcodec", "rawvideo", "-pix_fmt", "rgb24",
-                     "-s", "1080x1920", "-r", "30", "-i", "-", "-c:v", "libx264", "-preset", "fast", "-crf", "15",
+                     "-s", "1080x1920", "-r", str(out_fps), "-i", "-", "-c:v", "libx264", "-preset", "fast", "-crf", "15",
                      "-pix_fmt", "yuv420p", "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709",
                      "-movflags", "+faststart", str(out_mp4)],
                     stdin=subprocess.PIPE,
@@ -1097,6 +1362,7 @@ def generate_plates(shots_json: Path, out_dir: Path, *, warm_cache: bool = False
             continue
 
         tw_idx, ts_idx = resolve_ttm_indices(s) if mode == "i2v_ttm" else (2, 6)
+        cm = s.get("camera_move")
         job: dict[str, Any] = {
             "key": key,
             "mode": mode,
@@ -1104,8 +1370,9 @@ def generate_plates(shots_json: Path, out_dir: Path, *, warm_cache: bool = False
             "flow_shift": resolve_flow_shift(s) if mode in ("i2v_a14b", "i2v_ttm") else 5.0,
             "tweak_index": tw_idx,
             "tstrong_index": ts_idx,
-            "ttm_union_frame0": bool(s.get("ttm_union_frame0", True)),
-            "ttm_mask_dilate": int(s.get("ttm_mask_dilate", 1)),
+            "camera_move": cm if mode == "i2v_ttm" else None,
+            "ttm_union_frame0": bool(s.get("ttm_union_frame0", not bool(cm))),
+            "ttm_mask_dilate": int(s.get("ttm_mask_dilate", 0 if cm else 1)),
             "look": look,
             "look_preset": _get_look_preset(look),
             "role": str(s.get("role") or "framed_plate").strip(),
@@ -1118,6 +1385,7 @@ def generate_plates(shots_json: Path, out_dir: Path, *, warm_cache: bool = False
             "motion_amplitude": resolve_motion_amplitude(s),
             "frames": int(s.get("frames", default_frames_for_mode(mode))),
             "out_frames": s.get("out_frames"),
+            "out_fps": int(s.get("out_fps") or 30),
             "seed": int(s.get("seed", 42)),
             "gpu_finish": bool(s.get("gpu_finish", True)),
         }
@@ -1129,10 +1397,12 @@ def generate_plates(shots_json: Path, out_dir: Path, *, warm_cache: bool = False
             if lp and lp.is_file():
                 job["last_bytes"] = lp.read_bytes()
         elif mode == "i2v_ttm":
-            hp, gp = _resolve(s["hero_image"]), _resolve(s["guide_video_mp4"])
-            assert hp is not None and hp.is_file() and gp is not None and gp.is_file()
+            hp = _resolve(s["hero_image"])
+            assert hp is not None and hp.is_file()
             job["hero_bytes"] = hp.read_bytes()
-            job["guide_bytes"] = gp.read_bytes()
+            gp = _resolve(s.get("guide_video_mp4"))
+            if gp and gp.is_file():
+                job["guide_bytes"] = gp.read_bytes()
             mp = _resolve(s.get("mask_video_mp4"))
             if mp and mp.is_file():
                 job["mask_bytes"] = mp.read_bytes()

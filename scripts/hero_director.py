@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
-"""Multi-Beat Hero Sequence Director & Rough-to-Fine Cut Editor (v6.2).
+"""Multi-Beat Hero Sequence Director & Rough-to-Fine Cut Editor (v6.3).
 
-Implements documented multi-shot AI filmmaking & anti-AI-slop practices:
+Implements documented multi-shot AI filmmaking & impossible-camera hero practices:
   - CamPilot (arXiv:2609.10943) constrained camera-work schema (`shot_size`, `camera_angle`, `camera_motion`, `focal_mm`)
-  - FilMaster (arXiv:2506.18899) curated cinematography patterns + Two-Stage Rough Cut -> Fine Cut editing (`edl.json`)
-  - Anti-Slop Observable-Physics buzzword lint (`lint_antislop_prompts()`) + symbolic beat-locked J/L-cut audio sync
-  - 4-Way Concurrent Cloud Execution: Modal L4 (`blender_worker` + `ttm_guide`) + parallel Modal H100 (`i2v_a14b`/`i2v_ttm` & `vace_*`) + Modal L40S (`soundstage`)
-  - Per-beat tactile cadence (`smooth_30` / *Spider-Verse* `on_twos_15`), smart frame sizing, lossless `-c:v copy` EDL concat, and Fine-Cut auto-resynced `-14 LUFS` audio
+  - FilMaster (arXiv:2506.18899) 14 curated cinematography patterns + Two-Stage Rough Cut -> Fine Cut editing (`edl.json`)
+  - Gold Pillar 1: Official ICLR 2026 TTM 6-DoF Depth-Warp Camera Control (`camera_move`) + `|grad z|` silhouette guard + 60fps RIFE
+  - Gold Pillar 2: Blender 4.5 GPU 5-Rig Impossible-Camera Suite (`rig_keyhole_portal`, `rig_pano_360_pan`, `rig_bullet_time_orbit`, `rig_dolly_zoom`, `rig_fpv_spline`)
+  - Gold Pillar 3: Non-linear `speed_ramp` curves (auto 60fps RIFE on slow-mo beats) + crisp 4-frame optical bridges (`whip_pan_left`, `whip_pan_right`, `zoom_punch`) + lossless `-c:v copy` concat + Fine-Cut auto-resynced `-14 LUFS` J/L-cut audio
 """
 from __future__ import annotations
 
@@ -31,12 +31,16 @@ PATTERNS_PATH = ROOT / "references" / "cinematography_patterns.json"
 ALLOWED_SHOT_SIZES = frozenset({"ECU", "CU", "MCU", "MS", "WS", "EWS"})
 ALLOWED_CAMERA_ANGLES = frozenset({"eye_level", "low_angle", "high_angle", "overhead", "dutch"})
 ALLOWED_CAMERA_MOTIONS = frozenset({
-    "static", "dolly_in", "dolly_out", "truck", "pan", "tilt", "orbit", "crane", "flythrough", "whip"
+    "static", "dolly_in", "dolly_out", "truck", "pan", "tilt", "orbit", "crane",
+    "flythrough", "whip", "dolly_zoom", "whip_pan", "bullet_orbit",
 })
 ALLOWED_ENGINES = frozenset({
     "blender_native", "vace_depth_style", "i2v_a14b", "i2v_ttm", "vace_matchcut", "prebuilt_mp4"
 })
-ALLOWED_TRANSITIONS = frozenset({"hard_cut", "match_cut"})
+ALLOWED_TRANSITIONS = frozenset({"hard_cut", "match_cut", "whip_pan_left", "whip_pan_right", "zoom_punch"})
+OPTICAL_BRIDGE_TRANSITIONS = frozenset({"whip_pan_left", "whip_pan_right", "zoom_punch"})
+ALLOWED_SPEED_RAMPS = frozenset({"linear", "bullet_freeze", "whip_accel", "impact_slowmo", "snap_ramp"})
+SLOWMO_SPEED_RAMPS = frozenset({"bullet_freeze", "impact_slowmo"})
 ALLOWED_CADENCES = frozenset({"smooth_30", "on_twos_15"})
 
 # Hollow buzzwords that cameras, light meters, microphones, and stopwatches cannot measure (trigger AI statistical-average slop).
@@ -119,9 +123,9 @@ def resolve_soundstage_cues_to_beats(
 
 
 def validate_hero_sequence(spec: dict[str, Any], *, strict_antislop: bool = False) -> list[str]:
-    """Validate a v6.2 hero_sequence.json manifest offline ($0.00) against CamPilot/FilMaster/exhibit-b/anti-slop rules."""
+    """Validate a v6.3 hero_sequence.json manifest offline ($0.00) against CamPilot/FilMaster/exhibit-b/anti-slop rules."""
     from scripts.cinema_optics import EXHIBIT_B_BANNED_LIGHT_EVENTS
-    from scripts.cinema_worker import ALLOWED_LOOKS, DEFAULT_LOOK
+    from scripts.cinema_worker import ALLOWED_CAMERA_MOVE_PRESETS, ALLOWED_LOOKS, DEFAULT_LOOK
     from scripts.soundstage import check_exhibit_b_audio_safety
 
     errors: list[str] = []
@@ -153,7 +157,7 @@ def validate_hero_sequence(spec: dict[str, Any], *, strict_antislop: bool = Fals
     if len(beats) == 1 and single_override:
         b0 = beats[0]
         if str(b0.get("camera_motion", "")).strip() == "dolly_in":
-            errors.append("single_take_override=True cannot use a plain 'dolly_in' push-in; choose orbit/flythrough/crane.")
+            errors.append("single_take_override=True cannot use a plain 'dolly_in' push-in; choose orbit/flythrough/crane/dolly_zoom/bullet_orbit.")
 
     seen_keys: set[str] = set()
     prev_pair: tuple[str, str] | None = None
@@ -173,6 +177,7 @@ def validate_hero_sequence(spec: dict[str, Any], *, strict_antislop: bool = Fals
         mot = str(b.get("camera_motion") or "").strip()
         eng = str(b.get("engine") or "").strip()
         tr = str(b.get("transition_in") or "hard_cut").strip()
+        sr = str(b.get("speed_ramp") or "linear").strip()
         cad = str(b.get("cadence") or "smooth_30").strip()
         dur = float(b.get("duration_s") or 0.0)
 
@@ -186,12 +191,22 @@ def validate_hero_sequence(spec: dict[str, Any], *, strict_antislop: bool = Fals
             errors.append(f"beats[{i}] ({key}): invalid engine {eng!r}; allowed={sorted(ALLOWED_ENGINES)}")
         if tr not in ALLOWED_TRANSITIONS:
             errors.append(f"beats[{i}] ({key}): invalid transition_in {tr!r}; allowed={sorted(ALLOWED_TRANSITIONS)}")
+        if sr not in ALLOWED_SPEED_RAMPS:
+            errors.append(f"beats[{i}] ({key}): invalid speed_ramp {sr!r}; allowed={sorted(ALLOWED_SPEED_RAMPS)}")
         if cad not in ALLOWED_CADENCES:
             errors.append(f"beats[{i}] ({key}): invalid cadence {cad!r}; allowed={sorted(ALLOWED_CADENCES)}")
         if not (0.6 <= dur <= 6.0):
             errors.append(f"beats[{i}] ({key}): duration_s must be in [0.6, 6.0], got {dur}")
         if not str(b.get("action") or "").strip():
             errors.append(f"beats[{i}] ({key}): non-empty 'action' describing what changes on screen is required")
+
+        cm = b.get("camera_move")
+        if cm is not None:
+            cm_preset = str(cm.get("preset") if isinstance(cm, dict) else cm).strip()
+            if cm_preset not in ALLOWED_CAMERA_MOVE_PRESETS:
+                errors.append(
+                    f"beats[{i}] ({key}): invalid camera_move preset {cm_preset!r}; allowed={sorted(ALLOWED_CAMERA_MOVE_PRESETS)}"
+                )
 
         pair = (sz, mot)
         if prev_pair is not None and pair == prev_pair:
@@ -204,8 +219,12 @@ def validate_hero_sequence(spec: dict[str, Any], *, strict_antislop: bool = Fals
 
         if eng == "blender_native" and not b.get("blender_script"):
             errors.append(f"beats[{i}] ({key}): engine='blender_native' requires 'blender_script'")
-        if eng == "i2v_ttm" and not (b.get("hero_image") and (b.get("guide_video_mp4") or b.get("blender_script"))):
-            errors.append(f"beats[{i}] ({key}): engine='i2v_ttm' requires 'hero_image' and either 'guide_video_mp4' or 'blender_script'")
+        if eng == "i2v_ttm" and not (
+            b.get("hero_image") and (b.get("guide_video_mp4") or b.get("blender_script") or b.get("camera_move"))
+        ):
+            errors.append(
+                f"beats[{i}] ({key}): engine='i2v_ttm' requires 'hero_image' and one of 'guide_video_mp4', 'blender_script', or 'camera_move'"
+            )
         if eng == "prebuilt_mp4" and not b.get("mp4"):
             errors.append(f"beats[{i}] ({key}): engine='prebuilt_mp4' requires 'mp4'")
 
@@ -231,6 +250,124 @@ def validate_hero_sequence(spec: dict[str, Any], *, strict_antislop: bool = Fals
     return errors
 
 
+def sample_speed_ramp_times(speed_ramp: str, n_out: int, clip_dur_s: float) -> list[float]:
+    """Return `n_out` smooth, strictly monotonic source timestamps in `[0.0, clip_dur_s]` for a v6.3 speed-ramp preset."""
+    ramp = str(speed_ramp or "linear").strip()
+    if ramp not in ALLOWED_SPEED_RAMPS:
+        raise ValueError(f"Unknown speed_ramp {ramp!r}; allowed={sorted(ALLOWED_SPEED_RAMPS)}")
+    n_out = max(2, int(n_out))
+    dur = max(0.0, float(clip_dur_s))
+    if ramp == "linear" or dur <= 0.0:
+        return [round(dur * i / (n_out - 1), 6) for i in range(n_out)]
+
+    # Integrate a smooth strictly-positive speed profile v(u) > 0 for C^infinity ramp transitions (zero frame stutter).
+    vels: list[float] = []
+    for i in range(n_out):
+        u = i / (n_out - 1)
+        if ramp == "bullet_freeze":
+            # Fast rush-in -> deep ~0.24x Matrix-style slow-mo hang across u in [0.28, 0.72] -> snappy exit
+            v = 0.24 + 1.60 * (1.0 - math.exp(-(((u - 0.50) / 0.25) ** 4)))
+        elif ramp == "whip_accel":
+            # Deliberate opening -> exponential acceleration into the cut (ideal for keyhole portal plunge)
+            v = 0.45 + 2.20 * (u ** 2.4)
+        elif ramp == "impact_slowmo":
+            # Fast impact arrival -> immediate suspended slow-mo -> gentle settle
+            v = 0.26 + 1.75 * math.exp(-((u / 0.22) ** 2)) + 0.55 * (max(0.0, u - 0.65) ** 2)
+        elif ramp == "snap_ramp":
+            # Calm entry -> crisp mid-beat whip surge -> calm landing
+            v = 0.35 + 2.40 * math.exp(-(((u - 0.50) / 0.14) ** 2))
+        else:
+            v = 1.0
+        vels.append(v)
+
+    cum = [0.0]
+    for i in range(1, n_out):
+        cum.append(cum[-1] + 0.5 * (vels[i - 1] + vels[i]))
+    total = cum[-1] or 1.0
+    return [round(dur * (c / total), 6) for c in cum]
+
+
+def _apply_optical_bridge_np(frames_rgb, kind: str, edge: str):
+    """Apply crisp 2-frame optical bridge blur (`whip_pan_left`, `whip_pan_right`, `zoom_punch`) on beat head or tail.
+
+    Applying 2 frames on Beat k-1's tail + 2 frames on Beat k's head yields a seamless 4-frame (~133ms) optical
+    transition while keeping exact cut boundaries intact for sample-accurate `at_beat` J/L-cut audio!
+    """
+    import numpy as np
+
+    if kind not in OPTICAL_BRIDGE_TRANSITIONS or len(frames_rgb) < 4:
+        return frames_rgb
+
+    out = frames_rgb.copy()
+    n, h, w, _ = out.shape
+    # Stronger blur directly adjacent to the cut, lighter on the outer frame
+    targets = [(0, 1.0), (1, 0.48)] if edge == "head" else [(n - 2, 0.48), (n - 1, 1.0)]
+
+    if kind in ("whip_pan_left", "whip_pan_right"):
+        sign = 1 if kind == "whip_pan_right" else -1
+        if edge == "head":
+            sign = -sign  # deceleration smear matching incoming whip direction
+        max_shift = max(12, int(round(w * 0.055)))
+        taps = 7
+        for f_idx, strength in targets:
+            src = out[f_idx].astype(np.float32)
+            acc = np.zeros_like(src)
+            w_sum = 0.0
+            for t in range(taps):
+                frac = t / float(taps - 1)
+                dx = int(round(sign * strength * max_shift * (frac - 0.35)))
+                wt = 1.0 - 0.55 * frac
+                if dx == 0:
+                    shifted = src
+                elif dx > 0:
+                    shifted = np.concatenate([np.repeat(src[:, :1, :], dx, axis=1), src[:, :-dx, :]], axis=1)
+                else:
+                    adx = -dx
+                    shifted = np.concatenate([src[:, adx:, :], np.repeat(src[:, -1:, :], adx, axis=1)], axis=1)
+                acc += shifted * wt
+                w_sum += wt
+            out[f_idx] = np.clip(np.rint(acc / w_sum), 0, 255).astype(np.uint8)
+    elif kind == "zoom_punch":
+        yy = np.linspace(-1.0, 1.0, h, dtype=np.float32)[:, None]
+        xx = np.linspace(-1.0, 1.0, w, dtype=np.float32)[None, :]
+        scales = (1.0, 1.028, 1.058, 1.090, 1.125)
+        for f_idx, strength in targets:
+            src = out[f_idx].astype(np.float32)
+            acc = np.zeros_like(src)
+            w_sum = 0.0
+            for si, sc0 in enumerate(scales):
+                sc = 1.0 + (sc0 - 1.0) * strength
+                wt = 1.0 - 0.14 * si
+                sy = np.clip(np.rint(((yy / sc) * 0.5 + 0.5) * (h - 1)).astype(np.int32), 0, h - 1)
+                sx = np.clip(np.rint(((xx / sc) * 0.5 + 0.5) * (w - 1)).astype(np.int32), 0, w - 1)
+                acc += src[sy, sx] * wt
+                w_sum += wt
+            out[f_idx] = np.clip(np.rint(acc / w_sum), 0, 255).astype(np.uint8)
+    return out
+
+
+def _probe_video_fps_and_dur(mp4_path: Path) -> tuple[float, float]:
+    """Return `(fps, duration_s)` for a video file via ffprobe."""
+    raw = subprocess.check_output(
+        [
+            "ffprobe", "-v", "error", "-select_streams", "v:0",
+            "-show_entries", "stream=avg_frame_rate,r_frame_rate:format=duration",
+            "-of", "json", str(mp4_path),
+        ],
+        text=True,
+    )
+    info = json.loads(raw)
+    dur = float((info.get("format") or {}).get("duration") or 0.0)
+    streams = info.get("streams") or [{}]
+    r_str = streams[0].get("avg_frame_rate") or streams[0].get("r_frame_rate") or "30/1"
+    if "/" in str(r_str):
+        num, den = str(r_str).split("/", 1)
+        fps = float(num) / max(1.0, float(den))
+    else:
+        fps = float(r_str)
+    return (fps if fps > 1.0 else 30.0), dur
+
+
 def assemble_edl(
     edl: list[dict[str, Any]],
     out_mp4: Path,
@@ -242,7 +379,8 @@ def assemble_edl(
     width: int = 1080,
     height: int = 1920,
 ) -> dict[str, Any]:
-    """Assemble editable Rough/Fine Cut EDL (trim, speed, on-twos cadence) -> 1080x1920 @ 30fps CFR BT.709 MP4 via lossless concat."""
+    """Assemble editable Rough/Fine Cut EDL (trim, speed, speed_ramp, 4-frame optical bridges, cadence) -> 1080x1920 @ 30fps CFR BT.709 MP4."""
+    import numpy as np
     from scripts.soundstage import mux_video_audio, run_soundstage
 
     if not edl:
@@ -264,34 +402,97 @@ def assemble_edl(
             dur_s = item.get("duration_s")
             t_end = item.get("trim_end_s")
             speed = max(0.25, min(4.0, float(item.get("speed", 1.0))))
+            speed_ramp = str(item.get("speed_ramp") or "linear").strip()
             cadence = str(item.get("cadence") or "smooth_30").strip()
+            in_tr = str(item.get("transition_in") or "hard_cut").strip() if idx > 0 else "hard_cut"
+            next_tr = str(edl[idx + 1].get("transition_in") or "hard_cut").strip() if idx + 1 < len(edl) else "hard_cut"
+            in_bridge = in_tr if in_tr in OPTICAL_BRIDGE_TRANSITIONS else None
+            out_bridge = next_tr if next_tr in OPTICAL_BRIDGE_TRANSITIONS else None
             seg_out = tmp / f"seg_{idx:02d}.mp4"
 
-            vf_parts = [
-                f"scale={width}:{height}:force_original_aspect_ratio=increase",
-                f"crop={width}:{height}",
-            ]
-            if abs(speed - 1.0) > 1e-3:
-                vf_parts.append(f"setpts=PTS/{speed:.4f}")
-            if cadence == "on_twos_15":
-                vf_parts.append("fps=15")  # Spider-Verse / tactile 15fps held-twos cadence inside 30fps CFR stream
-            vf_parts.extend([f"fps={fps}", "setsar=1"])
+            use_frame_engine = (speed_ramp != "linear") or (in_bridge is not None) or (out_bridge is not None)
+            if not use_frame_engine:
+                vf_parts = [
+                    f"scale={width}:{height}:force_original_aspect_ratio=increase",
+                    f"crop={width}:{height}",
+                ]
+                if abs(speed - 1.0) > 1e-3:
+                    vf_parts.append(f"setpts=PTS/{speed:.4f}")
+                if cadence == "on_twos_15":
+                    vf_parts.append("fps=15")  # Spider-Verse / tactile 15fps held-twos cadence inside 30fps CFR stream
+                vf_parts.extend([f"fps={fps}", "setsar=1"])
 
-            cmd = ["ffmpeg", "-y", "-v", "error", "-ss", f"{t_start:.3f}", "-i", str(src)]
-            if t_end is not None:
-                clip_in_dur = max(0.2, float(t_end) - t_start)
-                cmd.extend(["-t", f"{clip_in_dur:.3f}"])
-            elif dur_s is not None:
-                cmd.extend(["-t", f"{max(0.2, float(dur_s) * speed):.3f}"])
-            cmd.extend([
-                "-an", "-vf", ",".join(vf_parts),
-                "-c:v", "libx264", "-preset", "fast", "-crf", "15",
-                "-pix_fmt", "yuv420p", "-r", str(fps), "-vsync", "cfr",
-                "-video_track_timescale", "30000",
-                "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709",
-                str(seg_out),
-            ])
-            subprocess.run(cmd, check=True)
+                cmd = ["ffmpeg", "-y", "-v", "error", "-ss", f"{t_start:.3f}", "-i", str(src)]
+                if t_end is not None:
+                    clip_in_dur = max(0.2, float(t_end) - t_start)
+                    cmd.extend(["-t", f"{clip_in_dur:.3f}"])
+                elif dur_s is not None:
+                    cmd.extend(["-t", f"{max(0.2, float(dur_s) * speed):.3f}"])
+                cmd.extend([
+                    "-an", "-vf", ",".join(vf_parts),
+                    "-c:v", "libx264", "-preset", "fast", "-crf", "15",
+                    "-pix_fmt", "yuv420p", "-r", str(fps), "-vsync", "cfr",
+                    "-video_track_timescale", "30000",
+                    "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709",
+                    str(seg_out),
+                ])
+                subprocess.run(cmd, check=True)
+            else:
+                src_fps, src_total_dur = _probe_video_fps_and_dur(src)
+                if t_end is not None:
+                    in_span_s = max(0.2, float(t_end) - t_start)
+                    target_out_s = float(dur_s) if dur_s is not None else (in_span_s / speed)
+                elif dur_s is not None:
+                    target_out_s = float(dur_s)
+                    in_span_s = max(0.2, min(max(0.2, src_total_dur - t_start), target_out_s * speed))
+                else:
+                    in_span_s = max(0.2, src_total_dur - t_start)
+                    target_out_s = in_span_s / speed
+
+                vf_dec = f"scale={width}:{height}:force_original_aspect_ratio=increase,crop={width}:{height},setsar=1"
+                raw_bytes = subprocess.check_output(
+                    [
+                        "ffmpeg", "-v", "error", "-ss", f"{t_start:.3f}", "-i", str(src),
+                        "-t", f"{in_span_s:.3f}", "-vf", vf_dec,
+                        "-f", "rawvideo", "-pix_fmt", "rgb24", "-",
+                    ]
+                )
+                frame_bytes = width * height * 3
+                n_src = len(raw_bytes) // frame_bytes
+                if n_src < 2:
+                    raise RuntimeError(f"EDL beat[{idx}] decoded too few frames ({n_src}) from {src}")
+                src_arr = np.frombuffer(raw_bytes[: n_src * frame_bytes], dtype=np.uint8).reshape(n_src, height, width, 3)
+
+                n_out = max(6, int(round(target_out_s * float(fps))))
+                src_span_eff = max(1e-3, (n_src - 1) / max(1.0, src_fps))
+                times_s = sample_speed_ramp_times(speed_ramp, n_out, src_span_eff)
+                idxs = np.clip(np.rint(np.asarray(times_s, dtype=np.float64) * src_fps).astype(np.int32), 0, n_src - 1)
+                if cadence == "on_twos_15":
+                    idxs = idxs[(np.arange(n_out) // 2) * 2]
+                out_arr = src_arr[idxs].copy()
+                if in_bridge is not None:
+                    out_arr = _apply_optical_bridge_np(out_arr, in_bridge, "head")
+                if out_bridge is not None:
+                    out_arr = _apply_optical_bridge_np(out_arr, out_bridge, "tail")
+
+                proc = subprocess.Popen(
+                    [
+                        "ffmpeg", "-y", "-v", "error",
+                        "-f", "rawvideo", "-vcodec", "rawvideo", "-pix_fmt", "rgb24",
+                        "-s", f"{width}x{height}", "-r", str(fps), "-i", "-",
+                        "-an", "-c:v", "libx264", "-preset", "fast", "-crf", "15",
+                        "-pix_fmt", "yuv420p", "-r", str(fps), "-vsync", "cfr",
+                        "-video_track_timescale", "30000",
+                        "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709",
+                        str(seg_out),
+                    ],
+                    stdin=subprocess.PIPE,
+                )
+                assert proc.stdin is not None
+                proc.stdin.write(out_arr.tobytes())
+                proc.stdin.close()
+                if proc.wait() != 0:
+                    raise RuntimeError(f"FFmpeg encode failed for ramped/bridged beat[{idx}]")
 
             seg_dur = float(
                 subprocess.check_output(
@@ -427,6 +628,9 @@ def direct_hero_sequence(
             sh.setdefault("role", "hero_full")
             sh.setdefault("gpu_finish", True)
             sh["frames"] = smart_frames_for_beat(b)
+            # Gold Upgrade #2: slow-motion speed ramps auto-source 60fps MIT RIFE frames on H100 for buttery slow-mo hangs
+            if str(b.get("speed_ramp") or "linear").strip() in SLOWMO_SPEED_RAMPS:
+                sh.setdefault("out_fps", 60)
             # If an i2v_ttm beat provides a blender_script without a prebuilt guide_video_mp4, render L4 ttm_guide first!
             if eng == "i2v_ttm" and b.get("blender_script") and not b.get("guide_video_mp4"):
                 b_key = str(b["key"])
@@ -474,17 +678,20 @@ def direct_hero_sequence(
         run_soundstage(s_json, out_dir / "audio")
         return out_dir / "audio" / "master_cinema_audio.wav"
 
-    # 5-way concurrent fan-out: L4 Blender + H100 A14B fast + H100 A14B/TTM base_hq + H100 VACE + L40S Soundstage
-    with ThreadPoolExecutor(max_workers=5) as pool:
+    # Concurrent fan-out: L4 Blender + H100 A14B fast + per-beat parallel H100 base_hq + H100 VACE + L40S Soundstage
+    hq_groups = [(f"a14b_hq_{hi}", [hb]) for hi, hb in enumerate(a14b_hq)] if len(a14b_hq) > 1 else ([("a14b_hq", a14b_hq)] if a14b_hq else [])
+    max_workers = max(5, 4 + len(hq_groups))
+    with ThreadPoolExecutor(max_workers=max_workers) as pool:
         f_bl = pool.submit(_run_blender)
         f_fast = pool.submit(_run_h100_group, "a14b_fast", a14b_fast)
-        f_hq = pool.submit(_run_h100_group, "a14b_hq", a14b_hq)
+        f_hqs = [pool.submit(_run_h100_group, gname, gbeats) for gname, gbeats in hq_groups]
         f_vace = pool.submit(_run_h100_group, "vace", vace_beats)
         f_au = pool.submit(_run_audio)
         beat_mp4s: dict[str, Path] = {}
         beat_mp4s.update(f_bl.result())
         beat_mp4s.update(f_fast.result())
-        beat_mp4s.update(f_hq.result())
+        for fh in f_hqs:
+            beat_mp4s.update(fh.result())
         beat_mp4s.update(f_vace.result())
         audio_wav = f_au.result()
 
@@ -503,6 +710,8 @@ def direct_hero_sequence(
             "trim_start_s": float(b.get("trim_start_s", 0.0)),
             "duration_s": float(b["duration_s"]),
             "speed": float(b.get("speed", 1.0)),
+            "speed_ramp": str(b.get("speed_ramp") or "linear"),
+            "transition_in": str(b.get("transition_in") or "hard_cut"),
             "cadence": str(b.get("cadence") or "smooth_30"),
         }
         if b.get("trim_end_s") is not None:
@@ -551,7 +760,7 @@ def direct_hero_sequence(
 
 
 def main() -> int:
-    ap = argparse.ArgumentParser(description="Direct & assemble a v6.2 multi-beat hero sequence (L4 + parallel H100 + L40S).")
+    ap = argparse.ArgumentParser(description="Direct & assemble a v6.3 multi-beat hero sequence (L4 + parallel H100 + L40S).")
     ap.add_argument("manifest", type=Path, help="Path to hero_sequence.json (or edl.json with --reassemble)")
     ap.add_argument("--out-dir", type=Path, default=Path("outputs/hero"))
     ap.add_argument("--reassemble", action="store_true", help="Fast <2s Fine Cut re-assembly from an edited edl.json (auto-resyncs at_beat audio)")

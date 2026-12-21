@@ -143,11 +143,315 @@ def _make_rcp_blender_helpers(bpy_mod: Any) -> dict[str, Any]:
             if obj is not None:
                 obj.pass_index = int(index)
 
+    def _apply_rig_keyframes(cam_obj: Any, kfs: list[dict[str, Any]]) -> None:
+        import math
+        from mathutils import Matrix, Vector
+
+        sc = bpy_mod.context.scene
+        if kfs:
+            sc.frame_start = int(kfs[0]["frame"])
+            sc.frame_end = int(kfs[-1]["frame"])
+        for kf in kfs:
+            f = int(kf["frame"])
+            loc = Vector(kf["loc"])
+            cam_obj.location = loc
+            cam_obj.keyframe_insert(data_path="location", frame=f)
+            if kf.get("euler_xyz") is not None:
+                cam_obj.rotation_euler = kf["euler_xyz"]
+            else:
+                tgt = Vector(kf["target"])
+                direction = tgt - loc
+                if direction.length < 1e-6:
+                    direction = Vector((0.0, 1.0, 0.0))
+                rot_q = direction.to_track_quat("-Z", "Y")
+                roll_r = float(kf.get("roll_rad", 0.0))
+                if abs(roll_r) > 1e-6:
+                    rot_q = rot_q @ Matrix.Rotation(roll_r, 3, "Z").to_quaternion()
+                cam_obj.rotation_euler = rot_q.to_euler("XYZ")
+            cam_obj.keyframe_insert(data_path="rotation_euler", frame=f)
+            if kf.get("lens_mm") is not None and getattr(cam_obj, "data", None) is not None:
+                cam_obj.data.lens = float(kf["lens_mm"])
+                cam_obj.data.keyframe_insert(data_path="lens", frame=f)
+
+    def rig_keyhole_portal(
+        cam_obj: Any,
+        *,
+        num_frames: int | None = None,
+        start_y: float = -4.5,
+        portal_y: float = 0.0,
+        end_y: float = 3.6,
+        aperture_center: tuple[float, float] = (0.0, 0.0),
+        lens_start_mm: float = 42.0,
+        lens_end_mm: float = 26.0,
+    ) -> list[dict[str, Any]]:
+        nf = int(num_frames or bpy_mod.context.scene.frame_end or 49)
+        kfs = compute_camera_rig_keyframes(
+            "keyhole_portal", nf,
+            start_y=start_y, portal_y=portal_y, end_y=end_y,
+            aperture_center=aperture_center, lens_start_mm=lens_start_mm, lens_end_mm=lens_end_mm,
+        )
+        _apply_rig_keyframes(cam_obj, kfs)
+        return kfs
+
+    def rig_pano_360_pan(
+        cam_obj: Any,
+        pano_path: str | None = None,
+        *,
+        num_frames: int | None = None,
+        yaw_deg: float = 360.0,
+        pitch_deg: float = 0.0,
+        roll_deg: float = 0.0,
+        lens_mm: float = 28.0,
+        whip_ease: bool = True,
+    ) -> list[dict[str, Any]]:
+        if pano_path and Path(pano_path).is_file():
+            sc = bpy_mod.context.scene
+            wld = sc.world or bpy_mod.data.worlds.new("Pano360World")
+            sc.world = wld
+            wld.use_nodes = True
+            nt = wld.node_tree
+            nt.nodes.clear()
+            env = nt.nodes.new("ShaderNodeTexEnvironment")
+            env.image = bpy_mod.data.images.load(str(pano_path))
+            bg = nt.nodes.new("ShaderNodeBackground")
+            bg.inputs["Strength"].default_value = 1.0
+            out = nt.nodes.new("ShaderNodeOutputWorld")
+            nt.links.new(env.outputs["Color"], bg.inputs["Color"])
+            nt.links.new(bg.outputs["Background"], out.inputs["Surface"])
+        nf = int(num_frames or bpy_mod.context.scene.frame_end or 49)
+        kfs = compute_camera_rig_keyframes(
+            "pano_360_pan", nf,
+            yaw_deg=yaw_deg, pitch_deg=pitch_deg, roll_deg=roll_deg,
+            lens_mm=lens_mm, whip_ease=whip_ease,
+        )
+        _apply_rig_keyframes(cam_obj, kfs)
+        return kfs
+
+    def rig_bullet_time_orbit(
+        cam_obj: Any,
+        *,
+        num_frames: int | None = None,
+        target: tuple[float, float, float] = (0.0, 0.0, 0.0),
+        radius: float = 4.0,
+        start_deg: float = 0.0,
+        end_deg: float = 360.0,
+        elev_start: float = 0.2,
+        elev_end: float = 0.6,
+        lens_mm: float = 35.0,
+    ) -> list[dict[str, Any]]:
+        nf = int(num_frames or bpy_mod.context.scene.frame_end or 49)
+        kfs = compute_camera_rig_keyframes(
+            "bullet_time_orbit", nf,
+            target=target, radius=radius, start_deg=start_deg, end_deg=end_deg,
+            elev_start=elev_start, elev_end=elev_end, lens_mm=lens_mm,
+        )
+        _apply_rig_keyframes(cam_obj, kfs)
+        return kfs
+
+    def rig_dolly_zoom(
+        cam_obj: Any,
+        *,
+        num_frames: int | None = None,
+        target: tuple[float, float, float] = (0.0, 0.0, 0.0),
+        dist_start: float = 6.0,
+        dist_end: float = 2.6,
+        lens_start_mm: float = 85.0,
+    ) -> list[dict[str, Any]]:
+        nf = int(num_frames or bpy_mod.context.scene.frame_end or 49)
+        kfs = compute_camera_rig_keyframes(
+            "dolly_zoom", nf,
+            target=target, dist_start=dist_start, dist_end=dist_end, lens_start_mm=lens_start_mm,
+        )
+        _apply_rig_keyframes(cam_obj, kfs)
+        return kfs
+
+    def rig_fpv_spline(
+        cam_obj: Any,
+        waypoints: list[tuple[float, float, float]],
+        *,
+        num_frames: int | None = None,
+        look_ahead: float = 0.08,
+        bank_strength: float = 0.45,
+        lens_mm: float = 24.0,
+    ) -> list[dict[str, Any]]:
+        nf = int(num_frames or bpy_mod.context.scene.frame_end or 49)
+        kfs = compute_camera_rig_keyframes(
+            "fpv_spline", nf,
+            waypoints=waypoints, look_ahead=look_ahead, bank_strength=bank_strength, lens_mm=lens_mm,
+        )
+        _apply_rig_keyframes(cam_obj, kfs)
+        return kfs
+
     return {
         "link_light": link_light,
         "enable_caustics": enable_caustics,
         "mark_ttm_mask": mark_ttm_mask,
+        "rig_keyhole_portal": rig_keyhole_portal,
+        "rig_pano_360_pan": rig_pano_360_pan,
+        "rig_bullet_time_orbit": rig_bullet_time_orbit,
+        "rig_dolly_zoom": rig_dolly_zoom,
+        "rig_fpv_spline": rig_fpv_spline,
     }
+
+
+ALLOWED_CAMERA_RIGS = frozenset({
+    "keyhole_portal", "pano_360_pan", "bullet_time_orbit", "dolly_zoom", "fpv_spline",
+})
+
+
+def compute_camera_rig_keyframes(rig_type: str, num_frames: int, **params: Any) -> list[dict[str, Any]]:
+    """Pure-Python exact cinema camera-rig trajectory solver (offline-testable, zero bpy dependency)."""
+    import math
+
+    if rig_type not in ALLOWED_CAMERA_RIGS:
+        raise ValueError(f"Unknown rig_type {rig_type!r}; allowed={sorted(ALLOWED_CAMERA_RIGS)}")
+    nf = max(2, int(num_frames))
+    denom = float(nf - 1)
+    kfs: list[dict[str, Any]] = []
+
+    if rig_type == "keyhole_portal":
+        y0 = float(params.get("start_y", -4.5))
+        yp = float(params.get("portal_y", 0.0))
+        y1 = float(params.get("end_y", 3.6))
+        ax, az = params.get("aperture_center", (0.0, 0.0))
+        f0 = float(params.get("lens_start_mm", 42.0))
+        f1 = float(params.get("lens_end_mm", 26.0))
+        for i in range(nf):
+            u = i / denom
+            # Exponential surge approaching & passing through the aperture, smooth deceleration inside World B
+            p = 0.5 * ((2.0 * u) ** 2.1) if u < 0.5 else (1.0 - 0.5 * ((2.0 * (1.0 - u)) ** 1.6))
+            y = y0 + (y1 - y0) * p
+            lens = f0 + (f1 - f0) * (u * u * (3.0 - 2.0 * u))
+            kfs.append({
+                "frame": i + 1,
+                "loc": (float(ax), float(y), float(az)),
+                "target": (float(ax), float(max(yp + 4.0, y + 3.0)), float(az)),
+                "roll_rad": 0.0,
+                "lens_mm": round(lens, 4),
+            })
+        return kfs
+
+    if rig_type == "pano_360_pan":
+        yaw_tot = float(params.get("yaw_deg", 360.0))
+        pitch_d = float(params.get("pitch_deg", 0.0))
+        roll_d = float(params.get("roll_deg", 0.0))
+        lens = float(params.get("lens_mm", 28.0))
+        whip = bool(params.get("whip_ease", True))
+        for i in range(nf):
+            u = i / denom
+            s = (0.5 - 0.5 * math.cos(math.pi * u)) if not whip else (u * u * (3.0 - 2.0 * u))
+            if whip:
+                s = 0.5 * s + 0.5 * (u ** 1.8 if u < 0.5 else 1.0 - ((1.0 - u) ** 1.8))
+            yaw_r = math.radians(yaw_tot * s)
+            pitch_r = math.radians(90.0 + pitch_d)
+            roll_r = math.radians(roll_d * math.sin(math.pi * u))
+            kfs.append({
+                "frame": i + 1,
+                "loc": (0.0, 0.0, 0.0),
+                "euler_xyz": (pitch_r, roll_r, yaw_r),
+                "target": (math.sin(yaw_r), math.cos(yaw_r), 0.0),
+                "roll_rad": roll_r,
+                "lens_mm": round(lens, 4),
+            })
+        return kfs
+
+    if rig_type == "bullet_time_orbit":
+        tx, ty, tz = (float(v) for v in params.get("target", (0.0, 0.0, 0.0)))
+        rad = max(0.1, float(params.get("radius", 4.0)))
+        a0 = float(params.get("start_deg", 0.0))
+        a1 = float(params.get("end_deg", 360.0))
+        e0 = float(params.get("elev_start", 0.2))
+        e1 = float(params.get("elev_end", 0.6))
+        lens = float(params.get("lens_mm", 35.0))
+        for i in range(nf):
+            u = i / denom
+            s = u * u * (3.0 - 2.0 * u)
+            ang = math.radians(a0 + (a1 - a0) * s)
+            lx = tx + rad * math.sin(ang)
+            ly = ty - rad * math.cos(ang)
+            lz = tz + e0 + (e1 - e0) * s
+            kfs.append({
+                "frame": i + 1,
+                "loc": (round(lx, 5), round(ly, 5), round(lz, 5)),
+                "target": (tx, ty, tz),
+                "roll_rad": 0.0,
+                "lens_mm": round(lens, 4),
+            })
+        return kfs
+
+    if rig_type == "dolly_zoom":
+        tx, ty, tz = (float(v) for v in params.get("target", (0.0, 0.0, 0.0)))
+        d0 = max(0.2, float(params.get("dist_start", 6.0)))
+        d1 = max(0.2, float(params.get("dist_end", 2.6)))
+        f0 = float(params.get("lens_start_mm", 85.0))
+        for i in range(nf):
+            u = i / denom
+            s = u * u * (3.0 - 2.0 * u)
+            dist = d0 + (d1 - d0) * s
+            lens = f0 * (dist / d0)  # Exact Hitchcock Vertigo invariant: lens / dist == f0 / d0
+            kfs.append({
+                "frame": i + 1,
+                "loc": (tx, round(ty - dist, 5), tz),
+                "target": (tx, ty, tz),
+                "roll_rad": 0.0,
+                "lens_mm": round(lens, 5),
+            })
+        return kfs
+
+    # fpv_spline: Catmull-Rom interpolation across 3D waypoints with banking roll into lateral turns
+    pts = [tuple(float(c) for c in p) for p in (params.get("waypoints") or [(0.0, -6.0, 2.0), (1.5, -2.0, 1.2), (-0.8, 2.5, 0.8), (0.0, 6.0, 1.0)])]
+    if len(pts) < 2:
+        raise ValueError("fpv_spline requires at least 2 waypoints")
+    look_ahead = max(0.01, float(params.get("look_ahead", 0.08)))
+    bank_s = float(params.get("bank_strength", 0.45))
+    lens = float(params.get("lens_mm", 24.0))
+
+    def _catmull(u_val: float) -> tuple[float, float, float]:
+        u_c = max(0.0, min(1.0, u_val))
+        n_seg = len(pts) - 1
+        seg_f = u_c * n_seg
+        idx = min(n_seg - 1, int(seg_f))
+        t = seg_f - idx
+        p0 = pts[max(0, idx - 1)]
+        p1 = pts[idx]
+        p2 = pts[min(n_seg, idx + 1)]
+        p3 = pts[min(n_seg, idx + 2)]
+        t2, t3 = t * t, t * t * t
+        out_c = []
+        for k in range(3):
+            v = 0.5 * (
+                (2.0 * p1[k])
+                + (-p0[k] + p2[k]) * t
+                + (2.0 * p0[k] - 5.0 * p1[k] + 4.0 * p2[k] - p3[k]) * t2
+                + (-p0[k] + 3.0 * p1[k] - 3.0 * p2[k] + p3[k]) * t3
+            )
+            out_c.append(v)
+        return (out_c[0], out_c[1], out_c[2])
+
+    for i in range(nf):
+        u = i / denom
+        pos = _catmull(u)
+        tgt = _catmull(min(1.0, u + look_ahead))
+        if u >= 1.0 - 1e-4:
+            prev = _catmull(max(0.0, 1.0 - look_ahead))
+            tgt = (pos[0] + (pos[0] - prev[0]), pos[1] + (pos[1] - prev[1]), pos[2] + (pos[2] - prev[2]))
+        # Estimate signed horizontal curvature for physically banked FPV roll
+        du = 0.03
+        p_prev = _catmull(max(0.0, u - du))
+        p_next = _catmull(min(1.0, u + du))
+        v1 = (pos[0] - p_prev[0], pos[1] - p_prev[1])
+        v2 = (p_next[0] - pos[0], p_next[1] - pos[1])
+        cross_z = v1[0] * v2[1] - v1[1] * v2[0]
+        mag = max(1e-6, math.hypot(*v1) * math.hypot(*v2))
+        roll_r = max(-0.65, min(0.65, -bank_s * (cross_z / mag) * 2.5))
+        kfs.append({
+            "frame": i + 1,
+            "loc": tuple(round(c, 5) for c in pos),
+            "target": tuple(round(c, 5) for c in tgt),
+            "roll_rad": round(roll_r, 5),
+            "lens_mm": round(lens, 4),
+        })
+    return kfs
 
 
 def _configure_kuwahara_node(kuw: Any, *, size: float, uniformity: int = 4, sharpness: float = 0.7, eccentricity: float = 1.5) -> None:

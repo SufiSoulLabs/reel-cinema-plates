@@ -328,6 +328,193 @@
           "duration_s": 2.6
         }
       ]
+    },
+    "bullet_time_freeze_orbit": {
+      "summary": "Kinetic buildup -> sudden 60fps-backed bullet-time freeze-hang orbit -> crisp snap-back wide aftermath.",
+      "target_duration_s": 7.0,
+      "beats": [
+        {
+          "beat_role": "hook",
+          "shot_size": "CU",
+          "camera_angle": "eye_level",
+          "camera_motion": "dolly_in",
+          "focal_mm": 50,
+          "recommended_engine": "i2v_a14b",
+          "speed_ramp": "whip_accel",
+          "transition_in": "hard_cut",
+          "duration_s": 1.8
+        },
+        {
+          "beat_role": "turn",
+          "shot_size": "MS",
+          "camera_angle": "low_angle",
+          "camera_motion": "bullet_orbit",
+          "focal_mm": 35,
+          "recommended_engine": "i2v_ttm",
+          "speed_ramp": "bullet_freeze",
+          "transition_in": "zoom_punch",
+          "duration_s": 2.8
+        },
+        {
+          "beat_role": "payoff",
+          "shot_size": "WS",
+          "camera_angle": "high_angle",
+          "camera_motion": "dolly_out",
+          "focal_mm": 24,
+          "recommended_engine": "i2v_a14b",
+          "transition_in": "whip_pan_right",
+          "duration_s": 2.4
+        }
+      ]
+    },
+    "keyhole_portal_plunge": {
+      "summary": "Accelerating 3D plunge straight through a physical keyhole/lens/aperture barrel -> burst into World B -> breathing architectural reveal.",
+      "target_duration_s": 7.0,
+      "beats": [
+        {
+          "beat_role": "hook",
+          "shot_size": "CU",
+          "camera_angle": "eye_level",
+          "camera_motion": "flythrough",
+          "focal_mm": 35,
+          "recommended_engine": "i2v_ttm",
+          "speed_ramp": "whip_accel",
+          "transition_in": "hard_cut",
+          "duration_s": 2.3
+        },
+        {
+          "beat_role": "turn",
+          "shot_size": "MS",
+          "camera_angle": "low_angle",
+          "camera_motion": "bullet_orbit",
+          "focal_mm": 35,
+          "recommended_engine": "i2v_ttm",
+          "speed_ramp": "bullet_freeze",
+          "transition_in": "zoom_punch",
+          "duration_s": 2.5
+        },
+        {
+          "beat_role": "payoff",
+          "shot_size": "WS",
+          "camera_angle": "eye_level",
+          "camera_motion": "dolly_zoom",
+          "focal_mm": 28,
+          "recommended_engine": "i2v_ttm",
+          "transition_in": "whip_pan_right",
+          "duration_s": 2.2
+        }
+      ]
+    },
+    "panoramic_360_whip_sweep": {
+      "summary": "Continuous 360-degree painted room pan -> invisible whip-pan world switch -> intimate close-up anchor.",
+      "target_duration_s": 6.8,
+      "beats": [
+        {
+          "beat_role": "hook",
+          "shot_size": "WS",
+          "camera_angle": "eye_level",
+          "camera_motion": "whip_pan",
+          "focal_mm": 28,
+          "recommended_engine": "blender_native",
+          "speed_ramp": "snap_ramp",
+          "transition_in": "hard_cut",
+          "duration_s": 2.6
+        },
+        {
+          "beat_role": "turn",
+          "shot_size": "CU",
+          "camera_angle": "high_angle",
+          "camera_motion": "static",
+          "focal_mm": 85,
+          "recommended_engine": "i2v_a14b",
+          "transition_in": "whip_pan_right",
+          "duration_s": 1.9
+        },
+        {
+          "beat_role": "payoff",
+          "shot_size": "EWS",
+          "camera_angle": "low_angle",
+          "camera_motion": "dolly_out",
+          "focal_mm": 24,
+          "recommended_engine": "i2v_a14b",
+          "transition_in": "hard_cut",
+          "duration_s": 2.3
+        }
+      ]
+    },
+    "vertigo_dolly_reveal": {
+      "summary": "Quiet anchored close-up -> Hitchcock Vertigo dolly-zoom background stretch -> wide atmospheric release.",
+      "target_duration_s": 6.8,
+      "beats": [
+        {
+          "beat_role": "hook",
+          "shot_size": "ECU",
+          "camera_angle": "eye_level",
+          "camera_motion": "static",
+          "focal_mm": 85,
+          "recommended_engine": "i2v_a14b",
+          "cadence": "on_twos_15",
+          "transition_in": "hard_cut",
+          "duration_s": 1.7
+        },
+        {
+          "beat_role": "turn",
+          "shot_size": "MS",
+          "camera_angle": "eye_level",
+          "camera_motion": "dolly_zoom",
+          "focal_mm": 50,
+          "recommended_engine": "i2v_ttm",
+          "transition_in": "hard_cut",
+          "duration_s": 2.7
+        },
+        {
+          "beat_role": "payoff",
+          "shot_size": "WS",
+          "camera_angle": "high_angle",
+          "camera_motion": "crane",
+          "focal_mm": 24,
+          "recommended_engine": "i2v_a14b",
+          "transition_in": "zoom_punch",
+          "duration_s": 2.4
+        }
+      ]
+    },
+    "fpv_needle_thread": {
+      "summary": "High vantage plunge -> banked 6-DoF FPV thread-the-needle spline through arches -> calm mirror-water settle.",
+      "target_duration_s": 7.2,
+      "beats": [
+        {
+          "beat_role": "hook",
+          "shot_size": "EWS",
+          "camera_angle": "high_angle",
+          "camera_motion": "dolly_in",
+          "focal_mm": 24,
+          "recommended_engine": "i2v_ttm",
+          "speed_ramp": "whip_accel",
+          "transition_in": "hard_cut",
+          "duration_s": 2.0
+        },
+        {
+          "beat_role": "turn",
+          "shot_size": "MS",
+          "camera_angle": "dutch",
+          "camera_motion": "flythrough",
+          "focal_mm": 24,
+          "recommended_engine": "blender_native",
+          "transition_in": "zoom_punch",
+          "duration_s": 2.8
+        },
+        {
+          "beat_role": "payoff",
+          "shot_size": "WS",
+          "camera_angle": "low_angle",
+          "camera_motion": "static",
+          "focal_mm": 35,
+          "recommended_engine": "i2v_a14b",
+          "transition_in": "hard_cut",
+          "duration_s": 2.4
+        }
+      ]
     }
   }
 }
