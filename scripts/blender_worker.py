@@ -406,10 +406,10 @@ def _make_rcp_blender_helpers(bpy_mod: Any) -> dict[str, Any]:
 
     def configure_freestyle_ink(
         *,
-        thickness: float = 1.6,
-        color: tuple[float, float, float] = (0.05, 0.06, 0.09),
-        crease_angle_deg: float = 132.0,
-        alpha: float = 0.82,
+        thickness: float = 1.4,
+        color: tuple[float, float, float] = (0.004, 0.005, 0.008),
+        crease_angle_deg: float = 135.0,
+        alpha: float = 0.78,
     ) -> bool:
         """Enable Cycles Freestyle hand-drawn calligraphic charcoal ink outlines on true 3D geometry."""
         import math
@@ -423,14 +423,19 @@ def _make_rcp_blender_helpers(bpy_mod: Any) -> dict[str, Any]:
             vl.use_freestyle = True
             fs = vl.freestyle_settings
             fs.crease_angle = math.radians(float(crease_angle_deg))
-            lset = fs.linesets[0] if len(fs.linesets) else fs.linesets.new("GraphicInk")
+            while len(fs.linesets):
+                fs.linesets.remove(fs.linesets[0])
+            lset = fs.linesets.new("GraphicInk")
+            if getattr(lset, "linestyle", None) is None:
+                lset.linestyle = bpy_mod.data.linestyles.new("GraphicInkStyle")
             lset.select_silhouette = True
-            lset.select_border = True
-            lset.select_crease = True
             lset.select_contour = True
-            lset.select_material_boundary = True
+            lset.select_border = False
+            lset.select_crease = False
+            lset.select_material_boundary = False
             lset.select_edge_mark = True
             ls = lset.linestyle
+            ls.use_chaining = True
             ls.color = tuple(float(c) for c in color[:3])
             ls.alpha = float(alpha)
             ls.thickness = float(thickness)
@@ -438,12 +443,12 @@ def _make_rcp_blender_helpers(bpy_mod: Any) -> dict[str, Any]:
             if not any(m.type == "CALLIGRAPHY" for m in ls.thickness_modifiers):
                 cm = ls.thickness_modifiers.new(name="InkCalligraphy", type="CALLIGRAPHY")
                 cm.orientation = math.radians(45.0)
-                cm.min_thickness = max(0.5, float(thickness) * 0.45)
-                cm.max_thickness = float(thickness) * 1.45
+                cm.min_thickness = max(0.4, float(thickness) * 0.45)
+                cm.max_thickness = float(thickness) * 1.35
                 cm.influence = 0.45
             if not any(m.type == "NOISE" for m in ls.thickness_modifiers):
                 nm = ls.thickness_modifiers.new(name="HandJitter", type="NOISE")
-                nm.amplitude = max(0.25, float(thickness) * 0.30)
+                nm.amplitude = max(0.20, float(thickness) * 0.28)
                 nm.period = 24.0
                 nm.influence = 0.35
             return True
@@ -719,7 +724,13 @@ def _apply_cycles_config_in_bpy(bpy_mod: Any, cfg: dict[str, Any]) -> str:
         if sty == "graphic_ink" and str(cfg.get("mode", "beauty")) == "beauty":
             # Prefer real Cycles Freestyle calligraphic ink outlines on 3D silhouettes & creases (zero blurry halo)
             helpers = _make_rcp_blender_helpers(bpy_mod)
-            freestyle_ok = bool(helpers["configure_freestyle_ink"](thickness=1.6, alpha=0.82))
+            res_scale = float(cfg.get("resolution_percentage", 100)) / 100.0
+            freestyle_ok = bool(
+                helpers["configure_freestyle_ink"](
+                    thickness=max(0.8, 1.5 * res_scale),
+                    alpha=0.78,
+                )
+            )
 
         scene.use_nodes = True
         try:
@@ -733,13 +744,14 @@ def _apply_cycles_config_in_bpy(bpy_mod: Any, cfg: dict[str, Any]) -> str:
 
         if sty in ("painterly", "graphic_ink"):
             try:
+                res_scale = float(cfg.get("resolution_percentage", 100)) / 100.0
                 kuw = nt.nodes.new("CompositorNodeKuwahara")
                 _configure_kuwahara_node(
                     kuw,
-                    size=3.2 if sty == "painterly" else 2.6,
-                    uniformity=4,
-                    sharpness=0.78,
-                    eccentricity=1.6,
+                    size=max(2.2, (5.8 if sty == "painterly" else 4.8) * res_scale),
+                    uniformity=5,
+                    sharpness=0.84,
+                    eccentricity=1.8,
                 )
                 nt.links.new(cur_out, kuw.inputs["Image"])
                 cur_out = kuw.outputs["Image"]
