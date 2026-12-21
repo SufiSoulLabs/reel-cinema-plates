@@ -262,32 +262,86 @@ ART_PRINT_PALETTES: dict[str, dict[str, object]] = {
         "sat_scale": 1.04,
         "white_scale": 0.975,
     },
-    "handmade_diorama": {
-        "anchor_image": "references/taste_anchors/handmade_diorama.jpg",
-        "dominant_wall": (0.285, 0.145, 0.105),     # Hand-baked clay roof terracotta
-        "secondary_arch": (0.165, 0.245, 0.105),    # Tactile miniature moss green
-        "wood_dark": (0.165, 0.115, 0.075),         # Aged miniature walnut timber
-        "wood_lit": (0.585, 0.435, 0.275),          # Raw balsa-wood greenhouse frame
-        "ceramic_body": (0.925, 0.885, 0.805),      # Warm handmade stoneware cream
-        "ceramic_trim": (0.485, 0.235, 0.125),      # Copper-wire / clay pot trim
-        "accent_hero": (0.720, 0.295, 0.135),       # Terracotta flowerpot clay
-        "liquid_body": (0.860, 0.420, 0.090),       # Warm honey-gold fairy-light tea
-        "liquid_rim": (1.000, 0.925, 0.660),        # Warm filament highlight
+    "wong_kar_wai_rain": {
+        "anchor_image": "references/taste_anchors/wong_kar_wai_rain.jpg",
+        "dominant_wall": (0.042, 0.145, 0.125),     # Wet Hong Kong tram jade-emerald
+        "secondary_arch": (0.085, 0.345, 0.285),    # Rain-streaked fluorescent cyan-mint
+        "wood_dark": (0.075, 0.042, 0.028),         # Dark varnished teak tram window frame
+        "wood_lit": (0.485, 0.285, 0.085),          # Sodium-vapor amber rain reflection
+        "ceramic_body": (0.895, 0.865, 0.765),      # Warm wet neon highlight cream
+        "ceramic_trim": (0.065, 0.325, 0.265),      # Jade-teal tram rail trim
+        "accent_hero": (0.860, 0.125, 0.095),       # Blurred Hong Kong crimson taillight / neon
+        "liquid_body": (0.880, 0.380, 0.065),       # Glowing wet sodium-amber rain streak
+        "liquid_rim": (0.580, 0.960, 0.840),        # Mint-emerald neon rim gleam
         "book_spines": [
-            (0.185, 0.275, 0.125),  # Fern moss
-            (0.640, 0.275, 0.145),  # Clay pot terracotta
-            (0.560, 0.420, 0.260),  # Balsa oak
-            (0.245, 0.195, 0.265),  # Dusk violet roof sky
-            (0.760, 0.560, 0.240),  # Warm brass wire
+            (0.055, 0.225, 0.185),  # Neon jade
+            (0.840, 0.135, 0.105),  # Crimson taillight
+            (0.760, 0.440, 0.085),  # Sodium amber
+            (0.115, 0.085, 0.065),  # Wet teak
+            (0.145, 0.365, 0.325),  # Fluorescent mint
         ],
-        "key_light": (1.00, 0.84, 0.52),            # Warm fairy-light golden glow
-        "shadow_tint": (0.20, 0.17, 0.28),          # Soft twilight violet-slate shadow
-        "sky_zenith": (0.155, 0.155, 0.245),
-        "sky_horizon": (0.440, 0.315, 0.365),
-        "ink_color": (0.012, 0.008, 0.010),
-        "shadow_floor_srgb": (0.018, 0.015, 0.024),
-        "sat_scale": 1.03,
+        "key_light": (1.00, 0.76, 0.34),            # Warm amber street-lamp glow through rain
+        "shadow_tint": (0.05, 0.18, 0.16),          # Signature Wong Kar-Wai emerald shadow
+        "sky_zenith": (0.025, 0.065, 0.060),
+        "sky_horizon": (0.480, 0.340, 0.140),
+        "ink_color": (0.004, 0.010, 0.009),
+        "shadow_floor_srgb": (0.010, 0.024, 0.020),
+        "sat_scale": 1.05,
         "white_scale": 0.975,
+    },
+    "sumie_ink_mist": {
+        "anchor_image": "references/taste_anchors/sumie_ink_mist.jpg",
+        "dominant_wall": (0.885, 0.865, 0.805),     # Warm handmade mulberry rice-paper mist
+        "secondary_arch": (0.465, 0.460, 0.435),    # Diluted sumi mountain ink wash
+        "wood_dark": (0.085, 0.088, 0.085),         # Rich charcoal sumi pine ink
+        "wood_lit": (0.720, 0.700, 0.650),          # Soft warm parchment wash
+        "ceramic_body": (0.945, 0.925, 0.865),      # Unpainted rice-paper reserve white
+        "ceramic_trim": (0.125, 0.130, 0.125),      # Calligraphic sumi brush stroke
+        "accent_hero": (0.840, 0.185, 0.095),       # Single tiny vermilion boat lantern / seal stamp!
+        "liquid_body": (0.285, 0.295, 0.285),       # Flowing sumi ink-water wash
+        "liquid_rim": (0.955, 0.935, 0.880),        # Pale paper-mist edge
+        "book_spines": [
+            (0.145, 0.150, 0.145),  # Deep sumi ink
+            (0.385, 0.390, 0.375),  # Mid ink wash
+            (0.645, 0.635, 0.595),  # Mist wash
+            (0.840, 0.195, 0.105),  # Vermilion seal accent (sparingly)
+            (0.865, 0.845, 0.785),  # Rice paper
+        ],
+        "key_light": (0.98, 0.96, 0.90),            # Diffused luminous rice-paper daylight
+        "shadow_tint": (0.34, 0.35, 0.34),          # Soft sumi ink-mist shadow
+        "sky_zenith": (0.920, 0.905, 0.855),
+        "sky_horizon": (0.865, 0.850, 0.800),
+        "ink_color": (0.015, 0.016, 0.015),
+        "shadow_floor_srgb": (0.025, 0.026, 0.024),
+        "sat_scale": 1.03,
+        "white_scale": 0.985,
+    },
+    "monument_valley_escher": {
+        "anchor_image": "references/taste_anchors/monument_valley_escher.jpg",
+        "dominant_wall": (0.865, 0.655, 0.535),     # Sunlit pastel sandstone peach-blush
+        "secondary_arch": (0.185, 0.445, 0.485),    # Crisp architectural teal-cerulean stairs
+        "wood_dark": (0.485, 0.315, 0.255),         # Warm terracotta shadow plane
+        "wood_lit": (0.925, 0.785, 0.685),          # Soft cream-rose cloud sandstone
+        "ceramic_body": (0.955, 0.925, 0.865),      # Sunlit matte chalk-ivory tower
+        "ceramic_trim": (0.165, 0.425, 0.465),      # Monument teal balustrade
+        "accent_hero": (0.205, 0.505, 0.525),       # Luminous turquoise courtyard pool
+        "liquid_body": (0.225, 0.545, 0.565),       # Serene graphic turquoise basin water
+        "liquid_rim": (0.965, 0.885, 0.805),        # Soft peach-ivory light lip
+        "book_spines": [
+            (0.845, 0.615, 0.495),  # Sandstone peach
+            (0.185, 0.455, 0.495),  # Monument teal
+            (0.935, 0.895, 0.825),  # Chalk ivory
+            (0.685, 0.455, 0.365),  # Warm clay
+            (0.325, 0.565, 0.585),  # Pool aqua
+        ],
+        "key_light": (1.00, 0.92, 0.84),            # Soft clean isometric sunlight
+        "shadow_tint": (0.46, 0.33, 0.34),          # Soft rose-clay architectural shadow
+        "sky_zenith": (0.955, 0.815, 0.725),
+        "sky_horizon": (0.975, 0.875, 0.805),
+        "ink_color": (0.045, 0.032, 0.035),
+        "shadow_floor_srgb": (0.035, 0.025, 0.028),
+        "sat_scale": 1.03,
+        "white_scale": 0.985,
     },
     "bioluminescent_abyss": {
         "anchor_image": "references/taste_anchors/bioluminescent_abyss.jpg",
