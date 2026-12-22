@@ -35,8 +35,9 @@ ALLOWED_CAMERA_MOTIONS = frozenset({
     "flythrough", "whip", "dolly_zoom", "whip_pan", "bullet_orbit",
 })
 ALLOWED_ENGINES = frozenset({
-    "blender_native", "vace_depth_style", "i2v_a14b", "i2v_ttm", "vace_matchcut", "prebuilt_mp4"
+    "blender_native", "vace_depth_style", "i2v_a14b", "i2v_ttm", "i2v_ti2v_5b", "vace_matchcut", "prebuilt_mp4"
 })
+ALLOWED_COMPUTE_BACKENDS = frozenset({"modal", "local", "colab"})
 ALLOWED_TRANSITIONS = frozenset({"hard_cut", "match_cut", "whip_pan_left", "whip_pan_right", "zoom_punch"})
 OPTICAL_BRIDGE_TRANSITIONS = frozenset({"whip_pan_left", "whip_pan_right", "zoom_punch"})
 ALLOWED_SPEED_RAMPS = frozenset({"linear", "bullet_freeze", "whip_accel", "impact_slowmo", "snap_ramp"})
@@ -136,6 +137,10 @@ def validate_hero_sequence(spec: dict[str, Any], *, strict_antislop: bool = Fals
     if look not in ALLOWED_LOOKS:
         errors.append(f"Invalid look {look!r}; allowed={sorted(ALLOWED_LOOKS)}")
     exhibit_b_safe = bool(spec["exhibit_b_safe"]) if ("exhibit_b_safe" in spec and spec["exhibit_b_safe"] is not None) else (look == "graphic_twilight")
+
+    cb = spec.get("compute_backend")
+    if cb is not None and str(cb).strip().lower() not in ALLOWED_COMPUTE_BACKENDS:
+        errors.append(f"Invalid compute_backend {cb!r}; allowed={sorted(ALLOWED_COMPUTE_BACKENDS)}")
 
     pat = spec.get("pattern")
     if pat is not None:
@@ -555,8 +560,9 @@ def direct_hero_sequence(
     *,
     run_qa: bool = True,
     warm_cache: bool = False,
+    compute_backend: str | None = None,
 ) -> dict[str, Any]:
-    """Execute a full v6.2 multi-beat hero sequence concurrently across Modal L4 + parallel H100 (A14B/TTM & VACE) + L40S."""
+    """Execute a full v7.0 multi-beat hero sequence on Colab/local GPU (`compute_backend='colab'|'local'`) OR Modal."""
     from scripts.blender_worker import render_blender_beat
     from scripts.cinema_worker import DEFAULT_LOOK, generate_plates
     from scripts.soundstage import run_soundstage
@@ -576,6 +582,10 @@ def direct_hero_sequence(
     out_dir.mkdir(parents=True, exist_ok=True)
     look = str(spec.get("look") or DEFAULT_LOOK).strip()
     exhibit_b_safe = bool(spec["exhibit_b_safe"]) if ("exhibit_b_safe" in spec and spec["exhibit_b_safe"] is not None) else (look == "graphic_twilight")
+    eff_backend = str(compute_backend or spec.get("compute_backend") or "modal").strip().lower()
+    if eff_backend not in ALLOWED_COMPUTE_BACKENDS:
+        raise ValueError(f"Invalid compute_backend {eff_backend!r}; allowed={sorted(ALLOWED_COMPUTE_BACKENDS)}")
+    use_local = eff_backend in ("local", "colab")
 
     def _res(p: str | None) -> Path | None:
         if not p:
@@ -586,8 +596,9 @@ def direct_hero_sequence(
     beats = spec["beats"]
     blender_beats = [b for b in beats if b["engine"] == "blender_native"]
     a14b_all = [b for b in beats if b["engine"] in ("i2v_a14b", "i2v_ttm")]
-    a14b_hq = [b for b in a14b_all if str(b.get("lora_preset") or "slowmo_fix").strip() == "base_hq"]
-    a14b_fast = [b for b in a14b_all if str(b.get("lora_preset") or "slowmo_fix").strip() != "base_hq"]
+    a14b_hq = [b for b in a14b_all if str(b.get("lora_preset") or ("base_hq" if b["engine"] == "i2v_ttm" else "slowmo_fix")).strip() == "base_hq"]
+    a14b_fast = [b for b in a14b_all if str(b.get("lora_preset") or ("base_hq" if b["engine"] == "i2v_ttm" else "slowmo_fix")).strip() != "base_hq"]
+    ti2v_5b_beats = [b for b in beats if b["engine"] == "i2v_ti2v_5b"]
     vace_beats = [b for b in beats if b["engine"] in ("vace_matchcut", "vace_depth_style")]
     sound_spec = spec.get("soundstage")
 
@@ -610,9 +621,7 @@ def direct_hero_sequence(
             n_f = int(b.get("frames") or max(24, int(round(float(b["duration_s"]) * float(bl_fps))) + 6))
             mp4_p = out_dir / "beats" / f"{b_key}.mp4"
             assets_p = {ak: _res(av) for ak, av in (b.get("assets") or {}).items()}
-            render_blender_beat(
-                script_p,
-                out_dir / "blender" / b_key,
+            bl_kw: dict[str, Any] = dict(
                 num_frames=n_f,
                 fps=bl_fps,
                 samples=int(b.get("samples", 48)),
@@ -623,6 +632,9 @@ def direct_hero_sequence(
                 assets_paths={k: v for k, v in assets_p.items() if v is not None},
                 out_mp4=mp4_p,
             )
+            if use_local:
+                bl_kw["backend"] = "local"
+            render_blender_beat(script_p, out_dir / "blender" / b_key, **bl_kw)
             out_map[b_key] = mp4_p
         return out_map
 
@@ -639,10 +651,10 @@ def direct_hero_sequence(
             sh.setdefault("role", "hero_full")
             sh.setdefault("gpu_finish", True)
             sh["frames"] = smart_frames_for_beat(b)
-            # Gold Upgrade #2: slow-motion speed ramps auto-source 60fps MIT RIFE frames on H100 for buttery slow-mo hangs
+            # Gold Upgrade #2: slow-motion speed ramps auto-source 60fps MIT RIFE frames on GPU for buttery slow-mo hangs
             if str(b.get("speed_ramp") or "linear").strip() in SLOWMO_SPEED_RAMPS:
                 sh.setdefault("out_fps", 60)
-            # If an i2v_ttm beat provides a blender_script without a prebuilt guide_video_mp4, render L4 ttm_guide first!
+            # If an i2v_ttm beat provides a blender_script without a prebuilt guide_video_mp4, render ttm_guide first!
             if eng == "i2v_ttm" and b.get("blender_script") and not b.get("guide_video_mp4"):
                 b_key = str(b["key"])
                 script_p = _res(b["blender_script"])
@@ -651,9 +663,7 @@ def direct_hero_sequence(
                 guide_mp4 = ttm_dir / "guide.mp4"
                 mask_mp4 = ttm_dir / "mask.mp4"
                 assets_p = {ak: _res(av) for ak, av in (b.get("assets") or {}).items()}
-                res_ttm = render_blender_beat(
-                    script_p,
-                    ttm_dir,
+                ttm_kw: dict[str, Any] = dict(
                     num_frames=int(sh["frames"]),
                     fps=16,
                     width=720 if sh.get("native_720p", True) else 480,
@@ -666,6 +676,9 @@ def direct_hero_sequence(
                     out_mp4=guide_mp4,
                     out_mask_mp4=mask_mp4,
                 )
+                if use_local:
+                    ttm_kw["backend"] = "local"
+                res_ttm = render_blender_beat(script_p, ttm_dir, **ttm_kw)
                 sh["guide_video_mp4"] = str(guide_mp4)
                 if res_ttm.get("out_mask_mp4") and mask_mp4.is_file():
                     sh["mask_video_mp4"] = str(mask_mp4)
@@ -677,7 +690,10 @@ def direct_hero_sequence(
         group_dir.mkdir(parents=True, exist_ok=True)
         shots_json = out_dir / f"_h100_{group_name}_shots.json"
         shots_json.write_text(json.dumps({"shots": shots_payload}, indent=2), encoding="utf-8")
-        generate_plates(shots_json, group_dir, warm_cache=warm_cache)
+        if use_local:
+            generate_plates(shots_json, group_dir, warm_cache=warm_cache, backend="local")
+        else:
+            generate_plates(shots_json, group_dir, warm_cache=warm_cache)
         return {str(b["key"]): group_dir / f"{b['key']}.mp4" for b in group_beats}
 
     def _run_audio() -> Path | None:
@@ -686,25 +702,39 @@ def direct_hero_sequence(
         s_copy = resolve_soundstage_cues_to_beats(sound_spec, planned_bounds)
         s_json = out_dir / "_soundstage.json"
         s_json.write_text(json.dumps(s_copy, indent=2), encoding="utf-8")
-        run_soundstage(s_json, out_dir / "audio")
+        if use_local:
+            run_soundstage(s_json, out_dir / "audio", backend="local")
+        else:
+            run_soundstage(s_json, out_dir / "audio")
         return out_dir / "audio" / "master_cinema_audio.wav"
 
-    # Concurrent fan-out: L4 Blender + H100 A14B fast + per-beat parallel H100 base_hq + H100 VACE + L40S Soundstage
-    hq_groups = [(f"a14b_hq_{hi}", [hb]) for hi, hb in enumerate(a14b_hq)] if len(a14b_hq) > 1 else ([("a14b_hq", a14b_hq)] if a14b_hq else [])
-    max_workers = max(5, 4 + len(hq_groups))
-    with ThreadPoolExecutor(max_workers=max_workers) as pool:
-        f_bl = pool.submit(_run_blender)
-        f_fast = pool.submit(_run_h100_group, "a14b_fast", a14b_fast)
-        f_hqs = [pool.submit(_run_h100_group, gname, gbeats) for gname, gbeats in hq_groups]
-        f_vace = pool.submit(_run_h100_group, "vace", vace_beats)
-        f_au = pool.submit(_run_audio)
-        beat_mp4s: dict[str, Path] = {}
-        beat_mp4s.update(f_bl.result())
-        beat_mp4s.update(f_fast.result())
-        for fh in f_hqs:
-            beat_mp4s.update(fh.result())
-        beat_mp4s.update(f_vace.result())
-        audio_wav = f_au.result()
+    beat_mp4s: dict[str, Path] = {}
+    if use_local:
+        # Run sequentially on single Colab/local GPU so Blender, Wan/VACE, and Soundstage never fight for VRAM!
+        beat_mp4s.update(_run_blender())
+        beat_mp4s.update(_run_h100_group("a14b_fast", a14b_fast))
+        beat_mp4s.update(_run_h100_group("a14b_hq", a14b_hq))
+        beat_mp4s.update(_run_h100_group("ti2v_5b", ti2v_5b_beats))
+        beat_mp4s.update(_run_h100_group("vace", vace_beats))
+        audio_wav = _run_audio()
+    else:
+        # Concurrent Modal fan-out: L4 Blender + H100 A14B fast + per-beat parallel H100 base_hq + TI2V-5B + VACE + L40S Soundstage
+        hq_groups = [(f"a14b_hq_{hi}", [hb]) for hi, hb in enumerate(a14b_hq)] if len(a14b_hq) > 1 else ([("a14b_hq", a14b_hq)] if a14b_hq else [])
+        max_workers = max(6, 5 + len(hq_groups))
+        with ThreadPoolExecutor(max_workers=max_workers) as pool:
+            f_bl = pool.submit(_run_blender)
+            f_fast = pool.submit(_run_h100_group, "a14b_fast", a14b_fast)
+            f_hqs = [pool.submit(_run_h100_group, gname, gbeats) for gname, gbeats in hq_groups]
+            f_5b = pool.submit(_run_h100_group, "ti2v_5b", ti2v_5b_beats)
+            f_vace = pool.submit(_run_h100_group, "vace", vace_beats)
+            f_au = pool.submit(_run_audio)
+            beat_mp4s.update(f_bl.result())
+            beat_mp4s.update(f_fast.result())
+            for fh in f_hqs:
+                beat_mp4s.update(fh.result())
+            beat_mp4s.update(f_5b.result())
+            beat_mp4s.update(f_vace.result())
+            audio_wav = f_au.result()
 
     for b in beats:
         if b["engine"] == "prebuilt_mp4":
@@ -737,6 +767,7 @@ def direct_hero_sequence(
         "look": look,
         "palette": palette,
         "paper_finish": paper_finish,
+        "compute_backend": eff_backend,
         "audio_wav": str(audio_wav) if audio_wav else None,
         "audio_dir": str(out_dir / "audio") if sound_spec else None,
         "soundstage": sound_spec,
@@ -769,6 +800,7 @@ def direct_hero_sequence(
 
     return {
         "status": "OK",
+        "compute_backend": eff_backend,
         "out_mp4": str(final_mp4),
         "edl_path": str(edl_path),
         "assembly": asm,
@@ -779,11 +811,12 @@ def direct_hero_sequence(
 
 
 def main() -> int:
-    ap = argparse.ArgumentParser(description="Direct & assemble a v6.5 multi-beat hero sequence (L4/Colab + parallel H100 + L40S).")
+    ap = argparse.ArgumentParser(description="Direct & assemble a v7.0 multi-beat hero sequence (Colab/local OR Modal).")
     ap.add_argument("manifest", type=Path, help="Path to hero_sequence.json (or edl.json with --reassemble)")
     ap.add_argument("--out-dir", type=Path, default=Path("outputs/hero"))
     ap.add_argument("--reassemble", action="store_true", help="Fast <2s Fine Cut re-assembly from an edited edl.json (auto-resyncs at_beat audio)")
     ap.add_argument("--warm-cache", action="store_true")
+    ap.add_argument("--backend", choices=["modal", "local", "colab"], default=None, help="Override compute backend (default: manifest compute_backend or modal)")
     args = ap.parse_args()
     if args.reassemble:
         data = json.loads(args.manifest.read_text(encoding="utf-8"))
@@ -800,7 +833,7 @@ def main() -> int:
         )
         print(json.dumps(res, indent=2))
         return 0
-    print(json.dumps(direct_hero_sequence(args.manifest, args.out_dir, warm_cache=args.warm_cache), indent=2))
+    print(json.dumps(direct_hero_sequence(args.manifest, args.out_dir, warm_cache=args.warm_cache, compute_backend=args.backend), indent=2))
     return 0
 
 

@@ -88,10 +88,31 @@
     },
     {
       "id": "Poly Haven Public API (3D Models & Textures)",
-      "role": "100% CC0-1.0 sculpted 3D glTF props & textures imported into Blender 4.5 and re-skinned with Graphic Toon-Gouache shaders",
+      "role": "100% CC0-1.0 sculpted 3D glTF props, HDRIs & textures imported into Blender 4.5",
       "spdx": "CC0-1.0",
       "commercial_ok": true,
       "url": "https://polyhaven.com/license"
+    },
+    {
+      "id": "Wan-AI/Wan2.2-TI2V-5B-Diffusers",
+      "role": "5B dense Apache-2.0 text+image-to-video engine running native 720p comfortably on 16GB Colab T4 GPUs",
+      "spdx": "Apache-2.0",
+      "commercial_ok": true,
+      "url": "https://huggingface.co/Wan-AI/Wan2.2-TI2V-5B-Diffusers"
+    },
+    {
+      "id": "AmbientCG Public API v3",
+      "role": "100% CC0-1.0 2K/4K real-world PBR material maps (Color, Roughness, NormalGL, Displacement) fetched zero-key into Blender 4.5",
+      "spdx": "CC0-1.0",
+      "commercial_ok": true,
+      "url": "https://docs.ambientcg.com/license/"
+    },
+    {
+      "id": "Smithsonian 3D Open Access API (3d-api.si.edu)",
+      "role": "100% CC0-1.0 museum photogrammetry .glb sculptures and vessels fetched zero-key into Blender 4.5",
+      "spdx": "CC0-1.0",
+      "commercial_ok": true,
+      "url": "https://www.si.edu/openaccess"
     }
   ]
 }

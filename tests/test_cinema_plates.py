@@ -341,7 +341,7 @@ def test_blender_worker_cycles_config_and_sha256_cache(tmp_path: Path, monkeypat
 
 
 def test_cinema_worker_validation_sha256_and_gpu_finish_ssot(tmp_path: Path, monkeypatch) -> None:
-    assert ALLOWED_MODES == frozenset({"i2v_a14b", "i2v_ttm", "vace_depth_style", "vace_matchcut"})
+    assert ALLOWED_MODES == frozenset({"i2v_a14b", "i2v_ttm", "i2v_ti2v_5b", "vace_depth_style", "vace_matchcut"})
     assert DEFAULT_LOOK == "graphic_twilight"
     assert "miniature_twilight" not in ALLOWED_LOOKS and "custom" in ALLOWED_LOOKS
     assert resolve_exhibit_b_safe({"key": "a", "mode": "i2v_a14b", "prompt": "x"}) is True
@@ -824,10 +824,119 @@ def test_v65_graphic_toon_palettes_brushstroke_maps_paper_finish_and_cc0_loader(
     )
     assert out_pf.is_file() and asm_pf["total_duration_s"] >= 0.65
 
-    # 8. 13/13 commercial-clean SPDX includes Poly Haven CC0-1.0
+    # 8. Commercial-clean SPDX includes Poly Haven CC0-1.0
     mf = json.loads((ROOT / "references" / "license_manifest.json").read_text(encoding="utf-8"))
     ids = {e["id"] for e in mf["models"]}
-    assert "Poly Haven Public API (3D Models & Textures)" in ids and len(mf["models"]) == 13
+    assert "Poly Haven Public API (3D Models & Textures)" in ids and len(mf["models"]) >= 13
+
+
+def test_v70_host_agnostic_optical_cc0_and_spdx(tmp_path: Path, monkeypatch) -> None:
+    import scripts.blender_worker as bw
+    import scripts.cinema_worker as cw
+    import scripts.hero_director as hd
+    import scripts.soundstage as ss
+
+    # 1. Host-agnostic Modal-optional imports & detect_gpu_tier() VRAM routing
+    assert cw.detect_gpu_tier(16.0)["tier"] == "t4_16gb"
+    assert cw.detect_gpu_tier(16.0)["dtype"] == "float16"
+    assert cw.detect_gpu_tier(16.0)["recommended_i2v"] == "i2v_ti2v_5b"
+    assert cw.detect_gpu_tier(24.0)["tier"] == "l4_24gb"
+    assert cw.detect_gpu_tier(24.0)["offload"] == "model_cpu"
+    assert cw.detect_gpu_tier(40.0)["tier"] == "a100_h100"
+    assert cw.detect_gpu_tier(40.0)["allow_direct_vram"] is True
+    assert cw.detect_gpu_tier(80.0)["tier"] == "a100_h100"
+
+    # 2. v7.0 Blender optical, gobo, bokeh, dynamic-paint, and CC0 helpers + fast-exit deadlock guard
+    helpers = bw._make_rcp_blender_helpers(None, work_dir=tmp_path)
+    for h_name in (
+        "make_thin_film_glass_material",
+        "make_gobo_light",
+        "add_living_bokeh_particles",
+        "add_dynamic_paint_water",
+        "fetch_polyhaven_hdri_cc0",
+        "fetch_ambientcg_cc0",
+        "fetch_smithsonian_cc0",
+    ):
+        assert h_name in helpers and callable(helpers[h_name])
+
+    cfg_opt = bw.build_cycles_gpu_config(look="optical_nocturne", mode="beauty")
+    assert cfg_opt["optical_finish"] is True
+    cfg_gt = bw.build_cycles_gpu_config(look="graphic_twilight", mode="beauty")
+    assert cfg_gt["optical_finish"] is False
+    bw_src = (ROOT / "scripts" / "blender_worker.py").read_text(encoding="utf-8")
+    assert "--fast-exit" in bw_src and "os._exit(0)" in bw_src and "Thin Film Thickness" in bw_src
+
+    # 3. Zero-key CC0 fetchers degrade gracefully (None, never crash) on empty/invalid inputs
+    assert bw.fetch_polyhaven_hdri_cc0_asset("", cache_dir=tmp_path / "cc0") is None
+    assert bw.fetch_ambientcg_cc0_asset("", cache_dir=tmp_path / "cc0") is None
+    assert bw.fetch_smithsonian_cc0_asset("", cache_dir=tmp_path / "cc0") is None
+
+    # 4. i2v_ti2v_5b & compute_backend="colab" validation
+    ti2v_shot = {"key": "t5b", "mode": "i2v_ti2v_5b", "role": "hero_full", "hero_image": "a.png", "prompt": "translucent lotus bowl"}
+    assert cw.validate_shots([ti2v_shot]) == []
+    assert cw.resolve_native_720p(ti2v_shot) is True
+    assert cw.resolve_steps(ti2v_shot) == 20
+    assert cw.resolve_nag_scale(ti2v_shot) == 0.0
+    assert any("hero_image" in e for e in cw.validate_shots([{"key": "bad5b", "mode": "i2v_ti2v_5b", "prompt": "x"}]))
+
+    seq_colab = {
+        "title": "colab_test",
+        "compute_backend": "colab",
+        "look": "optical_nocturne",
+        "beats": [
+            {"key": "b1", "shot_size": "CU", "camera_angle": "low_angle", "camera_motion": "orbit", "engine": "i2v_ti2v_5b", "duration_s": 2.0, "action": "Light ripples across jade rim", "hero_image": "a.png", "prompt": "Sunlight refracts through celadon bowl"},
+            {"key": "b2", "shot_size": "WS", "camera_angle": "eye_level", "camera_motion": "dolly_out", "engine": "i2v_ttm", "duration_s": 2.5, "action": "Mist parts over lake", "hero_image": "b.png", "blender_script": "s.py", "prompt": "Morning mist rises over pale indigo water"},
+        ],
+    }
+    assert hd.validate_hero_sequence(seq_colab) == []
+    assert any("compute_backend" in e for e in hd.validate_hero_sequence({**seq_colab, "compute_backend": "bogus"}))
+
+    # 5. Host-agnostic soundstage local backend runs score & SFX sequentially without Modal
+    tone_wav = _make_tone_wav(tmp_path / "tone.wav", dur_s=1.2, freq=220)
+    tone_bytes = tone_wav.read_bytes()
+    order: list[str] = []
+
+    def _fake_score(prompt, *, duration=24.0, lyrics="[Instrumental]", seed=42, **kw):
+        order.append("score")
+        return {"wav_bytes": tone_bytes, "elapsed_s": 0.1}
+
+    def _fake_sfx(cues, **kw):
+        order.append("sfx")
+        return {"wavs": {c["key"]: tone_bytes for c in cues}, "elapsed_s": 0.1}
+
+    monkeypatch.setattr(ss, "_render_score_impl", _fake_score)
+    monkeypatch.setattr(ss, "_render_sfx_batch_impl", _fake_sfx)
+    sp = tmp_path / "sound_local.json"
+    sp.write_text(json.dumps({
+        "total_duration_s": 2.0,
+        "score": {"prompt": "warm underwater glass harp and cello", "duration": 4.0},
+        "sfx_cues": [{"key": "pulse", "prompt": "soft deep hydrophone water swell", "start_s": 0.2, "dur": 1.0}],
+    }), encoding="utf-8")
+    res_au = ss.run_soundstage(sp, tmp_path / "au_out", backend="local")
+    assert res_au["status"] == "OK" and res_au["backend"] == "local"
+    assert order == ["score", "sfx"]
+    assert (tmp_path / "au_out" / "master_cinema_audio.wav").is_file()
+
+    order.clear()
+    out_iso = tmp_path / "au_iso"
+    r_sc = ss.run_soundstage(sp, out_iso, backend="local", stage="score")
+    assert r_sc["stage"] == "score" and order == ["score"] and (out_iso / "score_acestep15.wav").is_file()
+    r_sx = ss.run_soundstage(sp, out_iso, backend="local", stage="sfx")
+    assert r_sx["stage"] == "sfx" and order == ["score", "sfx"] and (out_iso / "sfx_pulse.wav").is_file()
+    r_mx = ss.run_soundstage(sp, out_iso, backend="local", stage="mix")
+    assert r_mx["stage"] == "mix" and order == ["score", "sfx"] and (out_iso / "master_cinema_audio.wav").is_file()
+
+    # 6. 16/16 commercial-clean SPDX manifest includes Wan2.2-TI2V-5B, AmbientCG, and Smithsonian 3D
+    mf = json.loads((ROOT / "references" / "license_manifest.json").read_text(encoding="utf-8"))
+    ids = {e["id"] for e in mf["models"]}
+    assert len(mf["models"]) == 16
+    for req_id in (
+        "Wan-AI/Wan2.2-TI2V-5B-Diffusers",
+        "AmbientCG Public API v3",
+        "Smithsonian 3D Open Access API (3d-api.si.edu)",
+    ):
+        assert req_id in ids
+
 
 
 

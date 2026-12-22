@@ -1,13 +1,14 @@
 #!/usr/bin/env python3
-"""Standalone Modal H100 Directed Hero Cinema Worker v6.4 (1080x1920 @ 30/60fps CFR BT.709).
+"""Host-Agnostic Directed Hero Cinema Worker v7.0 (Colab T4/L4/A100 OR Modal H100 — 1080x1920 @ 30/60fps CFR BT.709).
 
-Supports 4 SPDX-clean (Apache-2.0 / MIT) H100 video engines:
+Supports 5 SPDX-clean (Apache-2.0 / MIT) video engines:
   1. `i2v_a14b`: Wan2.2-I2V-A14B (27B MoE) with Apache-2.0 Slow-Mo Fix 4-step LoRA, LightX2V 1022, or un-distilled 20-step `base_hq` (CFG 3.5)
   2. `i2v_ttm`: Training-free ICLR 2026 Time-to-Move Dual-Clock Denoising (Apache-2.0, 0.00 GB extra weights) bridging real 3D Blender physics + masks into Wan2.2-I2V-A14B handcrafted aesthetics
-  3. `vace_depth_style`: Blender 4.5 3D Mist depth video + stylized Frame-1 ref -> Wan2.1-VACE-14B + LightX2V 6-step + MIT NAG
-  4. `vace_matchcut`: Paint-locked First+Last keyframe portal bridge -> Wan2.1-VACE-14B + LightX2V 6-step + MIT NAG
+  3. `i2v_ti2v_5b`: Wan2.2-TI2V-5B (Apache-2.0, 5B dense, 8-10 GB VRAM with offload — T4 16GB native 720p friendly!)
+  4. `vace_depth_style`: Blender 4.5 3D Mist depth video + stylized Frame-1 ref -> Wan2.1-VACE-14B + LightX2V 6-step + MIT NAG
+  5. `vace_matchcut`: Paint-locked First+Last keyframe portal bridge -> Wan2.1-VACE-14B + LightX2V 6-step + MIT NAG
 
-All shots finish inside the H100 container via TF32 + MIT RIFE v4.26 (30/60fps) + antialias bicubic 1080x1920
+All shots finish on GPU via TF32 + MIT RIFE v4.26 (30/60fps) + antialias bicubic 1080x1920
 + non-destructive PyTorch GPU look finish & subtle luma-weighted organic paper/film micro-grain (<2ms/frame).
 SHA-256 cached locally in `<out_dir>/cinema_manifest.json`.
 """
@@ -17,12 +18,16 @@ import argparse
 import hashlib
 import io
 import json
+import os
 import sys
 import time
 from pathlib import Path
 from typing import Any
 
-import modal
+try:
+    import modal  # type: ignore
+except ImportError:
+    modal = None  # Allows running cinema_worker.py directly on Google Colab T4/L4/A100 without Modal installed
 
 APP_NAME = "reel-cinema-plates-worker"
 VOLUME_NAME = "blender-vace-model-cache"
@@ -30,6 +35,7 @@ CACHE_MOUNT = "/cache/vace"
 
 VACE_MODEL_ID = "Wan-AI/Wan2.1-VACE-14B-diffusers"
 WAN22_A14B_ID = "Wan-AI/Wan2.2-I2V-A14B-Diffusers"
+WAN22_TI2V_5B_ID = "Wan-AI/Wan2.2-TI2V-5B-Diffusers"
 LIGHTX2V_VACE_REPO = "Kijai/WanVideo_comfy"
 LIGHTX2V_VACE_FILE = "Lightx2v/lightx2v_T2V_14B_cfg_step_distill_v2_lora_rank64_bf16.safetensors"
 LIGHTX2V_A14B_REPO = "lightx2v/Wan2.2-Distill-Loras"
@@ -40,7 +46,7 @@ SLOWMO_FIX_HIGH = "wan2.2_i2v_lightx2v_motion_fix_high.safetensors"
 SLOWMO_FIX_LOW = "wan2.2_i2v_lightx2v_motion_fix_low.safetensors"
 RIFE_ZIP_URL = "https://huggingface.co/hzwer/RIFE/resolve/main/RIFEv4.26_0921.zip"
 
-ALLOWED_MODES = frozenset({"i2v_a14b", "i2v_ttm", "vace_depth_style", "vace_matchcut"})
+ALLOWED_MODES = frozenset({"i2v_a14b", "i2v_ttm", "i2v_ti2v_5b", "vace_depth_style", "vace_matchcut"})
 ALLOWED_LORA_PRESETS = frozenset({"slowmo_fix", "lightx2v_1022", "base_hq"})
 ALLOWED_ROLES = frozenset({"framed_plate", "hero_full"})
 ALLOWED_LOOKS = frozenset({"graphic_twilight", "optical_nocturne", "noir_painted", "custom"})
@@ -86,60 +92,122 @@ LOOK_NEG_PROMPTS: dict[str, str] = {
     "custom": "morphing geometry, flickering, distorted artifacts, watermark, blurry compression",
 }
 
-app = modal.App(APP_NAME)
-model_cache = modal.Volume.from_name(VOLUME_NAME, create_if_missing=True)
-cinema_gpu_image = (
-    modal.Image.from_registry("nvidia/cuda:12.4.1-cudnn-runtime-ubuntu22.04", add_python="3.11")
-    .env({
-        "DEBIAN_FRONTEND": "noninteractive",
-        "HF_HOME": f"{CACHE_MOUNT}/hf",
-        "HF_XET_HIGH_PERFORMANCE": "1",
-        "PYTHONUNBUFFERED": "1",
-    })
-    .apt_install("ffmpeg", "git")
-    .pip_install("torch==2.6.0", "torchvision==0.21.0", index_url="https://download.pytorch.org/whl/cu124")
-    .pip_install(
-        "diffusers>=0.35.0", "transformers>=4.49.0", "accelerate>=1.3.0",
-        "sentencepiece>=0.2.0", "ftfy>=6.2.0", "imageio>=2.36.0", "imageio-ffmpeg>=0.5.1",
-        "Pillow>=10.4.0", "numpy>=2.0.0,<3", "hf-xet>=1.1.0",
-        "einops>=0.8.0", "safetensors>=0.5.0", "tqdm>=4.66.0", "peft>=0.14.0",
+
+def detect_gpu_tier(vram_gb: float | None = None) -> dict[str, Any]:
+    """Return deterministic VRAM-tier routing config for Colab T4 (16GB), L4 (24GB), and A100/H100 (40-80GB).
+
+    Pure-Python testable offline when `vram_gb` is supplied; auto-probes active CUDA device otherwise.
+    """
+    if vram_gb is None:
+        try:
+            import torch
+
+            if torch.cuda.is_available():
+                vram_gb = float(torch.cuda.get_device_properties(0).total_memory) / float(1024 ** 3)
+            else:
+                vram_gb = 0.0
+        except Exception:
+            vram_gb = 0.0
+    gb = float(max(0.0, vram_gb))
+    if gb >= 36.0:
+        return {
+            "tier": "a100_h100",
+            "vram_gb": round(gb, 1),
+            "dtype": "bfloat16",
+            "offload": "none",
+            "allow_direct_vram": True,
+            "recommended_i2v": "i2v_a14b",
+        }
+    if gb >= 20.0:
+        return {
+            "tier": "l4_24gb",
+            "vram_gb": round(gb, 1),
+            "dtype": "bfloat16",
+            "offload": "model_cpu",
+            "allow_direct_vram": False,
+            "recommended_i2v": "i2v_a14b",
+        }
+    if gb >= 12.0:
+        return {
+            "tier": "t4_16gb",
+            "vram_gb": round(gb, 1),
+            "dtype": "float16",
+            "offload": "sequential_cpu",
+            "allow_direct_vram": False,
+            "recommended_i2v": "i2v_ti2v_5b",
+        }
+    return {
+        "tier": "low_vram",
+        "vram_gb": round(gb, 1),
+        "dtype": "float16",
+        "offload": "sequential_cpu",
+        "allow_direct_vram": False,
+        "recommended_i2v": "i2v_ti2v_5b",
+    }
+
+
+if modal is not None:
+    app = modal.App(APP_NAME)
+    model_cache = modal.Volume.from_name(VOLUME_NAME, create_if_missing=True)
+    cinema_gpu_image = (
+        modal.Image.from_registry("nvidia/cuda:12.4.1-cudnn-runtime-ubuntu22.04", add_python="3.11")
+        .env({
+            "DEBIAN_FRONTEND": "noninteractive",
+            "HF_HOME": f"{CACHE_MOUNT}/hf",
+            "HF_XET_HIGH_PERFORMANCE": "1",
+            "PYTHONUNBUFFERED": "1",
+        })
+        .apt_install("ffmpeg", "git")
+        .pip_install("torch==2.6.0", "torchvision==0.21.0", index_url="https://download.pytorch.org/whl/cu124")
+        .pip_install(
+            "diffusers>=0.35.0", "transformers>=4.49.0", "accelerate>=1.3.0",
+            "sentencepiece>=0.2.0", "ftfy>=6.2.0", "imageio>=2.36.0", "imageio-ffmpeg>=0.5.1",
+            "Pillow>=10.4.0", "numpy>=2.0.0,<3", "hf-xet>=1.1.0",
+            "einops>=0.8.0", "safetensors>=0.5.0", "tqdm>=4.66.0", "peft>=0.14.0",
+        )
     )
-)
 
-cpu_cache_image = (
-    modal.Image.debian_slim(python_version="3.11")
-    .env({"HF_HOME": f"{CACHE_MOUNT}/hf", "HF_XET_HIGH_PERFORMANCE": "1", "PYTHONUNBUFFERED": "1"})
-    .pip_install("huggingface_hub>=0.30.0", "hf-xet>=1.1.0")
-)
+    cpu_cache_image = (
+        modal.Image.debian_slim(python_version="3.11")
+        .env({"HF_HOME": f"{CACHE_MOUNT}/hf", "HF_XET_HIGH_PERFORMANCE": "1", "PYTHONUNBUFFERED": "1"})
+        .pip_install("huggingface_hub>=0.30.0", "hf-xet>=1.1.0")
+    )
 
+    @app.function(
+        image=cpu_cache_image,
+        cpu=4.0,
+        memory=8192,
+        timeout=1800,
+        volumes={CACHE_MOUNT: model_cache},
+    )
+    def warm_model_cache_cpu(modes: list[str]) -> dict[str, Any]:
+        """Download/cache missing HF weights on cheap CPU (~$0.0001/s) using HF Xet before booting H100."""
+        from huggingface_hub import hf_hub_download, snapshot_download
 
-@app.function(
-    image=cpu_cache_image,
-    cpu=4.0,
-    memory=8192,
-    timeout=1800,
-    volumes={CACHE_MOUNT: model_cache},
-)
-def warm_model_cache_cpu(modes: list[str]) -> dict[str, Any]:
-    """Download/cache missing HF weights on cheap CPU (~$0.0001/s) using HF Xet before booting H100."""
-    from huggingface_hub import hf_hub_download, snapshot_download
-
-    t0 = time.perf_counter()
-    model_cache.reload()
-    before = sum(1 for _ in Path(CACHE_MOUNT).rglob("*") if _.is_file()) if Path(CACHE_MOUNT).exists() else 0
-    if any(m in modes for m in ("i2v_a14b", "i2v_ttm")):
-        snapshot_download(repo_id=WAN22_A14B_ID)
-        hf_hub_download(repo_id=SLOWMO_FIX_REPO, filename=SLOWMO_FIX_HIGH)
-        hf_hub_download(repo_id=SLOWMO_FIX_REPO, filename=SLOWMO_FIX_LOW)
-        hf_hub_download(repo_id=LIGHTX2V_A14B_REPO, filename=LIGHTX2V_A14B_HIGH)
-        hf_hub_download(repo_id=LIGHTX2V_A14B_REPO, filename=LIGHTX2V_A14B_LOW)
-    if any(m in modes for m in ("vace_matchcut", "vace_depth_style")):
-        snapshot_download(repo_id=VACE_MODEL_ID)
-        hf_hub_download(repo_id=LIGHTX2V_VACE_REPO, filename=LIGHTX2V_VACE_FILE)
-    after = sum(1 for _ in Path(CACHE_MOUNT).rglob("*") if _.is_file()) if Path(CACHE_MOUNT).exists() else 0
-    if after != before:
-        model_cache.commit()
-    return {"cached_files_added": after - before, "elapsed_s": round(time.perf_counter() - t0, 1)}
+        t0 = time.perf_counter()
+        model_cache.reload()
+        before = sum(1 for _ in Path(CACHE_MOUNT).rglob("*") if _.is_file()) if Path(CACHE_MOUNT).exists() else 0
+        if any(m in modes for m in ("i2v_a14b", "i2v_ttm")):
+            snapshot_download(repo_id=WAN22_A14B_ID)
+            hf_hub_download(repo_id=SLOWMO_FIX_REPO, filename=SLOWMO_FIX_HIGH)
+            hf_hub_download(repo_id=SLOWMO_FIX_REPO, filename=SLOWMO_FIX_LOW)
+            hf_hub_download(repo_id=LIGHTX2V_A14B_REPO, filename=LIGHTX2V_A14B_HIGH)
+            hf_hub_download(repo_id=LIGHTX2V_A14B_REPO, filename=LIGHTX2V_A14B_LOW)
+        if "i2v_ti2v_5b" in modes:
+            snapshot_download(repo_id=WAN22_TI2V_5B_ID)
+        if any(m in modes for m in ("vace_matchcut", "vace_depth_style")):
+            snapshot_download(repo_id=VACE_MODEL_ID)
+            hf_hub_download(repo_id=LIGHTX2V_VACE_REPO, filename=LIGHTX2V_VACE_FILE)
+        after = sum(1 for _ in Path(CACHE_MOUNT).rglob("*") if _.is_file()) if Path(CACHE_MOUNT).exists() else 0
+        if after != before:
+            model_cache.commit()
+        return {"cached_files_added": after - before, "elapsed_s": round(time.perf_counter() - t0, 1)}
+else:
+    app = None
+    model_cache = None
+    cinema_gpu_image = None
+    cpu_cache_image = None
+    warm_model_cache_cpu = None
 
 
 def default_frames_for_mode(mode: str) -> int:
@@ -179,20 +247,22 @@ def resolve_native_720p(shot: dict[str, Any]) -> bool:
     if role != "hero_full":
         return False
     mode = str(shot.get("mode") or "i2v_a14b").strip()
-    return mode in ("i2v_a14b", "i2v_ttm")
+    return mode in ("i2v_a14b", "i2v_ttm", "i2v_ti2v_5b")
 
 
 def resolve_lora_preset(shot: dict[str, Any]) -> str:
     mode = str(shot.get("mode") or "i2v_a14b").strip()
     if shot.get("lora_preset"):
         return str(shot["lora_preset"]).strip()
-    return "base_hq" if mode == "i2v_ttm" else "slowmo_fix"
+    return "base_hq" if mode in ("i2v_ttm", "i2v_ti2v_5b") else "slowmo_fix"
 
 
 def resolve_steps(shot: dict[str, Any]) -> int:
     mode = str(shot.get("mode") or "i2v_a14b").strip()
     if shot.get("steps") is not None:
         return max(4, min(40, int(shot["steps"])))
+    if mode == "i2v_ti2v_5b":
+        return 20
     if mode in ("i2v_a14b", "i2v_ttm"):
         lp = resolve_lora_preset(shot)
         if lp == "base_hq":
@@ -275,6 +345,8 @@ def resolve_nag_scale(shot: dict[str, Any]) -> float:
     if shot.get("nag_scale") is not None:
         return float(shot["nag_scale"])
     mode = str(shot.get("mode") or "i2v_a14b").strip()
+    if mode == "i2v_ti2v_5b":
+        return 0.0  # Native CFG handles negative steering on un-distilled Wan2.2-TI2V-5B
     if mode in ("i2v_a14b", "i2v_ttm") and resolve_lora_preset(shot) == "base_hq":
         return 0.0  # Native CFG=3.5 handles negative steering on un-distilled base_hq
     return 3.5
@@ -433,8 +505,8 @@ def validate_shots(shots: list[dict[str, Any]]) -> list[str]:
             errors.append(f"shots[{i}] ({key}): mode='vace_depth_style' requires 'control_video_mp4' and 'hero_image'")
         if mode == "vace_matchcut" and not (s.get("frame_start") and s.get("frame_end")):
             errors.append(f"shots[{i}] ({key}): mode='vace_matchcut' requires 'frame_start' and 'frame_end'")
-        if mode == "i2v_a14b" and not s.get("hero_image"):
-            errors.append(f"shots[{i}] ({key}): mode='i2v_a14b' requires 'hero_image'")
+        if mode in ("i2v_a14b", "i2v_ti2v_5b") and not s.get("hero_image"):
+            errors.append(f"shots[{i}] ({key}): mode={mode!r} requires 'hero_image'")
         ofps = s.get("out_fps")
         if ofps is not None and int(ofps) not in (30, 60):
             errors.append(f"shots[{i}] ({key}): out_fps must be 30 or 60, got {ofps!r}")
@@ -450,8 +522,8 @@ def shot_sha256(shot: dict[str, Any], asset_hashes: list[str]) -> str:
     payload = {
         "key": shot["key"],
         "mode": mode,
-        "lora_preset": resolve_lora_preset(shot) if mode in ("i2v_a14b", "i2v_ttm") else None,
-        "flow_shift": resolve_flow_shift(shot) if mode in ("i2v_a14b", "i2v_ttm") else 5.0,
+        "lora_preset": resolve_lora_preset(shot) if mode in ("i2v_a14b", "i2v_ttm", "i2v_ti2v_5b") else None,
+        "flow_shift": resolve_flow_shift(shot) if mode in ("i2v_a14b", "i2v_ttm", "i2v_ti2v_5b") else 5.0,
         "tweak_index": tw,
         "tstrong_index": ts,
         "ttm_union_frame0": bool(shot.get("ttm_union_frame0", True)) if mode == "i2v_ttm" else None,
@@ -474,7 +546,7 @@ def shot_sha256(shot: dict[str, Any], asset_hashes: list[str]) -> str:
         "out_fps": int(shot.get("out_fps") or 30),
         "seed": int(shot.get("seed", 42)),
         "asset_hashes": asset_hashes,
-        "pipeline_ver": "rcp-v6.4-true3d-gold",
+        "pipeline_ver": "rcp-v7.0-host-agnostic",
     }
     return hashlib.sha256(json.dumps(payload, sort_keys=True).encode("utf-8")).hexdigest()
 
@@ -484,41 +556,49 @@ def build_prompt(prompt: str, style_suffix: str | None = PAINTED_STYLE_SUFFIX) -
     return f"{clean}.{style_suffix}" if style_suffix else f"{clean}."
 
 
-@app.cls(
-    image=cinema_gpu_image,
-    gpu="H100",
-    timeout=1200,
-    retries=0,
-    scaledown_window=2,
-    enable_memory_snapshot=True,
-    volumes={CACHE_MOUNT: model_cache},
-)
-class CinemaH100Worker:
-    """Memory-snapshotted H100 worker (deploy once via `modal deploy scripts/cinema_worker.py`)."""
+if app is not None:
+    @app.cls(
+        image=cinema_gpu_image,
+        gpu="H100",
+        timeout=1200,
+        retries=0,
+        scaledown_window=2,
+        enable_memory_snapshot=True,
+        volumes={CACHE_MOUNT: model_cache},
+    )
+    class CinemaH100Worker:
+        """Memory-snapshotted H100 worker (deploy once via `modal deploy scripts/cinema_worker.py`)."""
 
-    @modal.enter(snap=True)
-    def _snapshot_imports(self) -> None:
-        import imageio.v3  # noqa: F401
-        import numpy  # noqa: F401
-        import torch  # noqa: F401
-        import torch.nn.functional  # noqa: F401
-        from huggingface_hub import hf_hub_download  # noqa: F401
-        from PIL import Image, ImageOps  # noqa: F401
+        @modal.enter(snap=True)
+        def _snapshot_imports(self) -> None:
+            import imageio.v3  # noqa: F401
+            import numpy  # noqa: F401
+            import torch  # noqa: F401
+            import torch.nn.functional  # noqa: F401
+            from huggingface_hub import hf_hub_download  # noqa: F401
+            from PIL import Image, ImageOps  # noqa: F401
 
-        self._snapshotted = True
+            self._snapshotted = True
 
-    @modal.enter(snap=False)
-    def _post_snapshot_gpu_imports(self) -> None:
-        from diffusers import AutoencoderKLWan, WanImageToVideoPipeline, WanVACEPipeline  # noqa: F401
-        from diffusers.schedulers.scheduling_unipc_multistep import UniPCMultistepScheduler  # noqa: F401
+        @modal.enter(snap=False)
+        def _post_snapshot_gpu_imports(self) -> None:
+            from diffusers import AutoencoderKLWan, WanImageToVideoPipeline, WanVACEPipeline  # noqa: F401
+            from diffusers.schedulers.scheduling_unipc_multistep import UniPCMultistepScheduler  # noqa: F401
 
-    @modal.method()
-    def render_batch(self, jobs: list[dict[str, Any]]) -> dict[str, Any]:
-        return _run_batch_h100_impl(jobs)
+        @modal.method()
+        def render_batch(self, jobs: list[dict[str, Any]]) -> dict[str, Any]:
+            return _run_batch_h100_impl(jobs, use_modal_volume=True)
+else:
+    CinemaH100Worker = None
 
 
-def _run_batch_h100_impl(jobs: list[dict[str, Any]]) -> dict[str, Any]:
-    """Run Wan2.2-I2V-A14B and/or Wan2.1-VACE + MIT NAG + RIFE 30fps + H100 GPU Look Finish & Micro-Grain."""
+def _run_batch_h100_impl(
+    jobs: list[dict[str, Any]],
+    *,
+    cache_dir: str | None = None,
+    use_modal_volume: bool = True,
+) -> dict[str, Any]:
+    """Host-agnostic Wan2.2 (A14B / TTM / TI2V-5B) + Wan2.1-VACE + MIT NAG + RIFE 30/60fps + GPU Look Finish."""
     import gc, subprocess, tempfile, types, urllib.request, zipfile
     import imageio.v3 as iio
     import numpy as np
@@ -532,8 +612,17 @@ def _run_batch_h100_impl(jobs: list[dict[str, Any]]) -> dict[str, Any]:
     t0 = time.perf_counter()
     torch.backends.cuda.matmul.allow_tf32 = True
     torch.backends.cudnn.allow_tf32 = True
-    model_cache.reload()
-    before_count = sum(1 for _ in Path(CACHE_MOUNT).rglob("*") if _.is_file()) if Path(CACHE_MOUNT).exists() else 0
+    gpu_tier = detect_gpu_tier()
+    bf16_ok = bool(torch.cuda.is_available() and torch.cuda.is_bf16_supported() and gpu_tier["dtype"] == "bfloat16")
+    model_dtype = torch.bfloat16 if bf16_ok else torch.float16
+    print(f"[cinema-gpu] tier={gpu_tier['tier']} vram={gpu_tier['vram_gb']}GB dtype={model_dtype} offload={gpu_tier['offload']}", flush=True)
+
+    active_modal_vol = bool(use_modal_volume and modal is not None and model_cache is not None)
+    cache_root = Path(cache_dir or (CACHE_MOUNT if active_modal_vol else (os.environ.get("RCP_CACHE_DIR") or str(Path.home() / ".cache" / "rcp_cinema"))))
+    cache_root.mkdir(parents=True, exist_ok=True)
+    if active_modal_vol:
+        model_cache.reload()
+    before_count = sum(1 for _ in cache_root.rglob("*") if _.is_file()) if cache_root.exists() else 0
 
     class _NAGCrossAttnProcessor:
         """MIT Normalized Attention Guidance (arXiv:2505.21179) for CFG-free 4-6 step LightX2V models."""
@@ -636,10 +725,44 @@ def _run_batch_h100_impl(jobs: list[dict[str, Any]]) -> dict[str, Any]:
             print(f"[nag] skipped gracefully ({exc})")
         return procs
 
+    def _place_pipe(pipe, *, allow_direct: bool) -> bool:
+        """Place pipeline on CUDA or enable VRAM-tier-appropriate offload; returns True if fully resident on CUDA.
+
+        A single 14B Wan transformer is ~28 GB in bf16 (exceeding 24 GB L4 / 16 GB T4 VRAM). Diffusers
+        `enable_group_offload(..., offload_type='block_level', use_stream=True)` streams blocks asynchronously
+        in pure bf16/fp16 at ~9-12 GB peak VRAM (5-10x faster than leaf-level sequential offload!).
+        """
+        if allow_direct and gpu_tier["allow_direct_vram"]:
+            try:
+                pipe.to("cuda")
+                return True
+            except torch.cuda.OutOfMemoryError:
+                torch.cuda.empty_cache()
+        if gpu_tier["tier"] in ("l4_24gb", "t4_16gb", "low_vram") and hasattr(pipe, "enable_group_offload"):
+            try:
+                n_blk = 2 if gpu_tier["tier"] == "l4_24gb" else 1
+                pipe.enable_group_offload(
+                    onload_device=torch.device("cuda"),
+                    offload_device=torch.device("cpu"),
+                    offload_type="block_level",
+                    num_blocks_per_group=n_blk,
+                    use_stream=True,
+                )
+                print(f"[cinema-gpu] enabled async block-level group offload (blocks/group={n_blk})", flush=True)
+                return False
+            except Exception as exc:
+                print(f"[cinema-gpu] group_offload fallback ({exc})", flush=True)
+        if gpu_tier["offload"] == "sequential_cpu" and hasattr(pipe, "enable_sequential_cpu_offload"):
+            pipe.enable_sequential_cpu_offload()
+            return False
+        pipe.enable_model_cpu_offload()
+        return False
+
     raw_clips: dict[str, tuple[list[np.ndarray], float, int | None, bool]] = {}
     timings: dict[str, float] = {}
     vace_jobs = [j for j in jobs if j["mode"] in ("vace_matchcut", "vace_depth_style")]
     a14b_jobs = [j for j in jobs if j["mode"] in ("i2v_a14b", "i2v_ttm")]
+    ti2v_5b_jobs = [j for j in jobs if j["mode"] == "i2v_ti2v_5b"]
 
     def _to_u8(frames_seq) -> list[np.ndarray]:
         return [
@@ -664,7 +787,7 @@ def _run_batch_h100_impl(jobs: list[dict[str, Any]]) -> dict[str, Any]:
         if a14b_jobs:
             tl = time.perf_counter()
             vae = AutoencoderKLWan.from_pretrained(WAN22_A14B_ID, subfolder="vae", torch_dtype=torch.float32)
-            pipe = WanImageToVideoPipeline.from_pretrained(WAN22_A14B_ID, vae=vae, torch_dtype=torch.bfloat16)
+            pipe = WanImageToVideoPipeline.from_pretrained(WAN22_A14B_ID, vae=vae, torch_dtype=model_dtype)
             presets_needed = {str(j.get("lora_preset") or "slowmo_fix") for j in a14b_jobs}
             loaded_presets: set[str] = set()
 
@@ -705,16 +828,7 @@ def _run_batch_h100_impl(jobs: list[dict[str, Any]]) -> dict[str, Any]:
             if hasattr(pipe.vae, "enable_tiling"):
                 pipe.vae.enable_tiling()
 
-            direct_vram = all(not j.get("native_720p", False) for j in a14b_jobs)
-            if direct_vram:
-                try:
-                    pipe.to("cuda")
-                except torch.cuda.OutOfMemoryError:
-                    torch.cuda.empty_cache()
-                    pipe.enable_model_cpu_offload()
-                    direct_vram = False
-            else:
-                pipe.enable_model_cpu_offload()
+            direct_vram = _place_pipe(pipe, allow_direct=all(not j.get("native_720p", False) for j in a14b_jobs))
             active_a14b_neg: str | None = None
             nag_procs: list[_NAGCrossAttnProcessor] = []
             timings["a14b_load_s"] = round(time.perf_counter() - tl, 1)
@@ -840,7 +954,7 @@ def _run_batch_h100_impl(jobs: list[dict[str, Any]]) -> dict[str, Any]:
                                 cb_pipe.scheduler.lower_order_nums = 0
                         return callback_kwargs
 
-                    kw["latents"] = eps_f32.to(torch.bfloat16)
+                    kw["latents"] = eps_f32.to(model_dtype)
                     kw["callback_on_step_end"] = _ttm_step_cb
                     kw["callback_on_step_end_tensor_inputs"] = ["latents"]
 
@@ -854,8 +968,124 @@ def _run_batch_h100_impl(jobs: list[dict[str, Any]]) -> dict[str, Any]:
                     out = pipe(**kw).frames[0]
                 dt = round(time.perf_counter() - tg, 1)
                 timings[f"gen_{j['key']}_s"] = dt
-                print(f"[{j['mode']}] {j['key']} ({w}x{h} {n_f}f {n_steps}st lp={lp} shift={f_shift}) generated in {dt}s")
+                print(f"[{j['mode']}] {j['key']} ({w}x{h} {n_f}f {n_steps}st lp={lp} shift={f_shift}) generated in {dt}s", flush=True)
                 raw_clips[j["key"]] = (_to_u8(out), 16.0, j.get("out_frames"), False)
+            del pipe, vae
+            gc.collect()
+            torch.cuda.empty_cache()
+
+        # 1b) Wan2.2-TI2V-5B (Apache-2.0, T4-16GB friendly dense 5B native 720p I2V + optional Blender 3D TTM Dual-Clock!)
+        if ti2v_5b_jobs:
+            os.environ.setdefault("PYTORCH_CUDA_ALLOC_CONF", "expandable_segments:True")
+            tl = time.perf_counter()
+            vae = AutoencoderKLWan.from_pretrained(WAN22_TI2V_5B_ID, subfolder="vae", torch_dtype=torch.float32)
+            pipe = WanImageToVideoPipeline.from_pretrained(WAN22_TI2V_5B_ID, vae=vae, torch_dtype=model_dtype)
+            if hasattr(pipe.vae, "enable_tiling"):
+                pipe.vae.enable_tiling()
+            if hasattr(pipe.vae, "enable_slicing"):
+                pipe.vae.enable_slicing()
+            if gpu_tier["allow_direct_vram"]:
+                pipe.to("cuda")
+            else:
+                try:
+                    from diffusers.hooks import apply_group_offloading
+
+                    # UMT5-XXL (~11.5GB) requires leaf_level offloading (~0.6GB peak VRAM); transformer streams 1 block at a time with CUDA streams (~2-4GB peak)!
+                    apply_group_offloading(
+                        pipe.text_encoder,
+                        onload_device=torch.device("cuda"),
+                        offload_device=torch.device("cpu"),
+                        offload_type="leaf_level",
+                    )
+                    apply_group_offloading(
+                        pipe.transformer,
+                        onload_device=torch.device("cuda"),
+                        offload_device=torch.device("cpu"),
+                        offload_type="block_level",
+                        num_blocks_per_group=1,
+                        use_stream=True,
+                    )
+                    pipe.vae.to("cuda")
+                    print("[i2v_ti2v_5b] enabled leaf-level text_encoder + async block-level transformer offload for T4/L4", flush=True)
+                except Exception as exc:
+                    print(f"[i2v_ti2v_5b] group_offload fallback ({exc}); using sequential offload", flush=True)
+                    pipe.enable_sequential_cpu_offload()
+            timings["ti2v_5b_load_s"] = round(time.perf_counter() - tl, 1)
+
+            for j in ti2v_5b_jobs:
+                tg = time.perf_counter()
+                w, h = (704, 1280) if j.get("native_720p") else (480, 832)
+                n_f = ((int(j["frames"]) - 1) // 4) * 4 + 1
+                n_steps = int(j.get("steps") or 20)
+                f_shift = float(j.get("flow_shift") or 5.0)
+                pipe.scheduler = UniPCMultistepScheduler.from_config(pipe.scheduler.config, flow_shift=f_shift)
+                neg_text = str(j.get("negative_prompt") or PAINTED_NEG)
+                img = ImageOps.fit(Image.open(io.BytesIO(j["hero_bytes"])).convert("RGB"), (w, h), method=Image.Resampling.LANCZOS)
+                kw5: dict[str, Any] = dict(
+                    image=img, prompt=j["prompt"], negative_prompt=neg_text,
+                    height=h, width=w, num_frames=n_f, num_inference_steps=n_steps,
+                    guidance_scale=5.0,
+                    generator=torch.Generator(device="cuda").manual_seed(int(j["seed"])),
+                )
+                if j.get("guide_bytes"):
+                    g_frames = _sample_video_frames(j["guide_bytes"], f"{j['key']}_guide5b", n_f, w, h, gray=False)
+                    vid_np = np.stack(g_frames, axis=0).astype(np.float32) / 127.5 - 1.0
+                    vid_t = torch.from_numpy(vid_np).permute(3, 0, 1, 2).unsqueeze(0).to(device="cuda", dtype=torch.float32)
+                    pipe.vae.to("cuda")
+                    with torch.no_grad():
+                        z_raw = pipe.vae.encode(vid_t).latent_dist.mode().float()
+                    del vid_t
+                    torch.cuda.empty_cache()
+                    l_mean = torch.tensor(pipe.vae.config.latents_mean, device="cuda", dtype=torch.float32).view(1, z_raw.shape[1], 1, 1, 1)
+                    l_std = (1.0 / torch.tensor(pipe.vae.config.latents_std, device="cuda", dtype=torch.float32)).view(1, z_raw.shape[1], 1, 1, 1)
+                    z_w_f32 = (z_raw - l_mean) * l_std
+                    _, _, t_lat, h_lat, w_lat = z_w_f32.shape
+                    if j.get("mask_bytes"):
+                        m_frames = _sample_video_frames(j["mask_bytes"], f"{j['key']}_mask5b", n_f, w, h, gray=True)
+                        m_np = np.stack(m_frames, axis=0).astype(np.float32) / 255.0
+                        mask_np = build_ttm_latent_mask_np(
+                            m_np, t_lat, h_lat, w_lat,
+                            union_frame0=bool(j.get("ttm_union_frame0", True)),
+                            dilate_cells=int(j.get("ttm_mask_dilate", 1)),
+                        )
+                        mask_lat = torch.from_numpy(mask_np).to(device="cuda", dtype=torch.float32)
+                    else:
+                        mask_lat = torch.ones((1, 1, t_lat, h_lat, w_lat), device="cuda", dtype=torch.float32)
+                    eps_f32 = torch.randn(
+                        z_w_f32.shape, generator=torch.Generator(device="cuda").manual_seed(int(j["seed"])),
+                        device="cuda", dtype=torch.float32,
+                    )
+                    tw_idx = int(j.get("tweak_index", 2))
+                    ts_idx = int(j.get("tstrong_index", 6))
+
+                    def _ttm5_cb(cb_pipe, step_idx, timestep, callback_kwargs):
+                        lat = callback_kwargs["latents"]
+                        sigmas = cb_pipe.scheduler.sigmas
+                        nxt = step_idx + 1
+                        if nxt < len(sigmas) and step_idx < ts_idx:
+                            s_next = sigmas[nxt].to(device=lat.device, dtype=torch.float32)
+                            z_w_next = (1.0 - s_next) * z_w_f32.to(lat.device) + s_next * eps_f32.to(lat.device)
+                            if step_idx < tw_idx:
+                                blended = z_w_next
+                            else:
+                                m = mask_lat.to(lat.device)
+                                blended = (1.0 - m) * lat.float() + m * z_w_next
+                            # Preserve Frame 0 hero_image latent lock for Wan2.2-TI2V-5B (expand_timesteps=True)
+                            blended[:, :, 0:1] = lat.float()[:, :, 0:1]
+                            callback_kwargs["latents"] = blended.to(lat.dtype)
+                            if hasattr(cb_pipe.scheduler, "lower_order_nums"):
+                                cb_pipe.scheduler.lower_order_nums = 0
+                        return callback_kwargs
+
+                    kw5["latents"] = eps_f32.to(model_dtype)
+                    kw5["callback_on_step_end"] = _ttm5_cb
+                    kw5["callback_on_step_end_tensor_inputs"] = ["latents"]
+
+                out = pipe(**kw5).frames[0]
+                dt = round(time.perf_counter() - tg, 1)
+                timings[f"gen_{j['key']}_s"] = dt
+                print(f"[i2v_ti2v_5b] {j['key']} ({w}x{h} {n_f}f {n_steps}st ttm={bool(j.get('guide_bytes'))}) generated in {dt}s", flush=True)
+                raw_clips[j["key"]] = (_to_u8(out), 24.0, j.get("out_frames"), False)
             del pipe, vae
             gc.collect()
             torch.cuda.empty_cache()
@@ -864,11 +1094,13 @@ def _run_batch_h100_impl(jobs: list[dict[str, Any]]) -> dict[str, Any]:
         if vace_jobs:
             tl = time.perf_counter()
             vae = AutoencoderKLWan.from_pretrained(VACE_MODEL_ID, subfolder="vae", torch_dtype=torch.float32)
-            pipe = WanVACEPipeline.from_pretrained(VACE_MODEL_ID, vae=vae, torch_dtype=torch.bfloat16)
+            pipe = WanVACEPipeline.from_pretrained(VACE_MODEL_ID, vae=vae, torch_dtype=model_dtype)
             pipe.scheduler = UniPCMultistepScheduler.from_config(pipe.scheduler.config, flow_shift=5.0)
             pipe.load_lora_weights(hf_hub_download(repo_id=LIGHTX2V_VACE_REPO, filename=LIGHTX2V_VACE_FILE), adapter_name="lightx2v")
             pipe.set_adapters(["lightx2v"], adapter_weights=[1.0])
-            pipe.to("cuda")
+            if hasattr(pipe.vae, "enable_tiling"):
+                pipe.vae.enable_tiling()
+            _place_pipe(pipe, allow_direct=True)
             active_neg: str | None = None
             nag_procs = []
             timings["vace_load_s"] = round(time.perf_counter() - tl, 1)
@@ -921,14 +1153,14 @@ def _run_batch_h100_impl(jobs: list[dict[str, Any]]) -> dict[str, Any]:
                     raw_clips[j["key"]] = (_to_u8(out), 16.0, j.get("out_frames"), False)
                 dt = round(time.perf_counter() - tg, 1)
                 timings[f"gen_{j['key']}_s"] = dt
-                print(f"[vace] {j['key']} ({j['mode']} {w}x{h} {n_steps}st cs={c_scale}) generated in {dt}s")
+                print(f"[vace] {j['key']} ({j['mode']} {w}x{h} {n_steps}st cs={c_scale}) generated in {dt}s", flush=True)
             del pipe, vae
             gc.collect()
             torch.cuda.empty_cache()
 
-        # 3) MIT RIFE v4.26 30fps + crisp antialias bicubic 1080x1920 + H100 PyTorch GPU Look Finish & Micro-Grain
+        # 3) MIT RIFE v4.26 30/60fps + crisp antialias bicubic 1080x1920 + GPU Look Finish & Micro-Grain
         job_by_key = {str(j["key"]): j for j in jobs}
-        polish_dir = Path(CACHE_MOUNT) / "polish"
+        polish_dir = cache_root / "polish"
         polish_dir.mkdir(parents=True, exist_ok=True)
         rife_dir = polish_dir / "RIFEv4.26_0921"
         if not (rife_dir / "flownet.pkl").is_file():
@@ -1011,7 +1243,7 @@ def _run_batch_h100_impl(jobs: list[dict[str, Any]]) -> dict[str, Any]:
                     proc.stdin.write((crop[0].clamp_(0.0, 1.0).permute(1, 2, 0) * 255.0).round().byte().cpu().numpy().tobytes())
                 if do_gpu_fin:
                     gpu_finished_keys.append(key)
-                print(f"[polish] {key} {len(rife_frames)}f ({w0}x{h0} -> 1080x1920, gpu_finish={do_gpu_fin}, look={look_name})")
+                print(f"[polish] {key} {len(rife_frames)}f ({w0}x{h0} -> 1080x1920, gpu_finish={do_gpu_fin}, look={look_name})", flush=True)
 
                 proc.stdin.close()
                 if proc.wait() != 0:
@@ -1019,12 +1251,14 @@ def _run_batch_h100_impl(jobs: list[dict[str, Any]]) -> dict[str, Any]:
                 clips_out[key] = out_mp4.read_bytes()
                 timings[f"polish_{key}_s"] = round(time.perf_counter() - tp, 1)
 
-    after_count = sum(1 for _ in Path(CACHE_MOUNT).rglob("*") if _.is_file()) if Path(CACHE_MOUNT).exists() else 0
-    if after_count != before_count:
-        model_cache.commit()
+    if active_modal_vol:
+        after_count = sum(1 for _ in cache_root.rglob("*") if _.is_file()) if cache_root.exists() else 0
+        if after_count != before_count:
+            model_cache.commit()
     return {
         "clips": clips_out,
         "gpu_finished_keys": gpu_finished_keys,
+        "gpu_tier": gpu_tier["tier"],
         "timings": timings,
         "elapsed_s": round(time.perf_counter() - t0, 2),
     }
@@ -1036,7 +1270,9 @@ def _dispatch_modal_batch(
     modes_needed: list[str],
     warm_cache: bool,
 ) -> dict[str, Any]:
-    """Use deployed snapshotted `CinemaH100Worker` when available, falling back seamlessly to ephemeral `app.run()`."""
+    """Use deployed snapshotted `CinemaH100Worker` when available, falling back seamlessly to ephemeral `app.run()` or local GPU."""
+    if modal is None or app is None:
+        return _run_batch_h100_impl(pending, use_modal_volume=False)
     cls_ref = None
     try:
         cls_ref = modal.Cls.from_name(APP_NAME, "CinemaH100Worker")
@@ -1060,8 +1296,14 @@ def _dispatch_modal_batch(
         return CinemaH100Worker().render_batch.remote(pending)
 
 
-def generate_plates(shots_json: Path, out_dir: Path, *, warm_cache: bool = False) -> dict[str, Any]:
-    """Generate/cache 1080x1920@30fps CFR BT.709 cinema plates from shots.json in ONE warm Modal H100 boot."""
+def generate_plates(
+    shots_json: Path,
+    out_dir: Path,
+    *,
+    warm_cache: bool = False,
+    backend: str = "modal",
+) -> dict[str, Any]:
+    """Generate/cache 1080x1920@30fps CFR BT.709 cinema plates from shots.json on Colab/local GPU (`backend='local'`) or Modal H100."""
     data = json.loads(shots_json.read_text(encoding="utf-8"))
     shots = data["shots"] if isinstance(data, dict) else data
     base_dir = shots_json.parent
@@ -1104,12 +1346,12 @@ def generate_plates(shots_json: Path, out_dir: Path, *, warm_cache: bool = False
             cached.append(key)
             continue
 
-        tw_idx, ts_idx = resolve_ttm_indices(s) if mode == "i2v_ttm" else (2, 6)
+        tw_idx, ts_idx = resolve_ttm_indices(s) if (mode == "i2v_ttm" or (mode == "i2v_ti2v_5b" and s.get("guide_video_mp4"))) else (2, 6)
         job: dict[str, Any] = {
             "key": key,
             "mode": mode,
-            "lora_preset": resolve_lora_preset(s) if mode in ("i2v_a14b", "i2v_ttm") else "slowmo_fix",
-            "flow_shift": resolve_flow_shift(s) if mode in ("i2v_a14b", "i2v_ttm") else 5.0,
+            "lora_preset": resolve_lora_preset(s) if mode in ("i2v_a14b", "i2v_ttm", "i2v_ti2v_5b") else "slowmo_fix",
+            "flow_shift": resolve_flow_shift(s) if mode in ("i2v_a14b", "i2v_ttm", "i2v_ti2v_5b") else 5.0,
             "tweak_index": tw_idx,
             "tstrong_index": ts_idx,
             "ttm_union_frame0": bool(s.get("ttm_union_frame0", True)),
@@ -1130,13 +1372,20 @@ def generate_plates(shots_json: Path, out_dir: Path, *, warm_cache: bool = False
             "seed": int(s.get("seed", 42)),
             "gpu_finish": bool(s.get("gpu_finish", True)),
         }
-        if mode == "i2v_a14b":
+        if mode in ("i2v_a14b", "i2v_ti2v_5b"):
             hp = _resolve(s["hero_image"])
             assert hp is not None and hp.is_file()
             job["hero_bytes"] = hp.read_bytes()
             lp = _resolve(s.get("last_image"))
             if lp and lp.is_file():
                 job["last_bytes"] = lp.read_bytes()
+            if mode == "i2v_ti2v_5b":
+                gp = _resolve(s.get("guide_video_mp4"))
+                if gp and gp.is_file():
+                    job["guide_bytes"] = gp.read_bytes()
+                mp = _resolve(s.get("mask_video_mp4"))
+                if mp and mp.is_file():
+                    job["mask_bytes"] = mp.read_bytes()
         elif mode == "i2v_ttm":
             hp = _resolve(s["hero_image"])
             assert hp is not None and hp.is_file()
@@ -1170,7 +1419,10 @@ def generate_plates(shots_json: Path, out_dir: Path, *, warm_cache: bool = False
         return {"status": "CACHE_HIT", "generated": [], "cached": cached}
 
     modes_needed = sorted({str(j["mode"]) for j in pending})
-    res = _dispatch_modal_batch(pending, modes_needed=modes_needed, warm_cache=warm_cache)
+    if str(backend).strip().lower() == "local":
+        res = _run_batch_h100_impl(pending, use_modal_volume=False)
+    else:
+        res = _dispatch_modal_batch(pending, modes_needed=modes_needed, warm_cache=warm_cache)
 
     generated: list[str] = []
     for key, mp4_bytes in res["clips"].items():
@@ -1180,6 +1432,7 @@ def generate_plates(shots_json: Path, out_dir: Path, *, warm_cache: bool = False
     mf_path.write_text(json.dumps(cache, indent=2, sort_keys=True) + "\n", encoding="utf-8")
     return {
         "status": "OK",
+        "backend": "local" if (str(backend).strip().lower() == "local" or modal is None) else "modal",
         "generated": generated,
         "cached": cached,
         "gpu_finished": list(res.get("gpu_finished_keys") or []),
@@ -1189,12 +1442,18 @@ def generate_plates(shots_json: Path, out_dir: Path, *, warm_cache: bool = False
 
 
 def main() -> int:
-    ap = argparse.ArgumentParser(description="Render 1080p@30fps hero cinema plates on Modal H100 (v6.2).")
+    ap = argparse.ArgumentParser(description="Render 1080p@30fps hero cinema plates on Colab/local GPU or Modal H100 (v7.0).")
     ap.add_argument("shots", type=Path, help="Path to shots.json manifest")
     ap.add_argument("--out-dir", type=Path, default=Path("outputs/cinema"))
     ap.add_argument("--warm-cache", action="store_true", help="Pre-download missing HF weights on cheap CPU before H100")
+    ap.add_argument("--local", action="store_true", help="Run directly on local/Colab GPU (T4/L4/A100) without Modal")
     args = ap.parse_args()
-    print(json.dumps(generate_plates(args.shots, args.out_dir, warm_cache=args.warm_cache), indent=2))
+    print(
+        json.dumps(
+            generate_plates(args.shots, args.out_dir, warm_cache=args.warm_cache, backend="local" if args.local else "modal"),
+            indent=2,
+        )
+    )
     return 0
 
 

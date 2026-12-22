@@ -1,20 +1,24 @@
 #!/usr/bin/env python3
-"""Host-Agnostic Blender 4.5 GPU Render Studio (v6.4 — Modal L4 or Google Colab T4/L4 Cycles + Gouache/Ink NPR + 5-Rig Impossible Cameras).
+"""Host-Agnostic Blender 4.5 GPU Render Studio (v7.0 — Modal L4 or Google Colab T4/L4 Cycles + Optical/NPR + CC0 Ecosystem + 5-Rig Impossible Cameras).
 
 Follows Blender Studio production settings (`bpy==4.5.0`):
   - `scene.render.use_persistent_data = True` (keeps BVH + textures in GPU VRAM across chunked frames)
   - `use_adaptive_sampling = True` (`adaptive_threshold = 0.015`, `0.04` for fast 35% draft playblasts)
   - GPU `OPENIMAGEDENOISE` with `RGB_ALBEDO_NORMAL` passes (crisp detail at 32-64 spp, zero waxy blur)
   - `sample_clamp_indirect = 10.0` + OpenColorIO `AgX` (`AgX - Medium High Contrast`)
-  - Hand-Painted Gouache & Ink NPR (`make_gouache_material`, `make_translucent_liquid_material`, Cycles `Freestyle` calligraphic ink + GPU Anisotropic Kuwahara + `optical_caustics` MNEE)
+  - Frontier Optical & NPR Helpers (`make_thin_film_glass_material`, `make_gobo_light`, `add_living_bokeh_particles`,
+    `add_dynamic_paint_water`, `make_gouache_material`, `make_translucent_liquid_material`, `Freestyle` ink + GPU Lens/Glare)
+  - Zero-Key 100% CC0-1.0 Asset Ecosystem (Poly Haven models/HDRIs, AmbientCG 4K/2K PBRs, Smithsonian 3D museum GLBs)
   - 5 Composable Impossible-Camera Rigs (`rig_keyhole_portal`, `rig_pano_360_pan`, `rig_bullet_time_orbit`, `rig_dolly_zoom`, `rig_fpv_spline`)
-  - Dual-backend: runs on Modal L4 (`backend="modal"`) OR locally / Google Colab GPU (`backend="local"` / `--local`, zero Modal dependency!)
+  - Dual-backend: runs on Modal L4 (`backend="modal"`) OR locally / Google Colab GPU (`backend="local"` / `--local`, zero Modal dependency, `--fast-exit` deadlock guard!)
 """
 from __future__ import annotations
 
 import argparse
 import json
+import os
 import subprocess
+import sys
 import tempfile
 import time
 from pathlib import Path
@@ -54,6 +58,7 @@ def build_cycles_gpu_config(
     mode: str = "beauty",
     stylize: str = "none",
     enable_motion_blur: bool = True,
+    optical_finish: bool | None = None,
 ) -> dict[str, Any]:
     """Return deterministic Blender 4.5 Cycles GPU production settings (unit-testable offline)."""
     if mode not in ALLOWED_BLENDER_MODES:
@@ -69,6 +74,7 @@ def build_cycles_gpu_config(
     adaptive_thr = 0.04 if (draft or mode == "ttm_guide") else 0.015
     use_compositor = mode == "beauty" and not draft
     glare_mix = -0.86 if look == "graphic_twilight" else (-0.72 if look == "optical_nocturne" else -0.90)
+    opt_fin = (look == "optical_nocturne") if optical_finish is None else bool(optical_finish)
     return {
         "engine": "CYCLES",
         "device_preference": ["OPTIX", "CUDA", "CPU"],
@@ -94,6 +100,7 @@ def build_cycles_gpu_config(
         "view_transform": "AgX" if mode in ("beauty", "ttm_guide") else "Raw",
         "agx_look": "AgX - Medium High Contrast" if mode in ("beauty", "ttm_guide") else "None",
         "use_compositor": use_compositor,
+        "optical_finish": bool(opt_fin and use_compositor),
         "stylize": sty,
         "glare_mix": glare_mix,
         "mode": mode,
@@ -305,6 +312,171 @@ def fetch_polyhaven_cc0_asset(
             return _dl(url, base / Path(url.split("?")[0]).name)
     except Exception as exc:
         print(f"[polyhaven-cc0] Skipping '{safe_slug}' (offline/unavailable: {exc})", flush=True)
+        return None
+
+
+def fetch_polyhaven_hdri_cc0_asset(
+    slug: str,
+    *,
+    res: str = "2k",
+    cache_dir: Path | str = "/tmp/rcp_cc0_cache",
+    timeout_s: float = 15.0,
+) -> Path | None:
+    """Download a 100% CC0-1.0 Poly Haven .exr/.hdr HDRI (zero API key; returns None offline)."""
+    import urllib.request
+
+    safe_slug = "".join(c for c in str(slug).strip() if c.isalnum() or c in "_-")
+    if not safe_slug:
+        return None
+    base = Path(cache_dir) / "hdris" / f"{safe_slug}_{res}"
+    cached = list(base.glob("*.exr")) + list(base.glob("*.hdr"))
+    if cached:
+        return cached[0]
+
+    headers = {"User-Agent": "reel-cinema-plates/7.0 (https://github.com/SufiSoulLabs/reel-cinema-plates)"}
+    try:
+        req = urllib.request.Request(f"https://api.polyhaven.com/files/{safe_slug}", headers=headers)
+        with urllib.request.urlopen(req, timeout=timeout_s) as resp:
+            meta = json.loads(resp.read().decode("utf-8"))
+        hdri_blk = (meta.get("hdri") or {}).get(res) or (meta.get("hdri") or {}).get("2k") or (meta.get("hdri") or {}).get("1k")
+        if not isinstance(hdri_blk, dict):
+            return None
+        entry = hdri_blk.get("exr") or hdri_blk.get("hdr")
+        if not isinstance(entry, dict) or not entry.get("url"):
+            return None
+        url = str(entry["url"])
+        base.mkdir(parents=True, exist_ok=True)
+        dst = base / Path(url.split("?")[0]).name
+        r = urllib.request.Request(url, headers=headers)
+        with urllib.request.urlopen(r, timeout=timeout_s) as fh:
+            dst.write_bytes(fh.read())
+        return dst
+    except Exception as exc:
+        print(f"[polyhaven-hdri-cc0] Skipping '{safe_slug}' (offline/unavailable: {exc})", flush=True)
+        return None
+
+
+def fetch_ambientcg_cc0_asset(
+    asset_id: str,
+    *,
+    resolution: str = "2K-PNG",
+    cache_dir: Path | str = "/tmp/rcp_cc0_cache",
+    timeout_s: float = 20.0,
+) -> dict[str, Path] | None:
+    """Download a 100% CC0-1.0 AmbientCG 2K/4K PBR material ZIP and return map paths (`Color`, `Roughness`, `NormalGL`, `Displacement`).
+
+    Zero API key required; gracefully returns `None` when offline or invalid.
+    """
+    import urllib.parse
+    import urllib.request
+    import zipfile
+
+    safe_id = "".join(c for c in str(asset_id).strip() if c.isalnum() or c in "_-")
+    if not safe_id:
+        return None
+    safe_res = "".join(c for c in str(resolution).strip() if c.isalnum() or c in "_-") or "2K-PNG"
+    base = Path(cache_dir) / "ambientcg" / f"{safe_id}_{safe_res}"
+
+    def _collect_maps(folder: Path) -> dict[str, Path]:
+        found: dict[str, Path] = {}
+        for img in sorted(list(folder.glob("*.png")) + list(folder.glob("*.jpg"))):
+            stem = img.stem.lower()
+            if "_color" in stem:
+                found.setdefault("Color", img)
+            elif "_roughness" in stem:
+                found.setdefault("Roughness", img)
+            elif "_normalgl" in stem:
+                found.setdefault("NormalGL", img)
+            elif "_displacement" in stem:
+                found.setdefault("Displacement", img)
+            elif "_metalness" in stem:
+                found.setdefault("Metalness", img)
+        return found
+
+    if base.is_dir():
+        cached = _collect_maps(base)
+        if cached:
+            return cached
+
+    headers = {"User-Agent": "reel-cinema-plates/7.0 (https://github.com/SufiSoulLabs/reel-cinema-plates)"}
+    try:
+        q = urllib.parse.urlencode({"id": safe_id, "include": "downloadData"})
+        req = urllib.request.Request(f"https://ambientcg.com/api/v2/full_json?{q}", headers=headers)
+        with urllib.request.urlopen(req, timeout=timeout_s) as resp:
+            meta = json.loads(resp.read().decode("utf-8"))
+        assets = meta.get("foundAssets") or []
+        if not assets:
+            return None
+        dls = (((assets[0].get("downloadFolders") or {}).get("default") or {}).get("downloadFiletypeCategories") or {}).get("zip", {}).get("downloads") or []
+        dl_url = None
+        for d in dls:
+            if str(d.get("attribute") or "").upper() == safe_res.upper() and d.get("fullDownloadPath"):
+                dl_url = str(d["fullDownloadPath"])
+                break
+        if not dl_url:
+            for d in dls:
+                if d.get("fullDownloadPath"):
+                    dl_url = str(d["fullDownloadPath"])
+                    break
+        if not dl_url:
+            return None
+        base.mkdir(parents=True, exist_ok=True)
+        zp = base / f"{safe_id}_{safe_res}.zip"
+        r = urllib.request.Request(dl_url, headers=headers)
+        with urllib.request.urlopen(r, timeout=timeout_s) as fh:
+            zp.write_bytes(fh.read())
+        with zipfile.ZipFile(zp) as zf:
+            for name in zf.namelist():
+                if name.lower().endswith((".png", ".jpg")) and not Path(name).name.startswith("."):
+                    (base / Path(name).name).write_bytes(zf.read(name))
+        zp.unlink(missing_ok=True)
+        maps = _collect_maps(base)
+        return maps or None
+    except Exception as exc:
+        print(f"[ambientcg-cc0] Skipping '{safe_id}' (offline/unavailable: {exc})", flush=True)
+        return None
+
+
+def fetch_smithsonian_cc0_asset(
+    glb_url_or_id: str,
+    *,
+    cache_dir: Path | str = "/tmp/rcp_cc0_cache",
+    timeout_s: float = 25.0,
+) -> Path | None:
+    """Download a 100% CC0-1.0 Smithsonian 3D Open Access `.glb` museum photogrammetry scan (returns None offline)."""
+    import hashlib
+    import urllib.request
+
+    raw = str(glb_url_or_id or "").strip()
+    if not raw:
+        return None
+    if raw.startswith(("http://", "https://")):
+        url = raw
+        slug = Path(raw.split("?")[0]).stem or hashlib.sha256(raw.encode("utf-8")).hexdigest()[:12]
+    else:
+        safe_id = "".join(c for c in raw if c.isalnum() or c in "_-:")
+        if not safe_id:
+            return None
+        url = f"https://3d-api.si.edu/content/document/3d_package:{safe_id}/resources/{safe_id}-150k-2048_std.glb"
+        slug = safe_id.replace(":", "_")
+
+    base = Path(cache_dir) / "smithsonian"
+    dst = base / f"{slug}.glb"
+    if dst.is_file() and dst.stat().st_size > 256:
+        return dst
+
+    headers = {"User-Agent": "reel-cinema-plates/7.0 (https://github.com/SufiSoulLabs/reel-cinema-plates)"}
+    try:
+        req = urllib.request.Request(url, headers=headers)
+        with urllib.request.urlopen(req, timeout=timeout_s) as fh:
+            data = fh.read()
+        if len(data) < 256:
+            return None
+        base.mkdir(parents=True, exist_ok=True)
+        dst.write_bytes(data)
+        return dst
+    except Exception as exc:
+        print(f"[smithsonian-cc0] Skipping '{raw}' (offline/unavailable: {exc})", flush=True)
         return None
 
 
@@ -907,15 +1079,453 @@ def _make_rcp_blender_helpers(bpy_mod: Any, *, work_dir: Path | None = None) -> 
             print(f"[blender-npr] Freestyle ink unavailable ({exc}); using Sobel depth+normal fallback", flush=True)
             return False
 
+    def fetch_polyhaven_hdri_cc0(
+        slug: str,
+        *,
+        res: str = "2k",
+        strength: float = 1.0,
+        shadow_tint: tuple[float, float, float] | None = None,
+        shadow_strength: float = 0.25,
+        rotation_z_deg: float = 0.0,
+    ) -> Any:
+        """Load a 100% CC0 Poly Haven HDRI into the Cycles World with optional Is Camera Ray backdrop split."""
+        import math
+
+        hp = fetch_polyhaven_hdri_cc0_asset(slug, res=res)
+        if hp is None:
+            return None
+        sc = bpy_mod.context.scene
+        wld = sc.world or bpy_mod.data.worlds.new(f"HDRI_{slug}")
+        sc.world = wld
+        wld.use_nodes = True
+        nt = wld.node_tree
+        nt.nodes.clear()
+        out = nt.nodes.new("ShaderNodeOutputWorld")
+        tc = nt.nodes.new("ShaderNodeTexCoord")
+        mp = nt.nodes.new("ShaderNodeMapping")
+        mp.inputs["Rotation"].default_value = (0.0, 0.0, math.radians(float(rotation_z_deg)))
+        env = nt.nodes.new("ShaderNodeTexEnvironment")
+        env.image = bpy_mod.data.images.load(str(hp), check_existing=True)
+        bg = nt.nodes.new("ShaderNodeBackground")
+        bg.inputs["Strength"].default_value = float(strength)
+        nt.links.new(tc.outputs["Generated"], mp.inputs["Vector"])
+        nt.links.new(mp.outputs["Vector"], env.inputs["Vector"])
+        nt.links.new(env.outputs["Color"], bg.inputs["Color"])
+        if shadow_tint is not None:
+            lp = nt.nodes.new("ShaderNodeLightPath")
+            bg_cam = nt.nodes.new("ShaderNodeBackground")
+            bg_cam.inputs["Color"].default_value = (float(shadow_tint[0]), float(shadow_tint[1]), float(shadow_tint[2]), 1.0)
+            bg_cam.inputs["Strength"].default_value = float(shadow_strength)
+            mix_w = nt.nodes.new("ShaderNodeMixShader")
+            nt.links.new(lp.outputs["Is Camera Ray"], mix_w.inputs["Fac"])
+            nt.links.new(bg.outputs["Background"], mix_w.inputs[1])
+            nt.links.new(bg_cam.outputs["Background"], mix_w.inputs[2])
+            nt.links.new(mix_w.outputs["Shader"], out.inputs["Surface"])
+        else:
+            nt.links.new(bg.outputs["Background"], out.inputs["Surface"])
+        return wld
+
+    def fetch_ambientcg_cc0(
+        asset_id: str,
+        *,
+        resolution: str = "2K-PNG",
+        name: str | None = None,
+        scale: float = 2.0,
+        normal_strength: float = 0.65,
+        displacement_scale: float = 0.03,
+    ) -> Any:
+        """Download a 100% CC0 AmbientCG PBR material and wire a Cycles Principled BSDF (Box/Triplanar mapped)."""
+        maps = fetch_ambientcg_cc0_asset(asset_id, resolution=resolution)
+        if not maps:
+            return None
+        mat = bpy_mod.data.materials.new(name or f"ACG_{asset_id}")
+        mat.use_nodes = True
+        nt = mat.node_tree
+        nt.nodes.clear()
+        out = nt.nodes.new("ShaderNodeOutputMaterial")
+        bsdf = nt.nodes.new("ShaderNodeBsdfPrincipled")
+        nt.links.new(bsdf.outputs["BSDF"], out.inputs["Surface"])
+
+        tc = nt.nodes.new("ShaderNodeTexCoord")
+        mp = nt.nodes.new("ShaderNodeMapping")
+        mp.inputs["Scale"].default_value = (float(scale), float(scale), float(scale))
+        nt.links.new(tc.outputs["Object"], mp.inputs["Vector"])
+
+        def _img_node(path: Path, non_color: bool = False) -> Any:
+            tn = nt.nodes.new("ShaderNodeTexImage")
+            im = bpy_mod.data.images.load(str(path), check_existing=True)
+            if non_color:
+                im.colorspace_settings.name = "Non-Color"
+            tn.image = im
+            tn.projection = "BOX"
+            tn.projection_blend = 0.25
+            nt.links.new(mp.outputs["Vector"], tn.inputs["Vector"])
+            return tn
+
+        if "Color" in maps:
+            nt.links.new(_img_node(maps["Color"], False).outputs["Color"], bsdf.inputs["Base Color"])
+        if "Roughness" in maps:
+            nt.links.new(_img_node(maps["Roughness"], True).outputs["Color"], bsdf.inputs["Roughness"])
+        if "Metalness" in maps:
+            nt.links.new(_img_node(maps["Metalness"], True).outputs["Color"], bsdf.inputs["Metallic"])
+        if "NormalGL" in maps:
+            nrm = nt.nodes.new("ShaderNodeNormalMap")
+            nrm.inputs["Strength"].default_value = float(normal_strength)
+            nt.links.new(_img_node(maps["NormalGL"], True).outputs["Color"], nrm.inputs["Color"])
+            nt.links.new(nrm.outputs["Normal"], bsdf.inputs["Normal"])
+        if "Displacement" in maps and displacement_scale > 1e-4:
+            disp = nt.nodes.new("ShaderNodeDisplacement")
+            disp.inputs["Scale"].default_value = float(displacement_scale)
+            nt.links.new(_img_node(maps["Displacement"], True).outputs["Color"], disp.inputs["Height"])
+            nt.links.new(disp.outputs["Displacement"], out.inputs["Displacement"])
+        return mat
+
+    def fetch_smithsonian_cc0(
+        glb_url_or_id: str,
+        *,
+        location: tuple[float, float, float] = (0.0, 0.0, 0.0),
+        target_height: float | None = 1.0,
+        rotation_deg: tuple[float, float, float] = (0.0, 0.0, 0.0),
+    ) -> list[Any]:
+        """Download & import a 100% CC0-1.0 Smithsonian 3D museum photogrammetry `.glb` normalized to `target_height`."""
+        import math
+        from mathutils import Vector
+
+        p = fetch_smithsonian_cc0_asset(glb_url_or_id)
+        if p is None:
+            return []
+        before = set(bpy_mod.data.objects)
+        try:
+            bpy_mod.ops.import_scene.gltf(filepath=str(p))
+        except Exception as exc:
+            print(f"[smithsonian-cc0] glTF import failed for '{glb_url_or_id}': {exc}", flush=True)
+            return []
+        imported = [o for o in bpy_mod.data.objects if o not in before]
+        meshes = [o for o in imported if o.type == "MESH"]
+        if not meshes:
+            return imported
+        root = bpy_mod.data.objects.new(f"SI_{p.stem[:24]}", None)
+        bpy_mod.context.scene.collection.objects.link(root)
+        xs, ys, zs = [], [], []
+        for m in meshes:
+            for corner in m.bound_box:
+                wc = m.matrix_world @ Vector(corner)
+                xs.append(wc.x)
+                ys.append(wc.y)
+                zs.append(wc.z)
+        cx, cy, min_z = 0.5 * (min(xs) + max(xs)), 0.5 * (min(ys) + max(ys)), min(zs)
+        h_cur = max(1e-4, max(zs) - min_z)
+        scale_f = (float(target_height) / h_cur) if target_height else 1.0
+        for o in imported:
+            if o.parent is None:
+                o.parent = root
+                o.location = (o.location.x - cx, o.location.y - cy, o.location.z - min_z)
+        root.scale = (scale_f, scale_f, scale_f)
+        root.location = tuple(float(v) for v in location[:3])
+        root.rotation_euler = tuple(math.radians(float(d)) for d in rotation_deg[:3])
+        return [root] + meshes
+
+    def make_thin_film_glass_material(
+        name: str,
+        base_tint: tuple[float, float, float] = (0.82, 0.96, 1.0),
+        *,
+        film_thickness_nm: float = 420.0,
+        film_ior: float = 1.45,
+        ior: float = 1.48,
+        roughness: float = 0.05,
+        dispersion: float = 0.025,
+        emission_tint: tuple[float, float, float] | None = None,
+        emission_strength: float = 0.0,
+    ) -> Any:
+        """Build a Blender 4.5 Thin-Film Iridescent + optional 3-channel RGB Spectral Dispersion glass shader."""
+        mat = bpy_mod.data.materials.new(name)
+        mat.use_nodes = True
+        nt = mat.node_tree
+        nt.nodes.clear()
+        out = nt.nodes.new("ShaderNodeOutputMaterial")
+
+        r, g, b = (float(c) for c in base_tint[:3])
+        bsdf = nt.nodes.new("ShaderNodeBsdfPrincipled")
+        bsdf.inputs["Base Color"].default_value = (r, g, b, 1.0)
+        bsdf.inputs["Roughness"].default_value = float(max(0.0, roughness))
+        bsdf.inputs["IOR"].default_value = float(ior)
+        if "Transmission Weight" in bsdf.inputs:
+            bsdf.inputs["Transmission Weight"].default_value = 0.94
+        if "Coat Weight" in bsdf.inputs:
+            bsdf.inputs["Coat Weight"].default_value = 0.35
+        if "Thin Film Thickness" in bsdf.inputs:
+            bsdf.inputs["Thin Film Thickness"].default_value = float(max(0.0, film_thickness_nm))
+        if "Thin Film IOR" in bsdf.inputs:
+            bsdf.inputs["Thin Film IOR"].default_value = float(film_ior)
+
+        surf_out = bsdf.outputs["BSDF"]
+        if dispersion > 1e-4:
+            # 3-channel RGB Spectral Dispersion prism glass blended gently with Thin-Film Principled BSDF
+            g_r = nt.nodes.new("ShaderNodeBsdfGlass")
+            g_r.inputs["Color"].default_value = (r, 0.0, 0.0, 1.0)
+            g_r.inputs["Roughness"].default_value = float(roughness)
+            g_r.inputs["IOR"].default_value = float(ior - dispersion)
+
+            g_g = nt.nodes.new("ShaderNodeBsdfGlass")
+            g_g.inputs["Color"].default_value = (0.0, g, 0.0, 1.0)
+            g_g.inputs["Roughness"].default_value = float(roughness)
+            g_g.inputs["IOR"].default_value = float(ior)
+
+            g_b = nt.nodes.new("ShaderNodeBsdfGlass")
+            g_b.inputs["Color"].default_value = (0.0, 0.0, b, 1.0)
+            g_b.inputs["Roughness"].default_value = float(roughness)
+            g_b.inputs["IOR"].default_value = float(ior + dispersion)
+
+            add_rg = nt.nodes.new("ShaderNodeAddShader")
+            nt.links.new(g_r.outputs["BSDF"], add_rg.inputs[0])
+            nt.links.new(g_g.outputs["BSDF"], add_rg.inputs[1])
+            add_rgb = nt.nodes.new("ShaderNodeAddShader")
+            nt.links.new(add_rg.outputs["Shader"], add_rgb.inputs[0])
+            nt.links.new(g_b.outputs["BSDF"], add_rgb.inputs[1])
+
+            mix_d = nt.nodes.new("ShaderNodeMixShader")
+            mix_d.inputs["Fac"].default_value = 0.42
+            nt.links.new(surf_out, mix_d.inputs[1])
+            nt.links.new(add_rgb.outputs["Shader"], mix_d.inputs[2])
+            surf_out = mix_d.outputs["Shader"]
+
+        if emission_strength > 1e-4:
+            er, eg, eb = (float(c) for c in (emission_tint or base_tint)[:3])
+            em = nt.nodes.new("ShaderNodeEmission")
+            em.inputs["Color"].default_value = (er, eg, eb, 1.0)
+            em.inputs["Strength"].default_value = float(emission_strength)
+            add_e = nt.nodes.new("ShaderNodeAddShader")
+            nt.links.new(surf_out, add_e.inputs[0])
+            nt.links.new(em.outputs["Emission"], add_e.inputs[1])
+            surf_out = add_e.outputs["Shader"]
+
+        nt.links.new(surf_out, out.inputs["Surface"])
+        return mat
+
+    def make_gobo_light(
+        name: str,
+        *,
+        pattern: str = "water_caustics",
+        location: tuple[float, float, float] = (0.0, -2.2, 3.2),
+        target: tuple[float, float, float] = (0.0, 0.0, 0.0),
+        energy: float = 650.0,
+        color: tuple[float, float, float] = (0.55, 0.94, 1.0),
+        spot_size_deg: float = 48.0,
+        spot_blend: float = 0.35,
+        scale: float = 4.5,
+        animate_speed: float = 0.4,
+        num_frames: int = 90,
+    ) -> Any:
+        """Create a Cycles SPOT lamp projecting animated optical gobos (`water_caustics`, `rose_window`, `lattice_lace`)."""
+        import math
+        from mathutils import Vector
+
+        sc = bpy_mod.context.scene
+        ldata = bpy_mod.data.lights.new(name, type="SPOT")
+        ldata.energy = float(energy)
+        ldata.color = tuple(float(c) for c in color[:3])
+        ldata.spot_size = math.radians(float(spot_size_deg))
+        ldata.spot_blend = float(spot_blend)
+        ldata.shadow_soft_size = 0.04  # crisp optical projection!
+        ldata.use_nodes = True
+
+        nt = ldata.node_tree
+        nt.nodes.clear()
+        out = nt.nodes.new("ShaderNodeOutputLight")
+        em = nt.nodes.new("ShaderNodeEmission")
+        em.inputs["Strength"].default_value = 1.0
+        nt.links.new(em.outputs["Emission"], out.inputs["Surface"])
+
+        geom = nt.nodes.new("ShaderNodeNewGeometry")
+        mp = nt.nodes.new("ShaderNodeMapping")
+        mp.inputs["Scale"].default_value = (float(scale), float(scale), float(scale))
+        nt.links.new(geom.outputs["Normal"], mp.inputs["Vector"])
+
+        pat = str(pattern or "water_caustics").strip().lower()
+        ramp = nt.nodes.new("ShaderNodeValToRGB")
+        r, g, b = (float(c) for c in color[:3])
+        ramp.color_ramp.elements[0].position = 0.08
+        ramp.color_ramp.elements[0].color = (r * 0.04, g * 0.04, b * 0.05, 1.0)
+        ramp.color_ramp.elements[1].position = 0.72
+        ramp.color_ramp.elements[1].color = (r, g, b, 1.0)
+
+        if pat == "lattice_lace":
+            tex = nt.nodes.new("ShaderNodeTexWave")
+            tex.wave_type = "RINGS"
+            tex.rings_direction = "SPHERICAL"
+            tex.inputs["Scale"].default_value = float(scale) * 1.4
+            tex.inputs["Distortion"].default_value = 1.6
+            nt.links.new(mp.outputs["Vector"], tex.inputs["Vector"])
+            nt.links.new(tex.outputs["Fac"], ramp.inputs["Fac"])
+        elif pat == "rose_window":
+            vor = nt.nodes.new("ShaderNodeTexVoronoi")
+            vor.feature = "DISTANCE_TO_EDGE"
+            vor.inputs["Scale"].default_value = float(scale) * 1.6
+            nt.links.new(mp.outputs["Vector"], vor.inputs["Vector"])
+            nt.links.new(vor.outputs["Distance"], ramp.inputs["Fac"])
+        else:  # water_caustics
+            vor = nt.nodes.new("ShaderNodeTexVoronoi")
+            vor.voronoi_dimensions = "4D"
+            vor.feature = "DISTANCE_TO_EDGE"
+            vor.inputs["Scale"].default_value = float(scale)
+            vor.inputs["W"].default_value = 0.0
+            nt.links.new(mp.outputs["Vector"], vor.inputs["Vector"])
+            # Invert so crisp bright caustic filaments shine on dark water backdrop
+            inv = nt.nodes.new("ShaderNodeMath")
+            inv.operation = "SUBTRACT"
+            inv.inputs[0].default_value = 1.0
+            nt.links.new(vor.outputs["Distance"], inv.inputs[1])
+            pw = nt.nodes.new("ShaderNodeMath")
+            pw.operation = "POWER"
+            pw.inputs[1].default_value = 3.2
+            nt.links.new(inv.outputs["Value"], pw.inputs[0])
+            nt.links.new(pw.outputs["Value"], ramp.inputs["Fac"])
+            if animate_speed > 1e-4:
+                vor.inputs["W"].default_value = 0.0
+                vor.inputs["W"].keyframe_insert(data_path="default_value", frame=1)
+                vor.inputs["W"].default_value = float(animate_speed) * max(1.0, float(num_frames) / 30.0)
+                vor.inputs["W"].keyframe_insert(data_path="default_value", frame=max(2, int(num_frames)))
+
+        nt.links.new(ramp.outputs["Color"], em.inputs["Color"])
+
+        if animate_speed > 1e-4 and pat != "water_caustics":
+            mp.inputs["Location"].default_value = (0.0, 0.0, 0.0)
+            mp.inputs["Location"].keyframe_insert(data_path="default_value", frame=1)
+            mp.inputs["Location"].default_value = (float(animate_speed), float(animate_speed) * 0.5, 0.0)
+            mp.inputs["Location"].keyframe_insert(data_path="default_value", frame=max(2, int(num_frames)))
+
+        lobj = bpy_mod.data.objects.new(name, ldata)
+        sc.collection.objects.link(lobj)
+        loc = Vector(location)
+        tgt = Vector(target)
+        lobj.location = loc
+        direction = tgt - loc
+        if direction.length > 1e-6:
+            lobj.rotation_euler = direction.to_track_quat("-Z", "Y").to_euler("XYZ")
+        return lobj
+
+    def add_living_bokeh_particles(
+        count: int = 180,
+        *,
+        bounds: tuple[tuple[float, float], tuple[float, float], tuple[float, float]] = ((-3.0, 3.0), (-2.5, 4.0), (-1.5, 3.5)),
+        tint: tuple[float, float, float] = (0.65, 0.96, 1.0),
+        drift_velocity: tuple[float, float, float] = (0.0, 0.0, 0.35),
+        size_range: tuple[float, float] = (0.008, 0.032),
+        emission_strength: float = 2.5,
+        num_frames: int = 90,
+        seed: int = 42,
+    ) -> list[Any]:
+        """Scatter lightweight instanced luminous/translucent foreground & midground motes for 4-Layer Living Depth."""
+        import random
+
+        rng = random.Random(int(seed))
+        sc = bpy_mod.context.scene
+        mat = bpy_mod.data.materials.new(f"LivingBokeh_{seed}")
+        mat.use_nodes = True
+        nt = mat.node_tree
+        nt.nodes.clear()
+        out = nt.nodes.new("ShaderNodeOutputMaterial")
+        tr = nt.nodes.new("ShaderNodeBsdfTransparent")
+        em = nt.nodes.new("ShaderNodeEmission")
+        em.inputs["Color"].default_value = (float(tint[0]), float(tint[1]), float(tint[2]), 1.0)
+        em.inputs["Strength"].default_value = float(emission_strength)
+        lw = nt.nodes.new("ShaderNodeLayerWeight")
+        lw.inputs["Blend"].default_value = 0.45
+        mix_s = nt.nodes.new("ShaderNodeMixShader")
+        nt.links.new(lw.outputs["Facing"], mix_s.inputs["Fac"])
+        nt.links.new(em.outputs["Emission"], mix_s.inputs[1])
+        nt.links.new(tr.outputs["BSDF"], mix_s.inputs[2])
+        nt.links.new(mix_s.outputs["Shader"], out.inputs["Surface"])
+
+        bpy_mod.ops.mesh.primitive_ico_sphere_add(subdivisions=1, radius=1.0, location=(0.0, 0.0, 0.0))
+        proto = bpy_mod.context.active_object
+        proto_mesh = proto.data
+        proto_mesh.materials.append(mat)
+        sc.collection.objects.unlink(proto)
+
+        col = bpy_mod.data.collections.new(f"LivingBokehCol_{seed}")
+        sc.collection.children.link(col)
+        created: list[Any] = []
+        nf = max(2, int(num_frames))
+        dur_s = nf / 30.0
+        for i in range(max(1, int(count))):
+            obj = bpy_mod.data.objects.new(f"BokehMote_{i:03d}", proto_mesh)
+            col.objects.link(obj)
+            x0 = rng.uniform(bounds[0][0], bounds[0][1])
+            y0 = rng.uniform(bounds[1][0], bounds[1][1])
+            z0 = rng.uniform(bounds[2][0], bounds[2][1])
+            sz = rng.uniform(size_range[0], size_range[1])
+            obj.scale = (sz, sz, sz)
+            obj.location = (x0, y0, z0)
+            obj.keyframe_insert(data_path="location", frame=1)
+            jx = rng.uniform(-0.18, 0.18)
+            jy = rng.uniform(-0.12, 0.12)
+            jz = rng.uniform(0.65, 1.35)
+            obj.location = (
+                x0 + drift_velocity[0] * dur_s + jx,
+                y0 + drift_velocity[1] * dur_s + jy,
+                z0 + drift_velocity[2] * dur_s * jz,
+            )
+            obj.keyframe_insert(data_path="location", frame=nf)
+            created.append(obj)
+        return created
+
+    def add_dynamic_paint_water(
+        plane_obj: Any,
+        brush_objs: list[Any],
+        *,
+        substeps: int = 2,
+        damping: float = 0.04,
+        speed: float = 1.0,
+        timescale: float = 1.0,
+    ) -> dict[str, Any]:
+        """Configure physical Dynamic Paint WAVES water ripples on `plane_obj` driven by `brush_objs`."""
+        dp_c = plane_obj.modifiers.new(name="DynamicPaintWater", type="DYNAMIC_PAINT")
+        dp_c.ui_type = "CANVAS"
+        try:
+            bpy_mod.context.view_layer.objects.active = plane_obj
+            bpy_mod.ops.dpaint.type_toggle(type="CANVAS")
+        except Exception:
+            pass
+        surf = None
+        if getattr(dp_c, "canvas_settings", None) and dp_c.canvas_settings.canvas_surfaces:
+            surf = dp_c.canvas_settings.canvas_surfaces[0]
+            surf.surface_type = "WAVE"
+            surf.wave_damping = float(damping)
+            surf.wave_speed = float(speed)
+            surf.wave_timescale = float(timescale)
+            surf.frame_substeps = int(substeps)
+
+        brushes: list[Any] = []
+        for bi, bobj in enumerate(brush_objs):
+            if bobj is None:
+                continue
+            dp_b = bobj.modifiers.new(name=f"DynamicPaintBrush_{bi}", type="DYNAMIC_PAINT")
+            dp_b.ui_type = "BRUSH"
+            try:
+                bpy_mod.context.view_layer.objects.active = bobj
+                bpy_mod.ops.dpaint.type_toggle(type="BRUSH")
+            except Exception:
+                pass
+            brushes.append(dp_b)
+        return {"canvas": dp_c, "surface": surf, "brushes": brushes}
+
     return {
         "link_light": link_light,
         "enable_caustics": enable_caustics,
         "mark_ttm_mask": mark_ttm_mask,
         "make_gouache_material": make_gouache_material,
         "make_translucent_liquid_material": make_translucent_liquid_material,
+        "make_thin_film_glass_material": make_thin_film_glass_material,
+        "make_gobo_light": make_gobo_light,
+        "add_living_bokeh_particles": add_living_bokeh_particles,
+        "add_dynamic_paint_water": add_dynamic_paint_water,
         "make_painted_sky_world": make_painted_sky_world,
         "setup_graphic_light_rig": setup_graphic_light_rig,
         "fetch_polyhaven_cc0": fetch_polyhaven_cc0,
+        "fetch_polyhaven_hdri_cc0": fetch_polyhaven_hdri_cc0,
+        "fetch_ambientcg_cc0": fetch_ambientcg_cc0,
+        "fetch_smithsonian_cc0": fetch_smithsonian_cc0,
         "apply_painterly_reskin": apply_painterly_reskin,
         "configure_freestyle_ink": configure_freestyle_ink,
         "rig_keyhole_portal": rig_keyhole_portal,
@@ -1240,15 +1850,42 @@ def _apply_cycles_config_in_bpy(bpy_mod: Any, cfg: dict[str, Any]) -> str:
             except Exception as exc:
                 print(f"[blender-npr] graphic_ink Sobel skipped gracefully ({exc})", flush=True)
 
+        if cfg.get("optical_finish"):
+            try:
+                ld = nt.nodes.new("CompositorNodeLensdist")
+                ld.use_fit = True
+                ld.inputs["Distort"].default_value = 0.0
+                ld.inputs["Dispersion"].default_value = 0.004
+                nt.links.new(cur_out, ld.inputs["Image"])
+                cur_out = ld.outputs["Image"]
+            except Exception as exc:
+                print(f"[blender-opt] LensDist skipped gracefully ({exc})", flush=True)
+
         gl = nt.nodes.new("CompositorNodeGlare")
         gl.glare_type = "FOG_GLOW"
         gl.quality = "MEDIUM"
         gl.threshold = 1.15
         gl.size = 6
         gl.mix = float(cfg.get("glare_mix", -0.86))
-        comp = nt.nodes.new("CompositorNodeComposite")
         nt.links.new(cur_out, gl.inputs["Image"])
-        nt.links.new(gl.outputs["Image"], comp.inputs["Image"])
+        cur_out = gl.outputs["Image"]
+
+        if cfg.get("optical_finish"):
+            try:
+                st_gl = nt.nodes.new("CompositorNodeGlare")
+                st_gl.glare_type = "STREAKS"
+                st_gl.quality = "MEDIUM"
+                st_gl.streaks = 4
+                st_gl.threshold = 1.85
+                st_gl.fade = 0.88
+                st_gl.mix = -0.92
+                nt.links.new(cur_out, st_gl.inputs["Image"])
+                cur_out = st_gl.outputs["Image"]
+            except Exception as exc:
+                print(f"[blender-opt] Highlight streaks skipped gracefully ({exc})", flush=True)
+
+        comp = nt.nodes.new("CompositorNodeComposite")
+        nt.links.new(cur_out, comp.inputs["Image"])
 
     return active_backend
 
@@ -1417,7 +2054,7 @@ def _blender_beat_sha256(
         "fps": int(fps),
         "cfg": cfg,
         "assets": {k: hashlib.sha256(v).hexdigest()[:16] for k, v in sorted(assets.items())},
-        "worker_ver": "v6.5",
+        "worker_ver": "v7.0",
     }
     return hashlib.sha256(json.dumps(payload, sort_keys=True).encode("utf-8")).hexdigest()
 
@@ -1551,13 +2188,15 @@ def render_blender_beat(
 
 
 def main() -> int:
-    ap = argparse.ArgumentParser(description="Render a Blender 4.5 beat on Modal L4 or local/Colab GPU (v6.4).")
+    ap = argparse.ArgumentParser(description="Render a Blender 4.5 beat on Modal L4 or local/Colab GPU (v7.0).")
     ap.add_argument("script", type=Path)
     ap.add_argument("--out-dir", type=Path, required=True)
     ap.add_argument("--out-mp4", type=Path, default=None)
     ap.add_argument("--out-mask-mp4", type=Path, default=None)
     ap.add_argument("--frames", type=int, default=75)
     ap.add_argument("--fps", type=int, default=30)
+    ap.add_argument("--width", type=int, default=1080)
+    ap.add_argument("--height", type=int, default=1920)
     ap.add_argument("--frame-list", type=str, default=None, help="Comma-separated 1-based frames (e.g. '1,24,48')")
     ap.add_argument("--samples", type=int, default=48)
     ap.add_argument("--chunk-size", type=int, default=24)
@@ -1566,6 +2205,12 @@ def main() -> int:
     ap.add_argument("--stylize", choices=["none", "painterly", "graphic_ink", "optical_caustics"], default="graphic_ink")
     ap.add_argument("--draft", action="store_true")
     ap.add_argument("--local", action="store_true", help="Render directly on local/Colab GPU without Modal")
+    ap.add_argument(
+        "--fast-exit",
+        action=argparse.BooleanOptionalAction,
+        default=None,
+        help="Use os._exit(0) after flushing output to avoid bpy==4.5.0 Linux wheel atexit deadlock (auto-on with --local)",
+    )
     args = ap.parse_args()
     fl = [int(x.strip()) for x in args.frame_list.split(",") if x.strip()] if args.frame_list else None
     res = render_blender_beat(
@@ -1573,6 +2218,8 @@ def main() -> int:
         args.out_dir,
         num_frames=args.frames,
         fps=args.fps,
+        width=args.width,
+        height=args.height,
         samples=args.samples,
         chunk_size=args.chunk_size,
         look=args.look,
@@ -1584,7 +2231,12 @@ def main() -> int:
         out_mask_mp4=args.out_mask_mp4,
         backend="local" if args.local else "modal",
     )
-    print(json.dumps(res, indent=2))
+    print(json.dumps(res, indent=2), flush=True)
+    use_fast_exit = args.local if args.fast_exit is None else bool(args.fast_exit)
+    if use_fast_exit:
+        sys.stdout.flush()
+        sys.stderr.flush()
+        os._exit(0)
     return 0
 
 

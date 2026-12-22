@@ -1,98 +1,112 @@
 #!/usr/bin/env python3
-"""Standalone Cinema Soundstage (v5.0 — 100% Commercial-Clean MIT + Apache-2.0 + Local $0.00 EBU R128 Mixer):
-  1. Custom 48kHz Studio Film Score via `ACE-Music/ACE-Step-1.5` (MIT weights & code) on Modal L40S (~2s, <$0.01)
-  2. Custom 48kHz Diegetic Foley & Ambience via `OpenMOSS-Team/MOSS-SoundEffect-v2.0` (Apache-2.0 DiT + Flow Matching)
-     on Modal L40S (batched in one container load, SHA-256 WAV cached, ~$0.01/cue)
+"""Host-Agnostic Cinema Soundstage (v7.0 — 100% Commercial-Clean MIT + Apache-2.0 on Colab T4/L4/A100 OR Modal L40S + Local $0.00 EBU R128 Mixer):
+  1. Custom 48kHz Studio Film Score via `ACE-Music/ACE-Step-1.5` (MIT weights & code, <4 GB VRAM — runs on Colab T4 or Modal L40S!)
+  2. Custom 48kHz Diegetic Foley & Ambience via `OpenMOSS-Team/MOSS-SoundEffect-v2.0` (Apache-2.0 1.3B DiT, ~7 GB VRAM — runs on Colab T4 or Modal L40S!)
   3. Local $0.00 EBU R128 Cinema Mix (`-14.0 LUFS`, `-1.2 dBTP`) blending sequential J/L-cut beds,
      timestamped stereo-panned `sfx_cues`, and film score cleanly.
 """
 from __future__ import annotations
 
 import argparse
+import gc
 import json
+import os
 import subprocess
+import sys
 import tempfile
 import time
 from pathlib import Path
 from typing import Any
 
-import modal
+try:
+    import modal  # type: ignore
+except ImportError:
+    modal = None  # Allows running soundstage.py directly on Google Colab T4/L4/A100 or local GPU without Modal installed
 
 APP_NAME = "reel-cinema-soundstage"
-ACESTEP_CACHE_VOL = modal.Volume.from_name("ACE-Step-v15-model-cache", create_if_missing=True)
 
-app = modal.App(APP_NAME)
+if modal is not None:
+    ACESTEP_CACHE_VOL = modal.Volume.from_name("ACE-Step-v15-model-cache", create_if_missing=True)
+    app = modal.App(APP_NAME)
 
-# Official Modal container recipe for MIT ACE-Music/ACE-Step-1.5 (48kHz original cinema score in <2s!)
-acestep_image = (
-    modal.Image.from_registry("nvidia/cuda:13.0.0-cudnn-devel-ubuntu22.04", add_python="3.12")
-    .apt_install("git", "ffmpeg")
-    .run_commands("git clone --branch v0.1.6 --depth 1 https://github.com/ace-step/ACE-Step-1.5.git /opt/ace-step")
-    .uv_pip_install("/opt/ace-step", "hf_transfer==0.1.9", "torchcodec==0.10.0", "torch~=2.10.0")
-    .env({"ACESTEP_PROJECT_ROOT": "/opt/ace-step", "HF_HUB_ENABLE_HF_TRANSFER": "1", "PYTHONUNBUFFERED": "1"})
-    .entrypoint([])
-)
-
-# Isolated Modal container for Apache-2.0 OpenMOSS-Team/MOSS-SoundEffect-v2.0 (48kHz broadcast Foley & ambience)
-moss_sfx_image = (
-    modal.Image.debian_slim(python_version="3.12")
-    .apt_install("git", "ffmpeg", "libsndfile1")
-    .run_commands(
-        "git clone https://github.com/OpenMOSS/MOSS-TTS.git /opt/moss-tts "
-        "&& git -C /opt/moss-tts checkout 6d24d68d3cb785c9ce8b627e18e1ae83c162c7f0"
+    # Official Modal container recipe for MIT ACE-Music/ACE-Step-1.5 (48kHz original cinema score in <2s!)
+    acestep_image = (
+        modal.Image.from_registry("nvidia/cuda:13.0.0-cudnn-devel-ubuntu22.04", add_python="3.12")
+        .apt_install("git", "ffmpeg")
+        .run_commands("git clone --branch v0.1.6 --depth 1 https://github.com/ace-step/ACE-Step-1.5.git /opt/ace-step")
+        .uv_pip_install("/opt/ace-step", "hf_transfer==0.1.9", "torchcodec==0.10.0", "torch~=2.10.0")
+        .env({"ACESTEP_PROJECT_ROOT": "/opt/ace-step", "HF_HUB_ENABLE_HF_TRANSFER": "1", "PYTHONUNBUFFERED": "1"})
+        .entrypoint([])
     )
-    .pip_install(
-        "torch==2.9.0",
-        "torchaudio==2.9.0",
-        extra_index_url="https://download.pytorch.org/whl/cu128",
+
+    # Isolated Modal container for Apache-2.0 OpenMOSS-Team/MOSS-SoundEffect-v2.0 (48kHz broadcast Foley & ambience)
+    moss_sfx_image = (
+        modal.Image.debian_slim(python_version="3.12")
+        .apt_install("git", "ffmpeg", "libsndfile1")
+        .run_commands(
+            "git clone https://github.com/OpenMOSS/MOSS-TTS.git /opt/moss-tts "
+            "&& git -C /opt/moss-tts checkout 6d24d68d3cb785c9ce8b627e18e1ae83c162c7f0"
+        )
+        .pip_install(
+            "torch==2.9.0",
+            "torchaudio==2.9.0",
+            extra_index_url="https://download.pytorch.org/whl/cu128",
+        )
+        .pip_install(
+            "numpy==1.26.4",
+            "einops==0.8.2",
+            "pillow==12.2.0",
+            "tqdm==4.67.3",
+            "safetensors==0.7.0",
+            "transformers==4.57.1",
+            "diffusers==0.37.1",
+            "ftfy==6.3.1",
+            "regex>=2024.11.6",
+            "soundfile==0.13.1",
+            "descript-audiotools==0.7.2",
+            "hf_transfer==0.1.9",
+            "huggingface_hub>=0.28.0",
+        )
+        .pip_install("protobuf>=4.25.0,<6.0")
+        .env(
+            {
+                "PYTHONPATH": "/opt/moss-tts",
+                "HF_HOME": "/opt/audio-cache/moss_sfx_v2_hf",
+                "HF_HUB_ENABLE_HF_TRANSFER": "1",
+                "TORCHDYNAMO_DISABLE": "1",
+                "PYTHONUNBUFFERED": "1",
+            }
+        )
     )
-    .pip_install(
-        "numpy==1.26.4",
-        "einops==0.8.2",
-        "pillow==12.2.0",
-        "tqdm==4.67.3",
-        "safetensors==0.7.0",
-        "transformers==4.57.1",
-        "diffusers==0.37.1",
-        "ftfy==6.3.1",
-        "regex>=2024.11.6",
-        "soundfile==0.13.1",
-        "descript-audiotools==0.7.2",
-        "hf_transfer==0.1.9",
-        "huggingface_hub>=0.28.0",
-    )
-    .pip_install("protobuf>=4.25.0,<6.0")
-    .env(
-        {
-            "PYTHONPATH": "/opt/moss-tts",
-            "HF_HOME": "/opt/audio-cache/moss_sfx_v2_hf",
-            "HF_HUB_ENABLE_HF_TRANSFER": "1",
-            "TORCHDYNAMO_DISABLE": "1",
-            "PYTHONUNBUFFERED": "1",
-        }
-    )
-)
+else:
+    ACESTEP_CACHE_VOL = None
+    app = None
+    acestep_image = None
+    moss_sfx_image = None
 
 
-@app.function(
-    image=acestep_image,
-    gpu="L40S",
-    timeout=600,
-    retries=0,
-    scaledown_window=2,
-    volumes={"/opt/ace-step/checkpoints": ACESTEP_CACHE_VOL},
-)
-def render_score(
+def _render_score_impl(
     prompt: str,
     *,
     duration: float = 24.0,
     lyrics: str = "[Instrumental]",
     seed: int = 42,
+    project_root: str | None = None,
+    checkpoints_dir: str | None = None,
+    lm_backend: str = "pt",
+    use_modal_volume: bool = False,
 ) -> dict[str, Any]:
-    """Generate a custom 48kHz stereo cinema film score WAV via MIT ACE-Step 1.5."""
+    """Host-agnostic MIT ACE-Step 1.5 48kHz stereo cinema film score generator (<4 GB VRAM, fits Colab T4)."""
+    os.environ["MPLBACKEND"] = "Agg"
+    import torch
+
     t0 = time.perf_counter()
-    ACESTEP_CACHE_VOL.reload()
-    ckpts = "/opt/ace-step/checkpoints"
+    if use_modal_volume and ACESTEP_CACHE_VOL is not None:
+        ACESTEP_CACHE_VOL.reload()
+
+    proj = project_root or os.environ.get("ACESTEP_PROJECT_ROOT") or "/opt/ace-step"
+    ckpts = checkpoints_dir or str(Path(proj) / "checkpoints")
+    Path(ckpts).mkdir(parents=True, exist_ok=True)
     before_n = sum(1 for _ in Path(ckpts).rglob("*") if _.is_file()) if Path(ckpts).exists() else 0
 
     from acestep.handler import AceStepHandler
@@ -100,75 +114,120 @@ def render_score(
     from acestep.llm_inference import LLMHandler
     from acestep.model_downloader import ensure_lm_model, ensure_main_model
 
-    lm_name = "acestep-5Hz-lm-1.7B"
     ensure_main_model(checkpoints_dir=ckpts)
-    ensure_lm_model(model_name=lm_name, checkpoints_dir=ckpts)
-
     dit = AceStepHandler()
-    st, ok = dit.initialize_service(project_root="/opt/ace-step", config_path="acestep-v15-turbo", device="cuda")
+    st, ok = dit.initialize_service(project_root=proj, config_path="acestep-v15-turbo", device="cuda")
     if not ok:
         raise RuntimeError(f"ACE-Step DiT init failed: {st}")
 
     llm = LLMHandler()
-    lst, lok = llm.initialize(checkpoint_dir=ckpts, lm_model_path=lm_name, backend="vllm", device="cuda")
-    if not lok:
-        raise RuntimeError(f"ACE-Step LM init failed: {lst}")
+    use_thinking = True
+    try:
+        lm_name = "acestep-5Hz-lm-1.7B"
+        ensure_lm_model(model_name=lm_name, checkpoints_dir=ckpts)
+        lst, lok = llm.initialize(checkpoint_dir=ckpts, lm_model_path=lm_name, backend=lm_backend, device="cuda")
+        if not lok:
+            print(f"[acestep] LM backend={lm_backend} unavailable ({lst}); running lean DiT mode", flush=True)
+            use_thinking = False
+    except Exception as exc:
+        print(f"[acestep] LM init skipped ({exc}); running lean DiT mode", flush=True)
+        use_thinking = False
 
-    params = GenerationParams(caption=prompt, lyrics=lyrics, duration=float(duration), thinking=True)
+    save_dir = "/dev/shm" if Path("/dev/shm").is_dir() else tempfile.gettempdir()
+    params = GenerationParams(caption=prompt, lyrics=lyrics, duration=float(duration), thinking=use_thinking)
     cfg = GenerationConfig(audio_format="wav", batch_size=1, seeds=[int(seed)], use_random_seed=False)
-    res = generate_music(dit, llm, params, cfg, save_dir="/dev/shm")
+    res = generate_music(dit, llm, params, cfg, save_dir=save_dir)
     if not res.success:
         raise RuntimeError(f"ACE-Step generation failed: {res.error}")
     wav_bytes = Path(res.audios[0]["path"]).read_bytes()
 
-    after_n = sum(1 for _ in Path(ckpts).rglob("*") if _.is_file()) if Path(ckpts).exists() else 0
-    if after_n != before_n:
-        ACESTEP_CACHE_VOL.commit()
+    del dit, llm
+    gc.collect()
+    if torch.cuda.is_available():
+        torch.cuda.empty_cache()
+
+    if use_modal_volume and ACESTEP_CACHE_VOL is not None:
+        after_n = sum(1 for _ in Path(ckpts).rglob("*") if _.is_file()) if Path(ckpts).exists() else 0
+        if after_n != before_n:
+            ACESTEP_CACHE_VOL.commit()
     return {"wav_bytes": wav_bytes, "elapsed_s": round(time.perf_counter() - t0, 2)}
 
 
-@app.function(
-    image=moss_sfx_image,
-    gpu="L40S",
-    timeout=600,
-    retries=0,
-    scaledown_window=2,
-    volumes={"/opt/audio-cache": ACESTEP_CACHE_VOL},
-)
-def render_sfx_batch(cues: list[dict[str, Any]]) -> dict[str, Any]:
-    """Generate 1..N custom 48kHz diegetic Foley/ambience WAVs in ONE Modal L40S load via Apache-2.0 MOSS-SoundEffect-v2.0."""
+def _render_sfx_batch_impl(
+    cues: list[dict[str, Any]],
+    *,
+    hf_home: str | None = None,
+    moss_repo_dir: str | None = None,
+    use_modal_volume: bool = False,
+) -> dict[str, Any]:
+    """Host-agnostic Apache-2.0 MOSS-SoundEffect-v2.0 48kHz Foley generator (~7-14 GB VRAM, fits Colab T4/L4/A100)."""
+    os.environ["MPLBACKEND"] = "Agg"
+    os.environ.setdefault("PYTORCH_CUDA_ALLOC_CONF", "expandable_segments:True")
     import io
-    import os
-    import sys
 
     import soundfile as sf
     import torch
 
     t0 = time.perf_counter()
-    ACESTEP_CACHE_VOL.reload()
-    hf_root = Path("/opt/audio-cache/moss_sfx_v2_hf")
+    if use_modal_volume and ACESTEP_CACHE_VOL is not None:
+        ACESTEP_CACHE_VOL.reload()
+    hf_root = Path(hf_home or os.environ.get("HF_HOME") or (Path.home() / ".cache" / "moss_sfx_v2_hf"))
     hf_root.mkdir(parents=True, exist_ok=True)
     os.environ["HF_HOME"] = str(hf_root)
     os.environ["TORCHDYNAMO_DISABLE"] = "1"
-    if "/opt/moss-tts" not in sys.path:
-        sys.path.insert(0, "/opt/moss-tts")
+    repo_dir = moss_repo_dir or os.environ.get("MOSS_TTS_ROOT") or "/opt/moss-tts"
+    if Path(repo_dir).is_dir() and repo_dir not in sys.path:
+        sys.path.insert(0, repo_dir)
 
     before_n = sum(1 for _ in hf_root.rglob("*") if _.is_file()) if hf_root.exists() else 0
 
     from moss_soundeffect_v2 import MossSoundEffectPipeline
 
+    # T4 (SM 7.5) lacks native bf16 tensor cores -> automatically use fp16 on T4, bf16 on L4/A100/L40S
+    vram_gb = (
+        torch.cuda.get_device_properties(0).total_memory / (1024 ** 3)
+        if torch.cuda.is_available() else 0.0
+    )
+    dtype = torch.bfloat16 if (torch.cuda.is_available() and torch.cuda.is_bf16_supported()) else torch.float16
     pipe = MossSoundEffectPipeline.from_pretrained(
         "OpenMOSS-Team/MOSS-SoundEffect-v2.0",
-        torch_dtype=torch.bfloat16,
+        torch_dtype=dtype,
         device="cuda",
     )
+
+    # Permanent 16 GB GPU (Colab T4) OOM guard: MOSS-SFX holds text_encoder + DiT + DAC VAE (~13.4 GB)
+    # simultaneously, leaving <200 MiB for DAC VAE conv1d decode. Temporarily offload heavy siblings to CPU
+    # right before vae.decode() and restore them right after so 16 GB T4 always decodes cleanly.
+    eng = getattr(pipe, "engine", None)
+    vae = getattr(eng, "vae", None)
+    if vram_gb > 0.0 and vram_gb < 20.0 and eng is not None and vae is not None and hasattr(vae, "decode"):
+        _orig_decode = vae.decode
+
+        def _low_vram_decode(*args, **kwargs):
+            offloaded: list[Any] = []
+            for attr in ("text_encoder", "dit", "transformer"):
+                mod = getattr(eng, attr, None)
+                if mod is not None and hasattr(mod, "to"):
+                    mod.to("cpu")
+                    offloaded.append(mod)
+            gc.collect()
+            torch.cuda.empty_cache()
+            try:
+                return _orig_decode(*args, **kwargs)
+            finally:
+                torch.cuda.empty_cache()
+                for mod in offloaded:
+                    mod.to("cuda")
+
+        vae.decode = _low_vram_decode
+        print(f"[moss-sfx] Low-VRAM guard active ({vram_gb:.1f} GB GPU): offloading text_encoder/dit during DAC VAE decode", flush=True)
 
     wavs_out: dict[str, bytes] = {}
     for cue in cues:
         key = str(cue["key"])
         prompt = str(cue["prompt"]).strip()
         seconds = float(max(0.5, min(30.0, float(cue.get("duration", 8.0)))))
-        steps = int(cue.get("steps", 60))
+        steps = int(cue.get("steps", 32 if (0.0 < vram_gb < 20.0) else 60))
         cfg_scale = float(cue.get("cfg_scale", 4.0))
         sigma_shift = float(cue.get("sigma_shift", 5.0))
         seed = int(cue.get("seed", 42))
@@ -188,11 +247,62 @@ def render_sfx_batch(cues: list[dict[str, Any]]) -> dict[str, Any]:
         buf = io.BytesIO()
         sf.write(buf, wav_t, int(getattr(pipe, "sample_rate", 48000)), format="WAV", subtype="PCM_16")
         wavs_out[key] = buf.getvalue()
+        del audio
+        gc.collect()
+        if torch.cuda.is_available():
+            torch.cuda.empty_cache()
 
-    after_n = sum(1 for _ in hf_root.rglob("*") if _.is_file()) if hf_root.exists() else 0
-    if after_n != before_n:
-        ACESTEP_CACHE_VOL.commit()
+    del pipe
+    gc.collect()
+    if torch.cuda.is_available():
+        torch.cuda.empty_cache()
+
+    if use_modal_volume and ACESTEP_CACHE_VOL is not None:
+        after_n = sum(1 for _ in hf_root.rglob("*") if _.is_file()) if hf_root.exists() else 0
+        if after_n != before_n:
+            ACESTEP_CACHE_VOL.commit()
     return {"wavs": wavs_out, "elapsed_s": round(time.perf_counter() - t0, 2)}
+
+
+if app is not None:
+    @app.function(
+        image=acestep_image,
+        gpu="L40S",
+        timeout=600,
+        retries=0,
+        scaledown_window=2,
+        volumes={"/opt/ace-step/checkpoints": ACESTEP_CACHE_VOL},
+    )
+    def render_score(
+        prompt: str,
+        *,
+        duration: float = 24.0,
+        lyrics: str = "[Instrumental]",
+        seed: int = 42,
+    ) -> dict[str, Any]:
+        """Generate a custom 48kHz stereo cinema film score WAV via MIT ACE-Step 1.5."""
+        return _render_score_impl(
+            prompt, duration=duration, lyrics=lyrics, seed=seed,
+            project_root="/opt/ace-step", checkpoints_dir="/opt/ace-step/checkpoints",
+            lm_backend="vllm", use_modal_volume=True,
+        )
+
+    @app.function(
+        image=moss_sfx_image,
+        gpu="L40S",
+        timeout=600,
+        retries=0,
+        scaledown_window=2,
+        volumes={"/opt/audio-cache": ACESTEP_CACHE_VOL},
+    )
+    def render_sfx_batch(cues: list[dict[str, Any]]) -> dict[str, Any]:
+        """Generate 1..N custom 48kHz diegetic Foley/ambience WAVs in ONE Modal L40S load via Apache-2.0 MOSS-SoundEffect-v2.0."""
+        return _render_sfx_batch_impl(
+            cues, hf_home="/opt/audio-cache/moss_sfx_v2_hf", moss_repo_dir="/opt/moss-tts", use_modal_volume=True
+        )
+else:
+    render_score = _render_score_impl
+    render_sfx_batch = _render_sfx_batch_impl
 
 
 def loudnorm_two_pass(pre_wav: Path, out_wav: Path) -> dict[str, float | None]:
@@ -457,6 +567,8 @@ def mux_video_audio(video_mp4: Path, audio_wav: Path, out_mp4: Path, *, audio_bi
 
 def _dispatch_score_modal(prompt: str, *, duration: float, lyrics: str, seed: int) -> dict[str, Any]:
     """Use deployed `reel-cinema-soundstage` Modal function when available, falling back to ephemeral app.run()."""
+    if modal is None or app is None:
+        return _render_score_impl(prompt, duration=duration, lyrics=lyrics, seed=seed)
     try:
         fn = modal.Function.from_name(APP_NAME, "render_score")
         return fn.remote(prompt, duration=duration, lyrics=lyrics, seed=seed)
@@ -467,6 +579,8 @@ def _dispatch_score_modal(prompt: str, *, duration: float, lyrics: str, seed: in
 
 def _dispatch_sfx_modal(cues: list[dict[str, Any]]) -> dict[str, Any]:
     """Use deployed `reel-cinema-soundstage::render_sfx_batch` when available, falling back to ephemeral app.run()."""
+    if modal is None or app is None:
+        return _render_sfx_batch_impl(cues)
     try:
         fn = modal.Function.from_name(APP_NAME, "render_sfx_batch")
         return fn.remote(cues)
@@ -475,9 +589,17 @@ def _dispatch_sfx_modal(cues: list[dict[str, Any]]) -> dict[str, Any]:
             return render_sfx_batch.remote(cues)
 
 
-def run_soundstage(spec_path: Path, out_dir: Path) -> dict[str, Any]:
-    """Generate MIT ACE-Step-1.5 film score + Apache-2.0 MOSS-SoundEffect-v2.0 Foley (SHA-256 cached) and mix to -14 LUFS."""
+def run_soundstage(spec_path: Path, out_dir: Path, *, backend: str = "modal", stage: str = "all") -> dict[str, Any]:
+    """Generate MIT ACE-Step-1.5 film score + Apache-2.0 MOSS-SoundEffect-v2.0 Foley (SHA-256 cached) and mix to -14 LUFS.
+
+    `stage`: `'all'` (default), `'score'` (ACE-Step only), `'sfx'` (MOSS-SFX only), or `'mix'` (FFmpeg mix only).
+    Running `'score'` and `'sfx'` in separate venvs lets Colab/local GPU mirror Modal's two isolated images cleanly.
+    """
     import hashlib
+
+    stage_norm = str(stage or "all").strip().lower()
+    if stage_norm not in ("all", "score", "sfx", "mix"):
+        raise ValueError(f"Unsupported soundstage stage {stage!r}; expected one of: all, score, sfx, mix")
 
     spec = json.loads(spec_path.read_text(encoding="utf-8"))
     base = spec_path.parent
@@ -567,9 +689,30 @@ def run_soundstage(spec_path: Path, out_dir: Path) -> dict[str, Any]:
         else:
             need_score = True
 
+    if stage_norm == "score":
+        pending_moss = []
+    elif stage_norm == "sfx":
+        need_score = False
+    elif stage_norm == "mix":
+        pending_moss = []
+        need_score = False
+
+    use_local = (str(backend).strip().lower() == "local") or (modal is None)
     sfx_res: dict[str, Any] | None = None
     score_res: dict[str, Any] | None = None
-    if pending_moss and need_score:
+    if use_local:
+        # Run sequentially on single local/Colab GPU so ACE-Step-1.5 (<4 GB) and MOSS-SFX (~7 GB) never collide in VRAM
+        if need_score:
+            assert sc_payload is not None
+            score_res = _render_score_impl(
+                sc_payload["prompt"],
+                duration=sc_payload["duration"],
+                lyrics=sc_payload["lyrics"],
+                seed=sc_payload["seed"],
+            )
+        if pending_moss:
+            sfx_res = _render_sfx_batch_impl(pending_moss)
+    elif pending_moss and need_score:
         from concurrent.futures import ThreadPoolExecutor
 
         assert sc_payload is not None
@@ -611,6 +754,19 @@ def run_soundstage(spec_path: Path, out_dir: Path) -> dict[str, Any]:
     if cache_dirty:
         mf_p.write_text(json.dumps(cache, indent=2, sort_keys=True) + "\n", encoding="utf-8")
 
+    if stage_norm in ("score", "sfx"):
+        return {
+            "status": "OK",
+            "stage": stage_norm,
+            "backend": "local" if use_local else "modal",
+            "score_cached": score_cached,
+            "score_elapsed_s": score_elapsed_s,
+            "sfx_generated": len(pending_moss),
+            "sfx_cached": sfx_cached_n,
+            "sfx_elapsed_s": sfx_elapsed_s,
+            "mix": None,
+        }
+
     cue_max_end = max((float(c.get("start_s", 0.0)) + float(c.get("dur", c.get("duration", 4.0))) for c in resolved_cues), default=0.0)
     total_dur = float(
         spec.get(
@@ -631,6 +787,8 @@ def run_soundstage(spec_path: Path, out_dir: Path) -> dict[str, Any]:
     )
     return {
         "status": "OK",
+        "stage": stage_norm,
+        "backend": "local" if use_local else "modal",
         "score_cached": score_cached,
         "score_elapsed_s": score_elapsed_s,
         "sfx_generated": len(pending_moss),
@@ -641,11 +799,13 @@ def run_soundstage(spec_path: Path, out_dir: Path) -> dict[str, Any]:
 
 
 def main() -> int:
-    ap = argparse.ArgumentParser(description="Generate commercial-clean MIT ACE-Step-1.5 score + Apache-2.0 MOSS-SoundEffect-v2.0 Foley + -14 LUFS cinema mix.")
+    ap = argparse.ArgumentParser(description="Generate commercial-clean MIT ACE-Step-1.5 score + Apache-2.0 MOSS-SoundEffect-v2.0 Foley + -14 LUFS cinema mix (v7.0).")
     ap.add_argument("spec", type=Path, help="Path to soundstage.json")
     ap.add_argument("--out-dir", type=Path, default=Path("outputs/audio"))
+    ap.add_argument("--local", action="store_true", help="Run ACE-Step-1.5 & MOSS-SoundEffect-v2.0 directly on local/Colab GPU without Modal")
+    ap.add_argument("--stage", choices=("all", "score", "sfx", "mix"), default="all", help="Run full pipeline or an isolated stage (score/sfx/mix)")
     args = ap.parse_args()
-    print(json.dumps(run_soundstage(args.spec, args.out_dir), indent=2, allow_nan=False))
+    print(json.dumps(run_soundstage(args.spec, args.out_dir, backend="local" if args.local else "modal", stage=args.stage), indent=2, allow_nan=False))
     return 0
 
 

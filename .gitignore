@@ -8,3 +8,5 @@ outputs/
 *.png
 *.jpg
 !docs/*.png
+!references/taste_anchors/*.jpg
+
