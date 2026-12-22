@@ -246,6 +246,31 @@ def generate_painted_sky_canvas(
     return out
 
 
+_CC0_HEADERS = {"User-Agent": "reel-cinema-plates/7.0 (https://github.com/SufiSoulLabs/reel-cinema-plates)"}
+
+
+def _safe_slug(val: str, extra: str = "") -> str:
+    allowed = "_-" + extra
+    return "".join(c for c in str(val or "").strip() if c.isalnum() or c in allowed)
+
+
+def _safe_join(base: Path, rel: str) -> Path:
+    """Resolve `base / rel` and reject any `..` or absolute path escaping `base`."""
+    root = base.resolve()
+    dst = (root / str(rel)).resolve()
+    if not dst.is_relative_to(root):
+        raise ValueError(f"Unsafe relative path escaping base directory: {rel!r}")
+    return dst
+
+
+def _http_fetch_bytes(url: str, *, timeout_s: float = 15.0) -> bytes:
+    import urllib.request
+
+    req = urllib.request.Request(url, headers=_CC0_HEADERS)
+    with urllib.request.urlopen(req, timeout=timeout_s) as fh:
+        return fh.read()
+
+
 def fetch_polyhaven_cc0_asset(
     slug: str,
     *,
@@ -256,60 +281,46 @@ def fetch_polyhaven_cc0_asset(
 ) -> Path | None:
     """Download a 100% CC0-1.0 model (.gltf + companion files) or diffuse texture from Poly Haven's public API.
 
-    Zero API key required; uses clean `User-Agent: reel-cinema-plates/6.5`; gracefully returns `None` when offline.
+    Zero API key required; gracefully returns `None` when offline.
     """
-    import urllib.request
-
-    safe_slug = "".join(c for c in str(slug).strip() if c.isalnum() or c in "_-")
+    safe_slug = _safe_slug(slug)
     if not safe_slug:
         return None
     base = Path(cache_dir) / asset_type / f"{safe_slug}_{res}"
-    if asset_type == "models":
-        cached = list(base.glob("*.gltf")) + list(base.glob("*.glb"))
-        if cached:
-            return cached[0]
-    else:
-        cached = list(base.glob("*.jpg")) + list(base.glob("*.png"))
+    exts = ("*.gltf", "*.glb") if asset_type == "models" else ("*.jpg", "*.png")
+    for pat in exts:
+        cached = list(base.glob(pat))
         if cached:
             return cached[0]
 
-    headers = {"User-Agent": "reel-cinema-plates/6.5 (https://github.com/SufiSoulLabs/reel-cinema-plates)"}
     try:
-        req = urllib.request.Request(f"https://api.polyhaven.com/files/{safe_slug}", headers=headers)
-        with urllib.request.urlopen(req, timeout=timeout_s) as resp:
-            meta = json.loads(resp.read().decode("utf-8"))
+        meta = json.loads(_http_fetch_bytes(f"https://api.polyhaven.com/files/{safe_slug}", timeout_s=timeout_s).decode("utf-8"))
         base.mkdir(parents=True, exist_ok=True)
 
         def _dl(url: str, dst: Path) -> Path:
             dst.parent.mkdir(parents=True, exist_ok=True)
-            r = urllib.request.Request(url, headers=headers)
-            with urllib.request.urlopen(r, timeout=timeout_s) as fh:
-                dst.write_bytes(fh.read())
+            dst.write_bytes(_http_fetch_bytes(url, timeout_s=timeout_s))
             return dst
 
         if asset_type == "models":
             gltf_blk = (meta.get("gltf") or {}).get(res) or (meta.get("gltf") or {}).get("1k")
-            if not isinstance(gltf_blk, dict):
-                return None
-            entry = gltf_blk.get("gltf") or gltf_blk.get("glb")
+            entry = (gltf_blk.get("gltf") or gltf_blk.get("glb")) if isinstance(gltf_blk, dict) else None
             if not isinstance(entry, dict) or not entry.get("url"):
                 return None
             main_url = str(entry["url"])
-            main_dst = base / Path(main_url.split("?")[0]).name
+            main_dst = _safe_join(base, Path(main_url.split("?")[0]).name)
             _dl(main_url, main_dst)
             for rel_p, inc in (entry.get("include") or {}).items():
                 if isinstance(inc, dict) and inc.get("url"):
-                    _dl(str(inc["url"]), base / rel_p)
+                    _dl(str(inc["url"]), _safe_join(base, rel_p))
             return main_dst
-        else:
-            diff_blk = (meta.get("Diffuse") or {}).get(res) or (meta.get("Diffuse") or {}).get("1k")
-            if not isinstance(diff_blk, dict):
-                return None
-            entry = diff_blk.get("jpg") or diff_blk.get("png")
-            if not isinstance(entry, dict) or not entry.get("url"):
-                return None
-            url = str(entry["url"])
-            return _dl(url, base / Path(url.split("?")[0]).name)
+
+        diff_blk = (meta.get("Diffuse") or {}).get(res) or (meta.get("Diffuse") or {}).get("1k")
+        entry = (diff_blk.get("jpg") or diff_blk.get("png")) if isinstance(diff_blk, dict) else None
+        if not isinstance(entry, dict) or not entry.get("url"):
+            return None
+        url = str(entry["url"])
+        return _dl(url, _safe_join(base, Path(url.split("?")[0]).name))
     except Exception as exc:
         print(f"[polyhaven-cc0] Skipping '{safe_slug}' (offline/unavailable: {exc})", flush=True)
         return None
@@ -323,9 +334,7 @@ def fetch_polyhaven_hdri_cc0_asset(
     timeout_s: float = 15.0,
 ) -> Path | None:
     """Download a 100% CC0-1.0 Poly Haven .exr/.hdr HDRI (zero API key; returns None offline)."""
-    import urllib.request
-
-    safe_slug = "".join(c for c in str(slug).strip() if c.isalnum() or c in "_-")
+    safe_slug = _safe_slug(slug)
     if not safe_slug:
         return None
     base = Path(cache_dir) / "hdris" / f"{safe_slug}_{res}"
@@ -333,23 +342,16 @@ def fetch_polyhaven_hdri_cc0_asset(
     if cached:
         return cached[0]
 
-    headers = {"User-Agent": "reel-cinema-plates/7.0 (https://github.com/SufiSoulLabs/reel-cinema-plates)"}
     try:
-        req = urllib.request.Request(f"https://api.polyhaven.com/files/{safe_slug}", headers=headers)
-        with urllib.request.urlopen(req, timeout=timeout_s) as resp:
-            meta = json.loads(resp.read().decode("utf-8"))
+        meta = json.loads(_http_fetch_bytes(f"https://api.polyhaven.com/files/{safe_slug}", timeout_s=timeout_s).decode("utf-8"))
         hdri_blk = (meta.get("hdri") or {}).get(res) or (meta.get("hdri") or {}).get("2k") or (meta.get("hdri") or {}).get("1k")
-        if not isinstance(hdri_blk, dict):
-            return None
-        entry = hdri_blk.get("exr") or hdri_blk.get("hdr")
+        entry = (hdri_blk.get("exr") or hdri_blk.get("hdr")) if isinstance(hdri_blk, dict) else None
         if not isinstance(entry, dict) or not entry.get("url"):
             return None
         url = str(entry["url"])
         base.mkdir(parents=True, exist_ok=True)
-        dst = base / Path(url.split("?")[0]).name
-        r = urllib.request.Request(url, headers=headers)
-        with urllib.request.urlopen(r, timeout=timeout_s) as fh:
-            dst.write_bytes(fh.read())
+        dst = _safe_join(base, Path(url.split("?")[0]).name)
+        dst.write_bytes(_http_fetch_bytes(url, timeout_s=timeout_s))
         return dst
     except Exception as exc:
         print(f"[polyhaven-hdri-cc0] Skipping '{safe_slug}' (offline/unavailable: {exc})", flush=True)
@@ -363,34 +365,24 @@ def fetch_ambientcg_cc0_asset(
     cache_dir: Path | str = "/tmp/rcp_cc0_cache",
     timeout_s: float = 20.0,
 ) -> dict[str, Path] | None:
-    """Download a 100% CC0-1.0 AmbientCG 2K/4K PBR material ZIP and return map paths (`Color`, `Roughness`, `NormalGL`, `Displacement`).
-
-    Zero API key required; gracefully returns `None` when offline or invalid.
-    """
+    """Download a 100% CC0-1.0 AmbientCG 2K/4K PBR material ZIP and return map paths (`Color`, `Roughness`, `NormalGL`, `Displacement`)."""
     import urllib.parse
-    import urllib.request
     import zipfile
 
-    safe_id = "".join(c for c in str(asset_id).strip() if c.isalnum() or c in "_-")
+    safe_id = _safe_slug(asset_id)
     if not safe_id:
         return None
-    safe_res = "".join(c for c in str(resolution).strip() if c.isalnum() or c in "_-") or "2K-PNG"
+    safe_res = _safe_slug(resolution) or "2K-PNG"
     base = Path(cache_dir) / "ambientcg" / f"{safe_id}_{safe_res}"
 
     def _collect_maps(folder: Path) -> dict[str, Path]:
         found: dict[str, Path] = {}
         for img in sorted(list(folder.glob("*.png")) + list(folder.glob("*.jpg"))):
             stem = img.stem.lower()
-            if "_color" in stem:
-                found.setdefault("Color", img)
-            elif "_roughness" in stem:
-                found.setdefault("Roughness", img)
-            elif "_normalgl" in stem:
-                found.setdefault("NormalGL", img)
-            elif "_displacement" in stem:
-                found.setdefault("Displacement", img)
-            elif "_metalness" in stem:
-                found.setdefault("Metalness", img)
+            for suffix, map_key in (("_color", "Color"), ("_roughness", "Roughness"), ("_normalgl", "NormalGL"), ("_displacement", "Displacement"), ("_metalness", "Metalness")):
+                if suffix in stem:
+                    found.setdefault(map_key, img)
+                    break
         return found
 
     if base.is_dir():
@@ -398,40 +390,27 @@ def fetch_ambientcg_cc0_asset(
         if cached:
             return cached
 
-    headers = {"User-Agent": "reel-cinema-plates/7.0 (https://github.com/SufiSoulLabs/reel-cinema-plates)"}
     try:
         q = urllib.parse.urlencode({"id": safe_id, "include": "downloadData"})
-        req = urllib.request.Request(f"https://ambientcg.com/api/v2/full_json?{q}", headers=headers)
-        with urllib.request.urlopen(req, timeout=timeout_s) as resp:
-            meta = json.loads(resp.read().decode("utf-8"))
+        meta = json.loads(_http_fetch_bytes(f"https://ambientcg.com/api/v2/full_json?{q}", timeout_s=timeout_s).decode("utf-8"))
         assets = meta.get("foundAssets") or []
         if not assets:
             return None
         dls = (((assets[0].get("downloadFolders") or {}).get("default") or {}).get("downloadFiletypeCategories") or {}).get("zip", {}).get("downloads") or []
-        dl_url = None
-        for d in dls:
-            if str(d.get("attribute") or "").upper() == safe_res.upper() and d.get("fullDownloadPath"):
-                dl_url = str(d["fullDownloadPath"])
-                break
-        if not dl_url:
-            for d in dls:
-                if d.get("fullDownloadPath"):
-                    dl_url = str(d["fullDownloadPath"])
-                    break
+        dl_url = next((str(d["fullDownloadPath"]) for d in dls if str(d.get("attribute") or "").upper() == safe_res.upper() and d.get("fullDownloadPath")), None)
+        dl_url = dl_url or next((str(d["fullDownloadPath"]) for d in dls if d.get("fullDownloadPath")), None)
         if not dl_url:
             return None
         base.mkdir(parents=True, exist_ok=True)
         zp = base / f"{safe_id}_{safe_res}.zip"
-        r = urllib.request.Request(dl_url, headers=headers)
-        with urllib.request.urlopen(r, timeout=timeout_s) as fh:
-            zp.write_bytes(fh.read())
+        zp.write_bytes(_http_fetch_bytes(dl_url, timeout_s=timeout_s))
         with zipfile.ZipFile(zp) as zf:
             for name in zf.namelist():
-                if name.lower().endswith((".png", ".jpg")) and not Path(name).name.startswith("."):
-                    (base / Path(name).name).write_bytes(zf.read(name))
+                fname = Path(name).name
+                if fname.lower().endswith((".png", ".jpg")) and not fname.startswith("."):
+                    _safe_join(base, fname).write_bytes(zf.read(name))
         zp.unlink(missing_ok=True)
-        maps = _collect_maps(base)
-        return maps or None
+        return _collect_maps(base) or None
     except Exception as exc:
         print(f"[ambientcg-cc0] Skipping '{safe_id}' (offline/unavailable: {exc})", flush=True)
         return None
@@ -445,31 +424,27 @@ def fetch_smithsonian_cc0_asset(
 ) -> Path | None:
     """Download a 100% CC0-1.0 Smithsonian 3D Open Access `.glb` museum photogrammetry scan (returns None offline)."""
     import hashlib
-    import urllib.request
 
     raw = str(glb_url_or_id or "").strip()
     if not raw:
         return None
     if raw.startswith(("http://", "https://")):
         url = raw
-        slug = Path(raw.split("?")[0]).stem or hashlib.sha256(raw.encode("utf-8")).hexdigest()[:12]
+        slug = _safe_slug(Path(raw.split("?")[0]).stem) or hashlib.sha256(raw.encode("utf-8")).hexdigest()[:12]
     else:
-        safe_id = "".join(c for c in raw if c.isalnum() or c in "_-:")
+        safe_id = _safe_slug(raw, extra=":")
         if not safe_id:
             return None
         url = f"https://3d-api.si.edu/content/document/3d_package:{safe_id}/resources/{safe_id}-150k-2048_std.glb"
         slug = safe_id.replace(":", "_")
 
     base = Path(cache_dir) / "smithsonian"
-    dst = base / f"{slug}.glb"
+    dst = _safe_join(base, f"{slug}.glb")
     if dst.is_file() and dst.stat().st_size > 256:
         return dst
 
-    headers = {"User-Agent": "reel-cinema-plates/7.0 (https://github.com/SufiSoulLabs/reel-cinema-plates)"}
     try:
-        req = urllib.request.Request(url, headers=headers)
-        with urllib.request.urlopen(req, timeout=timeout_s) as fh:
-            data = fh.read()
+        data = _http_fetch_bytes(url, timeout_s=timeout_s)
         if len(data) < 256:
             return None
         base.mkdir(parents=True, exist_ok=True)
@@ -491,11 +466,9 @@ def _make_rcp_blender_helpers(bpy_mod: Any, *, work_dir: Path | None = None) -> 
         try:
             light_obj.light_linking.receiver_collection = col
             if not include:
-                for item in getattr(col, "children", []):
-                    pass
-                for obj in target_objs:
-                    if hasattr(obj, "light_linking"):
-                        obj.light_linking.link_state = "EXCLUDE"
+                for item in getattr(col, "collection_objects", ()):
+                    if hasattr(item, "light_linking"):
+                        item.light_linking.link_state = "EXCLUDE"
         except Exception:
             pass
         return col
@@ -947,35 +920,29 @@ def _make_rcp_blender_helpers(bpy_mod: Any, *, work_dir: Path | None = None) -> 
                 created["gobo"].append(bar)
         return created
 
-    def fetch_polyhaven_cc0(
-        slug: str,
+    def _import_gltf_normalized(
+        path: Path,
+        root_name: str,
         *,
-        asset_type: str = "models",
-        res: str = "1k",
         location: tuple[float, float, float] = (0.0, 0.0, 0.0),
         target_height: float | None = None,
         rotation_deg: tuple[float, float, float] = (0.0, 0.0, 0.0),
+        log_tag: str = "cc0",
     ) -> list[Any]:
-        """Fetch & import a 100% CC0 Poly Haven glTF model normalized to `target_height` (graceful empty list offline)."""
         import math
+        from mathutils import Vector
 
-        p = fetch_polyhaven_cc0_asset(slug, asset_type=asset_type, res=res)
-        if p is None or asset_type != "models":
-            return []
         before = set(bpy_mod.data.objects)
         try:
-            bpy_mod.ops.import_scene.gltf(filepath=str(p))
+            bpy_mod.ops.import_scene.gltf(filepath=str(path))
         except Exception as exc:
-            print(f"[polyhaven-cc0] glTF import failed for '{slug}': {exc}", flush=True)
+            print(f"[{log_tag}] glTF import failed for '{path.name}': {exc}", flush=True)
             return []
         imported = [o for o in bpy_mod.data.objects if o not in before]
         meshes = [o for o in imported if o.type == "MESH"]
         if not meshes:
             return imported
-        # Compute world-space bounding box and wrap cleanly under a parent Empty
-        from mathutils import Vector
-
-        root = bpy_mod.data.objects.new(f"CC0_{slug}", None)
+        root = bpy_mod.data.objects.new(root_name, None)
         bpy_mod.context.scene.collection.objects.link(root)
         xs, ys, zs = [], [], []
         for m in meshes:
@@ -995,6 +962,23 @@ def _make_rcp_blender_helpers(bpy_mod: Any, *, work_dir: Path | None = None) -> 
         root.location = tuple(float(v) for v in location[:3])
         root.rotation_euler = tuple(math.radians(float(d)) for d in rotation_deg[:3])
         return [root] + meshes
+
+    def fetch_polyhaven_cc0(
+        slug: str,
+        *,
+        asset_type: str = "models",
+        res: str = "1k",
+        location: tuple[float, float, float] = (0.0, 0.0, 0.0),
+        target_height: float | None = None,
+        rotation_deg: tuple[float, float, float] = (0.0, 0.0, 0.0),
+    ) -> list[Any]:
+        """Fetch & import a 100% CC0 Poly Haven glTF model normalized to `target_height` (graceful empty list offline)."""
+        p = fetch_polyhaven_cc0_asset(slug, asset_type=asset_type, res=res)
+        if p is None or asset_type != "models":
+            return []
+        return _import_gltf_normalized(
+            p, f"CC0_{slug}", location=location, target_height=target_height, rotation_deg=rotation_deg, log_tag="polyhaven-cc0"
+        )
 
     def apply_painterly_reskin(
         objs: Any,
@@ -1188,42 +1172,12 @@ def _make_rcp_blender_helpers(bpy_mod: Any, *, work_dir: Path | None = None) -> 
         rotation_deg: tuple[float, float, float] = (0.0, 0.0, 0.0),
     ) -> list[Any]:
         """Download & import a 100% CC0-1.0 Smithsonian 3D museum photogrammetry `.glb` normalized to `target_height`."""
-        import math
-        from mathutils import Vector
-
         p = fetch_smithsonian_cc0_asset(glb_url_or_id)
         if p is None:
             return []
-        before = set(bpy_mod.data.objects)
-        try:
-            bpy_mod.ops.import_scene.gltf(filepath=str(p))
-        except Exception as exc:
-            print(f"[smithsonian-cc0] glTF import failed for '{glb_url_or_id}': {exc}", flush=True)
-            return []
-        imported = [o for o in bpy_mod.data.objects if o not in before]
-        meshes = [o for o in imported if o.type == "MESH"]
-        if not meshes:
-            return imported
-        root = bpy_mod.data.objects.new(f"SI_{p.stem[:24]}", None)
-        bpy_mod.context.scene.collection.objects.link(root)
-        xs, ys, zs = [], [], []
-        for m in meshes:
-            for corner in m.bound_box:
-                wc = m.matrix_world @ Vector(corner)
-                xs.append(wc.x)
-                ys.append(wc.y)
-                zs.append(wc.z)
-        cx, cy, min_z = 0.5 * (min(xs) + max(xs)), 0.5 * (min(ys) + max(ys)), min(zs)
-        h_cur = max(1e-4, max(zs) - min_z)
-        scale_f = (float(target_height) / h_cur) if target_height else 1.0
-        for o in imported:
-            if o.parent is None:
-                o.parent = root
-                o.location = (o.location.x - cx, o.location.y - cy, o.location.z - min_z)
-        root.scale = (scale_f, scale_f, scale_f)
-        root.location = tuple(float(v) for v in location[:3])
-        root.rotation_euler = tuple(math.radians(float(d)) for d in rotation_deg[:3])
-        return [root] + meshes
+        return _import_gltf_normalized(
+            p, f"SI_{p.stem[:24]}", location=location, target_height=target_height, rotation_deg=rotation_deg, log_tag="smithsonian-cc0"
+        )
 
     def make_thin_film_glass_material(
         name: str,
@@ -1906,7 +1860,7 @@ def _render_blender_chunk_impl(
         assets_dir = work / "assets"
         assets_dir.mkdir(parents=True, exist_ok=True)
         for rel_name, blob in (assets or {}).items():
-            dst = assets_dir / rel_name
+            dst = _safe_join(assets_dir, rel_name)
             dst.parent.mkdir(parents=True, exist_ok=True)
             dst.write_bytes(blob)
 
@@ -2098,7 +2052,12 @@ def render_blender_beat(
     """Render an animated Blender 4.5 beat on Modal L4 or local/Colab GPU into PNGs + optional CFR BT.709 MP4 (SHA-256 cached)."""
     t0 = time.perf_counter()
     script_src = Path(script_path).read_text(encoding="utf-8")
-    assets = {k: Path(v).read_bytes() for k, v in (assets_paths or {}).items() if Path(v).is_file()}
+    assets: dict[str, bytes] = {}
+    for k, v in (assets_paths or {}).items():
+        vp = Path(v)
+        if not vp.is_file():
+            raise FileNotFoundError(f"Missing blender asset {k!r}: {vp}")
+        assets[k] = vp.read_bytes()
     cfg = build_cycles_gpu_config(
         width=width, height=height, samples=samples, draft=draft, look=look, mode=mode, stylize=stylize,
     )

@@ -518,7 +518,8 @@ def validate_shots(shots: list[dict[str, Any]]) -> list[str]:
 def shot_sha256(shot: dict[str, Any], asset_hashes: list[str]) -> str:
     mode = str(shot.get("mode") or "i2v_a14b")
     look = resolve_look(shot)
-    tw, ts = resolve_ttm_indices(shot) if mode == "i2v_ttm" else (None, None)
+    has_ttm = (mode == "i2v_ttm") or (mode == "i2v_ti2v_5b" and bool(shot.get("guide_video_mp4")))
+    tw, ts = resolve_ttm_indices(shot) if has_ttm else (None, None)
     payload = {
         "key": shot["key"],
         "mode": mode,
@@ -526,8 +527,8 @@ def shot_sha256(shot: dict[str, Any], asset_hashes: list[str]) -> str:
         "flow_shift": resolve_flow_shift(shot) if mode in ("i2v_a14b", "i2v_ttm", "i2v_ti2v_5b") else 5.0,
         "tweak_index": tw,
         "tstrong_index": ts,
-        "ttm_union_frame0": bool(shot.get("ttm_union_frame0", True)) if mode == "i2v_ttm" else None,
-        "ttm_mask_dilate": int(shot.get("ttm_mask_dilate", 1)) if mode == "i2v_ttm" else None,
+        "ttm_union_frame0": bool(shot.get("ttm_union_frame0", True)) if has_ttm else None,
+        "ttm_mask_dilate": int(shot.get("ttm_mask_dilate", 1)) if has_ttm else None,
         "look": look,
         "look_preset": _get_look_preset(look),
         "exhibit_b_safe": resolve_exhibit_b_safe(shot),
@@ -726,29 +727,45 @@ def _run_batch_h100_impl(
         return procs
 
     def _place_pipe(pipe, *, allow_direct: bool) -> bool:
-        """Place pipeline on CUDA or enable VRAM-tier-appropriate offload; returns True if fully resident on CUDA.
+        """Place pipeline on CUDA or enable proven VRAM-tier offload; returns True if fully resident on CUDA.
 
-        A single 14B Wan transformer is ~28 GB in bf16 (exceeding 24 GB L4 / 16 GB T4 VRAM). Diffusers
-        `enable_group_offload(..., offload_type='block_level', use_stream=True)` streams blocks asynchronously
-        in pure bf16/fp16 at ~9-12 GB peak VRAM (5-10x faster than leaf-level sequential offload!).
+        UMT5-XXL (~11.5 GB) requires leaf-level offloading (~0.6 GB peak VRAM) on 16 GB T4, while Wan
+        transformers stream asynchronously at block level (~2-5 GB peak VRAM, 5-10x faster than sequential offload).
         """
+        os.environ.setdefault("PYTORCH_CUDA_ALLOC_CONF", "expandable_segments:True")
         if allow_direct and gpu_tier["allow_direct_vram"]:
             try:
                 pipe.to("cuda")
                 return True
             except torch.cuda.OutOfMemoryError:
                 torch.cuda.empty_cache()
-        if gpu_tier["tier"] in ("l4_24gb", "t4_16gb", "low_vram") and hasattr(pipe, "enable_group_offload"):
+        if gpu_tier["tier"] in ("l4_24gb", "t4_16gb", "low_vram"):
             try:
+                from diffusers.hooks import apply_group_offloading
+
                 n_blk = 2 if gpu_tier["tier"] == "l4_24gb" else 1
-                pipe.enable_group_offload(
-                    onload_device=torch.device("cuda"),
-                    offload_device=torch.device("cpu"),
-                    offload_type="block_level",
-                    num_blocks_per_group=n_blk,
-                    use_stream=True,
-                )
-                print(f"[cinema-gpu] enabled async block-level group offload (blocks/group={n_blk})", flush=True)
+                te = getattr(pipe, "text_encoder", None)
+                if te is not None:
+                    apply_group_offloading(
+                        te,
+                        onload_device=torch.device("cuda"),
+                        offload_device=torch.device("cpu"),
+                        offload_type="leaf_level",
+                    )
+                for tr_attr in ("transformer", "transformer_2"):
+                    tr = getattr(pipe, tr_attr, None)
+                    if tr is not None:
+                        apply_group_offloading(
+                            tr,
+                            onload_device=torch.device("cuda"),
+                            offload_device=torch.device("cpu"),
+                            offload_type="block_level",
+                            num_blocks_per_group=n_blk,
+                            use_stream=True,
+                        )
+                if getattr(pipe, "vae", None) is not None:
+                    pipe.vae.to("cuda")
+                print(f"[cinema-gpu] enabled leaf-level text_encoder + async block-level transformer offload (blocks/group={n_blk})", flush=True)
                 return False
             except Exception as exc:
                 print(f"[cinema-gpu] group_offload fallback ({exc})", flush=True)
@@ -779,6 +796,75 @@ def _run_batch_h100_impl(
             raise RuntimeError(f"Empty video decoded for {tag}")
         idxs = [int(round(i * (len(src) - 1) / max(1, n_f - 1))) for i in range(n_f)]
         return [np.asarray(src[i].resize((w, h), Image.Resampling.BILINEAR if gray else Image.Resampling.LANCZOS)) for i in idxs]
+
+    def _attach_ttm_guidance(
+        pipe,
+        job: dict[str, Any],
+        call_kw: dict[str, Any],
+        *,
+        n_f: int,
+        w: int,
+        h: int,
+        direct_vram: bool,
+        lock_frame0: bool = False,
+    ) -> None:
+        """Attach training-free ICLR 2026 Time-to-Move Dual-Clock Denoising latents & callback (shared by i2v_ttm & i2v_ti2v_5b)."""
+        g_frames = _sample_video_frames(job["guide_bytes"], f"{job['key']}_guide", n_f, w, h, gray=False)
+        vid_np = np.stack(g_frames, axis=0).astype(np.float32) / 127.5 - 1.0  # (F, H, W, 3) in [-1, 1]
+        vid_t = torch.from_numpy(vid_np).permute(3, 0, 1, 2).unsqueeze(0).to(device="cuda", dtype=torch.float32)
+        pipe.vae.to("cuda")
+        with torch.no_grad():
+            z_raw = pipe.vae.encode(vid_t).latent_dist.mode().float()
+        del vid_t
+        if not direct_vram and not lock_frame0:
+            pipe.vae.to("cpu")
+        torch.cuda.empty_cache()
+        l_mean = torch.tensor(pipe.vae.config.latents_mean, device="cuda", dtype=torch.float32).view(1, z_raw.shape[1], 1, 1, 1)
+        l_std = (1.0 / torch.tensor(pipe.vae.config.latents_std, device="cuda", dtype=torch.float32)).view(1, z_raw.shape[1], 1, 1, 1)
+        z_w_f32 = (z_raw - l_mean) * l_std
+        _, _, t_lat, h_lat, w_lat = z_w_f32.shape
+
+        if job.get("mask_bytes"):
+            m_frames = _sample_video_frames(job["mask_bytes"], f"{job['key']}_mask", n_f, w, h, gray=True)
+            m_np = np.stack(m_frames, axis=0).astype(np.float32) / 255.0
+            mask_np = build_ttm_latent_mask_np(
+                m_np, t_lat, h_lat, w_lat,
+                union_frame0=bool(job.get("ttm_union_frame0", True)),
+                dilate_cells=int(job.get("ttm_mask_dilate", 1)),
+            )
+            mask_lat = torch.from_numpy(mask_np).to(device="cuda", dtype=torch.float32)
+        else:
+            mask_lat = torch.ones((1, 1, t_lat, h_lat, w_lat), device="cuda", dtype=torch.float32)
+
+        eps_f32 = torch.randn(
+            z_w_f32.shape, generator=torch.Generator(device="cuda").manual_seed(int(job["seed"])),
+            device="cuda", dtype=torch.float32,
+        )
+        tw_idx = int(job.get("tweak_index", 2))
+        ts_idx = int(job.get("tstrong_index", 6))
+
+        def _ttm_step_cb(cb_pipe, step_idx, timestep, callback_kwargs):
+            lat = callback_kwargs["latents"]
+            sigmas = cb_pipe.scheduler.sigmas
+            nxt = step_idx + 1
+            if nxt < len(sigmas) and step_idx < ts_idx:
+                s_next = sigmas[nxt].to(device=lat.device, dtype=torch.float32)
+                z_w_next = (1.0 - s_next) * z_w_f32.to(lat.device) + s_next * eps_f32.to(lat.device)
+                if step_idx < tw_idx:
+                    blended = z_w_next
+                else:
+                    m = mask_lat.to(lat.device)
+                    blended = (1.0 - m) * lat.float() + m * z_w_next
+                if lock_frame0:
+                    blended[:, :, 0:1] = lat.float()[:, :, 0:1]
+                callback_kwargs["latents"] = blended.to(lat.dtype)
+                if hasattr(cb_pipe.scheduler, "lower_order_nums"):
+                    cb_pipe.scheduler.lower_order_nums = 0
+            return callback_kwargs
+
+        call_kw["latents"] = eps_f32.to(model_dtype)
+        call_kw["callback_on_step_end"] = _ttm_step_cb
+        call_kw["callback_on_step_end_tensor_inputs"] = ["latents"]
 
     with tempfile.TemporaryDirectory() as td:
         tmp = Path(td)
@@ -902,61 +988,7 @@ def _run_batch_h100_impl(
                 if j["mode"] == "i2v_ttm":
                     if not j.get("guide_bytes"):
                         raise ValueError(f"i2v_ttm job {j['key']!r} missing real 3D guide_bytes")
-                    g_frames = _sample_video_frames(j["guide_bytes"], f"{j['key']}_guide", n_f, w, h, gray=False)
-
-                    vid_np = np.stack(g_frames, axis=0).astype(np.float32) / 127.5 - 1.0  # (F, H, W, 3) in [-1, 1]
-                    vid_t = torch.from_numpy(vid_np).permute(3, 0, 1, 2).unsqueeze(0).to(device="cuda", dtype=torch.float32)
-                    pipe.vae.to("cuda")
-                    with torch.no_grad():
-                        z_raw = pipe.vae.encode(vid_t).latent_dist.mode().float()
-                    del vid_t
-                    if not direct_vram:
-                        pipe.vae.to("cpu")
-                        torch.cuda.empty_cache()
-                    l_mean = torch.tensor(pipe.vae.config.latents_mean, device="cuda", dtype=torch.float32).view(1, z_raw.shape[1], 1, 1, 1)
-                    l_std = (1.0 / torch.tensor(pipe.vae.config.latents_std, device="cuda", dtype=torch.float32)).view(1, z_raw.shape[1], 1, 1, 1)
-                    z_w_f32 = (z_raw - l_mean) * l_std
-                    _, _, t_lat, h_lat, w_lat = z_w_f32.shape
-
-                    if j.get("mask_bytes"):
-                        m_frames = _sample_video_frames(j["mask_bytes"], f"{j['key']}_mask", n_f, w, h, gray=True)
-                        m_np = np.stack(m_frames, axis=0).astype(np.float32) / 255.0
-                        mask_np = build_ttm_latent_mask_np(
-                            m_np, t_lat, h_lat, w_lat,
-                            union_frame0=bool(j.get("ttm_union_frame0", True)),
-                            dilate_cells=int(j.get("ttm_mask_dilate", 1)),
-                        )
-                        mask_lat = torch.from_numpy(mask_np).to(device="cuda", dtype=torch.float32)
-                    else:
-                        mask_lat = torch.ones((1, 1, t_lat, h_lat, w_lat), device="cuda", dtype=torch.float32)
-
-                    eps_f32 = torch.randn(
-                        z_w_f32.shape, generator=torch.Generator(device="cuda").manual_seed(int(j["seed"])),
-                        device="cuda", dtype=torch.float32,
-                    )
-                    tw_idx = int(j.get("tweak_index", 2))
-                    ts_idx = int(j.get("tstrong_index", 6))
-
-                    def _ttm_step_cb(cb_pipe, step_idx, timestep, callback_kwargs):
-                        lat = callback_kwargs["latents"]
-                        sigmas = cb_pipe.scheduler.sigmas
-                        nxt = step_idx + 1
-                        if nxt < len(sigmas) and step_idx < ts_idx:
-                            s_next = sigmas[nxt].to(device=lat.device, dtype=torch.float32)
-                            z_w_next = (1.0 - s_next) * z_w_f32.to(lat.device) + s_next * eps_f32.to(lat.device)
-                            if step_idx < tw_idx:
-                                blended = z_w_next
-                            else:
-                                m = mask_lat.to(lat.device)
-                                blended = (1.0 - m) * lat.float() + m * z_w_next
-                            callback_kwargs["latents"] = blended.to(lat.dtype)
-                            if hasattr(cb_pipe.scheduler, "lower_order_nums"):
-                                cb_pipe.scheduler.lower_order_nums = 0
-                        return callback_kwargs
-
-                    kw["latents"] = eps_f32.to(model_dtype)
-                    kw["callback_on_step_end"] = _ttm_step_cb
-                    kw["callback_on_step_end_tensor_inputs"] = ["latents"]
+                    _attach_ttm_guidance(pipe, j, kw, n_f=n_f, w=w, h=h, direct_vram=direct_vram, lock_frame0=False)
 
                 try:
                     out = pipe(**kw).frames[0]
@@ -976,7 +1008,6 @@ def _run_batch_h100_impl(
 
         # 1b) Wan2.2-TI2V-5B (Apache-2.0, T4-16GB friendly dense 5B native 720p I2V + optional Blender 3D TTM Dual-Clock!)
         if ti2v_5b_jobs:
-            os.environ.setdefault("PYTORCH_CUDA_ALLOC_CONF", "expandable_segments:True")
             tl = time.perf_counter()
             vae = AutoencoderKLWan.from_pretrained(WAN22_TI2V_5B_ID, subfolder="vae", torch_dtype=torch.float32)
             pipe = WanImageToVideoPipeline.from_pretrained(WAN22_TI2V_5B_ID, vae=vae, torch_dtype=model_dtype)
@@ -984,32 +1015,7 @@ def _run_batch_h100_impl(
                 pipe.vae.enable_tiling()
             if hasattr(pipe.vae, "enable_slicing"):
                 pipe.vae.enable_slicing()
-            if gpu_tier["allow_direct_vram"]:
-                pipe.to("cuda")
-            else:
-                try:
-                    from diffusers.hooks import apply_group_offloading
-
-                    # UMT5-XXL (~11.5GB) requires leaf_level offloading (~0.6GB peak VRAM); transformer streams 1 block at a time with CUDA streams (~2-4GB peak)!
-                    apply_group_offloading(
-                        pipe.text_encoder,
-                        onload_device=torch.device("cuda"),
-                        offload_device=torch.device("cpu"),
-                        offload_type="leaf_level",
-                    )
-                    apply_group_offloading(
-                        pipe.transformer,
-                        onload_device=torch.device("cuda"),
-                        offload_device=torch.device("cpu"),
-                        offload_type="block_level",
-                        num_blocks_per_group=1,
-                        use_stream=True,
-                    )
-                    pipe.vae.to("cuda")
-                    print("[i2v_ti2v_5b] enabled leaf-level text_encoder + async block-level transformer offload for T4/L4", flush=True)
-                except Exception as exc:
-                    print(f"[i2v_ti2v_5b] group_offload fallback ({exc}); using sequential offload", flush=True)
-                    pipe.enable_sequential_cpu_offload()
+            direct_5b = _place_pipe(pipe, allow_direct=True)
             timings["ti2v_5b_load_s"] = round(time.perf_counter() - tl, 1)
 
             for j in ti2v_5b_jobs:
@@ -1028,58 +1034,7 @@ def _run_batch_h100_impl(
                     generator=torch.Generator(device="cuda").manual_seed(int(j["seed"])),
                 )
                 if j.get("guide_bytes"):
-                    g_frames = _sample_video_frames(j["guide_bytes"], f"{j['key']}_guide5b", n_f, w, h, gray=False)
-                    vid_np = np.stack(g_frames, axis=0).astype(np.float32) / 127.5 - 1.0
-                    vid_t = torch.from_numpy(vid_np).permute(3, 0, 1, 2).unsqueeze(0).to(device="cuda", dtype=torch.float32)
-                    pipe.vae.to("cuda")
-                    with torch.no_grad():
-                        z_raw = pipe.vae.encode(vid_t).latent_dist.mode().float()
-                    del vid_t
-                    torch.cuda.empty_cache()
-                    l_mean = torch.tensor(pipe.vae.config.latents_mean, device="cuda", dtype=torch.float32).view(1, z_raw.shape[1], 1, 1, 1)
-                    l_std = (1.0 / torch.tensor(pipe.vae.config.latents_std, device="cuda", dtype=torch.float32)).view(1, z_raw.shape[1], 1, 1, 1)
-                    z_w_f32 = (z_raw - l_mean) * l_std
-                    _, _, t_lat, h_lat, w_lat = z_w_f32.shape
-                    if j.get("mask_bytes"):
-                        m_frames = _sample_video_frames(j["mask_bytes"], f"{j['key']}_mask5b", n_f, w, h, gray=True)
-                        m_np = np.stack(m_frames, axis=0).astype(np.float32) / 255.0
-                        mask_np = build_ttm_latent_mask_np(
-                            m_np, t_lat, h_lat, w_lat,
-                            union_frame0=bool(j.get("ttm_union_frame0", True)),
-                            dilate_cells=int(j.get("ttm_mask_dilate", 1)),
-                        )
-                        mask_lat = torch.from_numpy(mask_np).to(device="cuda", dtype=torch.float32)
-                    else:
-                        mask_lat = torch.ones((1, 1, t_lat, h_lat, w_lat), device="cuda", dtype=torch.float32)
-                    eps_f32 = torch.randn(
-                        z_w_f32.shape, generator=torch.Generator(device="cuda").manual_seed(int(j["seed"])),
-                        device="cuda", dtype=torch.float32,
-                    )
-                    tw_idx = int(j.get("tweak_index", 2))
-                    ts_idx = int(j.get("tstrong_index", 6))
-
-                    def _ttm5_cb(cb_pipe, step_idx, timestep, callback_kwargs):
-                        lat = callback_kwargs["latents"]
-                        sigmas = cb_pipe.scheduler.sigmas
-                        nxt = step_idx + 1
-                        if nxt < len(sigmas) and step_idx < ts_idx:
-                            s_next = sigmas[nxt].to(device=lat.device, dtype=torch.float32)
-                            z_w_next = (1.0 - s_next) * z_w_f32.to(lat.device) + s_next * eps_f32.to(lat.device)
-                            if step_idx < tw_idx:
-                                blended = z_w_next
-                            else:
-                                m = mask_lat.to(lat.device)
-                                blended = (1.0 - m) * lat.float() + m * z_w_next
-                            # Preserve Frame 0 hero_image latent lock for Wan2.2-TI2V-5B (expand_timesteps=True)
-                            blended[:, :, 0:1] = lat.float()[:, :, 0:1]
-                            callback_kwargs["latents"] = blended.to(lat.dtype)
-                            if hasattr(cb_pipe.scheduler, "lower_order_nums"):
-                                cb_pipe.scheduler.lower_order_nums = 0
-                        return callback_kwargs
-
-                    kw5["latents"] = eps_f32.to(model_dtype)
-                    kw5["callback_on_step_end"] = _ttm5_cb
-                    kw5["callback_on_step_end_tensor_inputs"] = ["latents"]
+                    _attach_ttm_guidance(pipe, j, kw5, n_f=n_f, w=w, h=h, direct_vram=direct_5b, lock_frame0=True)
 
                 out = pipe(**kw5).frames[0]
                 dt = round(time.perf_counter() - tg, 1)
@@ -1372,33 +1327,15 @@ def generate_plates(
             "seed": int(s.get("seed", 42)),
             "gpu_finish": bool(s.get("gpu_finish", True)),
         }
-        if mode in ("i2v_a14b", "i2v_ti2v_5b"):
+        if mode in ("i2v_a14b", "i2v_ti2v_5b", "i2v_ttm"):
             hp = _resolve(s["hero_image"])
             assert hp is not None and hp.is_file()
             job["hero_bytes"] = hp.read_bytes()
-            lp = _resolve(s.get("last_image"))
-            if lp and lp.is_file():
-                job["last_bytes"] = lp.read_bytes()
-            if mode == "i2v_ti2v_5b":
-                gp = _resolve(s.get("guide_video_mp4"))
-                if gp and gp.is_file():
-                    job["guide_bytes"] = gp.read_bytes()
-                mp = _resolve(s.get("mask_video_mp4"))
-                if mp and mp.is_file():
-                    job["mask_bytes"] = mp.read_bytes()
-        elif mode == "i2v_ttm":
-            hp = _resolve(s["hero_image"])
-            assert hp is not None and hp.is_file()
-            job["hero_bytes"] = hp.read_bytes()
-            gp = _resolve(s.get("guide_video_mp4"))
-            if gp and gp.is_file():
-                job["guide_bytes"] = gp.read_bytes()
-            mp = _resolve(s.get("mask_video_mp4"))
-            if mp and mp.is_file():
-                job["mask_bytes"] = mp.read_bytes()
-            lp = _resolve(s.get("last_image"))
-            if lp and lp.is_file():
-                job["last_bytes"] = lp.read_bytes()
+            for src_key, dst_key in (("last_image", "last_bytes"), ("guide_video_mp4", "guide_bytes"), ("mask_video_mp4", "mask_bytes")):
+                if src_key == "last_image" or mode in ("i2v_ttm", "i2v_ti2v_5b"):
+                    fp = _resolve(s.get(src_key))
+                    if fp and fp.is_file():
+                        job[dst_key] = fp.read_bytes()
         elif mode == "vace_matchcut":
             fa, fb = _resolve(s["frame_start"]), _resolve(s["frame_end"])
             assert fa and fa.is_file() and fb and fb.is_file()

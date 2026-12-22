@@ -937,6 +937,58 @@ def test_v70_host_agnostic_optical_cc0_and_spdx(tmp_path: Path, monkeypatch) -> 
     ):
         assert req_id in ids
 
+    # 7. Ponytail audit regression guards:
+    #    (a) i2v_ti2v_5b with guide_video_mp4 invalidates SHA-256 when TTM indices change
+    g_shot = {**ti2v_shot, "guide_video_mp4": "g.mp4", "tweak_index": 2, "tstrong_index": 6}
+    assert cw.shot_sha256(g_shot, ["h1", "h2"]) != cw.shot_sha256({**g_shot, "tstrong_index": 9}, ["h1", "h2"])
+
+    #    (b) Path-traversal guard (_safe_join) rejects escaping paths; render_blender_beat fails fast on missing asset
+    try:
+        bw._safe_join(tmp_path, "../escape.bin")
+        raise AssertionError("Expected ValueError on path traversal")
+    except ValueError:
+        pass
+    dummy_sc = tmp_path / "s.py"
+    dummy_sc.write_text("# empty", encoding="utf-8")
+    try:
+        bw.render_blender_beat(dummy_sc, tmp_path / "bl_miss", assets_paths={"tex": tmp_path / "missing.png"}, backend="local")
+        raise AssertionError("Expected FileNotFoundError on missing blender asset")
+    except FileNotFoundError:
+        pass
+
+    #    (c) cinema_worker look_preset matches cinema_optics.LOOK_PRESETS SSOT for every look
+    from scripts.cinema_optics import LOOK_PRESETS
+    for lk, spec_lk in LOOK_PRESETS.items():
+        got_lk = cw._get_look_preset(lk)
+        for k, v in spec_lk.items():
+            if isinstance(v, (int, float)) and not isinstance(v, bool):
+                assert got_lk[k] == float(v)
+
+    #    (d) assemble_edl forwards local/colab backend into at_beat soundstage resync (never silently calling Modal)
+    seen_backends: list[str] = []
+    real_run_ss = ss.run_soundstage
+
+    def _spy_run_ss(spec_p, out_d, *, backend="modal", stage="all"):
+        seen_backends.append(backend)
+        return real_run_ss(spec_p, out_d, backend="local", stage="mix")
+
+    monkeypatch.setattr(ss, "run_soundstage", _spy_run_ss)
+    c_vid = _make_synthetic_mp4(tmp_path / "b_aud.mp4", w=64, h=96, fps=30, frames=[np.full((96, 64, 3), 120, dtype=np.uint8)] * 30)
+    au_dir = tmp_path / "au_sync"
+    au_dir.mkdir()
+    (au_dir / "sfx_hit.wav").write_bytes(tone_bytes)
+    hd.assemble_edl(
+        [{"key": "b1", "mp4": str(c_vid), "duration_s": 0.8}],
+        tmp_path / "resynced.mp4",
+        width=64,
+        height=96,
+        soundstage_spec={"sfx_cues": [{"key": "hit", "wav": str(au_dir / "sfx_hit.wav"), "at_beat": "b1", "dur": 0.5}]},
+        audio_dir=au_dir,
+        backend="colab",
+    )
+    assert seen_backends == ["local"]
+
+
 
 
 

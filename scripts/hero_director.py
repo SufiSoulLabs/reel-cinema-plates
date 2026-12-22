@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
-"""Multi-Beat Hero Sequence Director & Rough-to-Fine Cut Editor (v6.3).
+"""Multi-Beat Hero Sequence Director & Rough-to-Fine Cut Editor (v7.0 — Host-Agnostic Colab + Modal).
 
-Implements documented multi-shot AI filmmaking & impossible-camera hero practices:
-  - CamPilot (arXiv:2609.10943) constrained camera-work schema (`shot_size`, `camera_angle`, `camera_motion`, `focal_mm`)
-  - FilMaster (arXiv:2506.18899) 14 curated cinematography patterns + Two-Stage Rough Cut -> Fine Cut editing (`edl.json`)
-  - Gold Pillar 1: Official ICLR 2026 TTM 6-DoF Depth-Warp Camera Control (`camera_move`) + `|grad z|` silhouette guard + 60fps RIFE
-  - Gold Pillar 2: Blender 4.5 GPU 5-Rig Impossible-Camera Suite (`rig_keyhole_portal`, `rig_pano_360_pan`, `rig_bullet_time_orbit`, `rig_dolly_zoom`, `rig_fpv_spline`)
-  - Gold Pillar 3: Non-linear `speed_ramp` curves (auto 60fps RIFE on slow-mo beats) + crisp 4-frame optical bridges (`whip_pan_left`, `whip_pan_right`, `zoom_punch`) + lossless `-c:v copy` concat + Fine-Cut auto-resynced `-14 LUFS` J/L-cut audio
+Implements documented multi-shot filmmaking & hybrid 3D/AI hero practices:
+  - CamPilot constrained camera-work schema (`shot_size`, `camera_angle`, `camera_motion`, `focal_mm`)
+  - FilMaster 14 curated cinematography patterns + Two-Stage Rough Cut -> Fine Cut editing (`edl.json`)
+  - Two Co-Equal Gold Lanes: Pure Blender 4.5 Optical/NPR (`blender_native` + 5 impossible-camera rigs) AND
+    Blender-as-Director -> AI-as-Renderer (`i2v_ttm` / `i2v_ti2v_5b` Dual-Clock TTM + `i2v_a14b` + `vace_*`)
+  - Non-linear `speed_ramp` curves (auto 60fps RIFE on slow-mo beats), optional 4-frame optical bridges,
+    lossless `-c:v copy` concat, and Fine-Cut auto-resynced `-14 LUFS` J/L-cut audio (`at_beat`).
 """
 from __future__ import annotations
 
@@ -378,6 +379,7 @@ def assemble_edl(
     paper_finish: bool = False,
     look: str = "graphic_twilight",
     palette: str = "graphic_twilight_vermilion",
+    backend: str = "modal",
 ) -> dict[str, Any]:
     """Assemble editable Rough/Fine Cut EDL (trim, speed, speed_ramp, 4-frame optical bridges, cadence, optional paper finish) -> 1080x1920 @ 30fps CFR BT.709 MP4."""
     import numpy as np
@@ -526,7 +528,8 @@ def assemble_edl(
             synced_json = Path(audio_dir) / "_soundstage_synced.json"
             synced_json.parent.mkdir(parents=True, exist_ok=True)
             synced_json.write_text(json.dumps(synced_spec, indent=2), encoding="utf-8")
-            run_soundstage(synced_json, Path(audio_dir))
+            ss_backend = "local" if str(backend).strip().lower() in ("local", "colab") else "modal"
+            run_soundstage(synced_json, Path(audio_dir), backend=ss_backend)
             effective_wav = Path(audio_dir) / "master_cinema_audio.wav"
 
         concat_txt = tmp / "concat.txt"
@@ -654,8 +657,8 @@ def direct_hero_sequence(
             # Gold Upgrade #2: slow-motion speed ramps auto-source 60fps MIT RIFE frames on GPU for buttery slow-mo hangs
             if str(b.get("speed_ramp") or "linear").strip() in SLOWMO_SPEED_RAMPS:
                 sh.setdefault("out_fps", 60)
-            # If an i2v_ttm beat provides a blender_script without a prebuilt guide_video_mp4, render ttm_guide first!
-            if eng == "i2v_ttm" and b.get("blender_script") and not b.get("guide_video_mp4"):
+            # If an i2v_ttm / i2v_ti2v_5b beat provides a blender_script without a prebuilt guide_video_mp4, render ttm_guide first!
+            if eng in ("i2v_ttm", "i2v_ti2v_5b") and b.get("blender_script") and not b.get("guide_video_mp4"):
                 b_key = str(b["key"])
                 script_p = _res(b["blender_script"])
                 assert script_p is not None and script_p.is_file(), f"Missing blender_script: {script_p}"
@@ -663,10 +666,11 @@ def direct_hero_sequence(
                 guide_mp4 = ttm_dir / "guide.mp4"
                 mask_mp4 = ttm_dir / "mask.mp4"
                 assets_p = {ak: _res(av) for ak, av in (b.get("assets") or {}).items()}
+                hi_w = 704 if eng == "i2v_ti2v_5b" else 720
                 ttm_kw: dict[str, Any] = dict(
                     num_frames=int(sh["frames"]),
                     fps=16,
-                    width=720 if sh.get("native_720p", True) else 480,
+                    width=hi_w if sh.get("native_720p", True) else 480,
                     height=1280 if sh.get("native_720p", True) else 832,
                     samples=int(b.get("ttm_samples", 12)),
                     chunk_size=int(b.get("chunk_size", 25)),
@@ -786,6 +790,7 @@ def direct_hero_sequence(
         paper_finish=paper_finish,
         look=look,
         palette=palette,
+        backend=eff_backend,
     )
 
     qa: dict[str, Any] | None = None
@@ -830,6 +835,7 @@ def main() -> int:
             paper_finish=bool(data.get("paper_finish", False)),
             look=str(data.get("look") or "graphic_twilight"),
             palette=str(data.get("palette") or "graphic_twilight_vermilion"),
+            backend=str(args.backend or data.get("compute_backend") or "modal"),
         )
         print(json.dumps(res, indent=2))
         return 0
