@@ -34,6 +34,7 @@ VOLUME_NAME = "blender-vace-model-cache"
 CACHE_MOUNT = "/cache/vace"
 
 VACE_MODEL_ID = "Wan-AI/Wan2.1-VACE-14B-diffusers"
+VACE_MODEL_1_3B_ID = "Wan-AI/Wan2.1-VACE-1.3B-diffusers"
 WAN22_A14B_ID = "Wan-AI/Wan2.2-I2V-A14B-Diffusers"
 WAN22_TI2V_5B_ID = "Wan-AI/Wan2.2-TI2V-5B-Diffusers"
 LTX25_REPO = "Lightricks/LTX-2.5"
@@ -869,14 +870,17 @@ def _run_batch_h100_impl(
             out = attn.to_out[1](out)
             return out
 
-    def _install_nag(pipe, neg_text: str) -> list[_NAGCrossAttnProcessor]:
+    def _install_nag(pipe, neg_text: str, raw_neg: Any = None) -> list[_NAGCrossAttnProcessor]:
         procs: list[_NAGCrossAttnProcessor] = []
         try:
-            with torch.no_grad():
-                raw_neg = pipe.encode_prompt(
-                    prompt=neg_text, do_classifier_free_guidance=False,
-                    num_videos_per_prompt=1, max_sequence_length=512,
-                )[0].detach()
+            if raw_neg is None:
+                with torch.no_grad():
+                    raw_neg = pipe.encode_prompt(
+                        prompt=neg_text, do_classifier_free_guidance=False,
+                        num_videos_per_prompt=1, max_sequence_length=512,
+                    )[0].detach()
+            else:
+                raw_neg = raw_neg.detach()
             for tr in (getattr(pipe, "transformer", None), getattr(pipe, "transformer_2", None)):
                 if tr is None:
                     continue
@@ -916,7 +920,18 @@ def _run_batch_h100_impl(
             try:
                 from diffusers.hooks import apply_group_offloading
 
-                # Diffusers async CUDA streams require num_blocks_per_group=1
+                # Diffusers async CUDA streams require num_blocks_per_group=1 and pin full transformer weights
+                # in host RAM (~2x peak RAM). Disable use_stream on <72 GiB RAM VMs (e.g. 50 GiB Colab T4/L4)
+                # so 14B/VACE models never trigger the Linux cgroup OOM killer.
+                host_ram_gb = 0.0
+                try:
+                    for ln in Path("/proc/meminfo").read_text(encoding="utf-8").splitlines():
+                        if ln.startswith("MemTotal:"):
+                            host_ram_gb = float(ln.split()[1]) / (1024.0 * 1024.0)
+                            break
+                except OSError:
+                    host_ram_gb = 128.0
+                use_async_stream = bool(host_ram_gb >= 72.0)
                 n_blk = 1
                 te = getattr(pipe, "text_encoder", None)
                 if te is not None:
@@ -935,11 +950,15 @@ def _run_batch_h100_impl(
                             offload_device=torch.device("cpu"),
                             offload_type="block_level",
                             num_blocks_per_group=n_blk,
-                            use_stream=True,
+                            use_stream=use_async_stream,
                         )
                 if getattr(pipe, "vae", None) is not None:
                     pipe.vae.to("cuda")
-                print(f"[cinema-gpu] enabled leaf-level text_encoder + async block-level transformer offload (blocks/group={n_blk})", flush=True)
+                print(
+                    f"[cinema-gpu] enabled leaf-level text_encoder + block-level transformer offload "
+                    f"(blocks/group={n_blk}, use_stream={use_async_stream}, host_ram={host_ram_gb:.0f}GB)",
+                    flush=True,
+                )
                 return False
             except Exception as exc:
                 print(f"[cinema-gpu] group_offload fallback ({exc})", flush=True)
@@ -1245,23 +1264,71 @@ def _run_batch_h100_impl(
         # 2) Wan2.1-VACE-14B (base_hq 20st CFG=5.0 OR LightX2V 6st CFG=1.0 + NAG) for vace_depth_style & vace_matchcut
         if vace_jobs:
             tl = time.perf_counter()
-            vae = AutoencoderKLWan.from_pretrained(VACE_MODEL_ID, subfolder="vae", torch_dtype=torch.float32)
-            pipe = WanVACEPipeline.from_pretrained(VACE_MODEL_ID, vae=vae, torch_dtype=model_dtype)
-            needs_vace_lora = any(str(j.get("lora_preset") or "lightx2v_1022") != "base_hq" for j in vace_jobs)
+            # Phase 1: pre-encode prompts and unload UMT5-XXL (~11 GiB RAM) BEFORE loading the VACE transformer
+            # so 50 GiB RAM Colab VMs (T4/L4/A100) stay cleanly under system RAM limits with zero quality loss.
+            # On 16 GB T4 (vram < 22 GB), auto-select official Apache-2.0 Wan2.1-VACE-1.3B (3.3 GiB FP16, 100% GPU-resident)
+            # instead of streaming 32 GiB of 14B weights across Turing PCIe (>8 min/step).
+            vace_src = os.environ.get("RCP_VACE_MODEL_ID") or (
+                VACE_MODEL_ID if float(gpu_tier["vram_gb"]) >= 22.0 else VACE_MODEL_1_3B_ID
+            )
+            vace_is_1_3b = ("1.3b" in str(vace_src).lower())
+            print(f"[vace] selected model={vace_src} (1.3B={vace_is_1_3b}, vram={gpu_tier['vram_gb']}GB)", flush=True)
+            vace_embeds: dict[str, tuple[Any, Any]] = {}
+            te_mod = None
+            if float(gpu_tier["vram_gb"]) >= 14.0:
+                try:
+                    from transformers import UMT5EncoderModel
+                    te_mod = UMT5EncoderModel.from_pretrained(
+                        vace_src, subfolder="text_encoder", torch_dtype=model_dtype,
+                        device_map={"": 0}, low_cpu_mem_usage=True,
+                    )
+                except Exception as exc:
+                    print(f"[vace] direct CUDA text_encoder fallback ({exc})", flush=True)
+                    te_mod = None
+            te_pipe = WanVACEPipeline.from_pretrained(
+                vace_src, transformer=None, vae=None,
+                **({"text_encoder": te_mod} if te_mod is not None else {}),
+                torch_dtype=model_dtype,
+            )
+            if te_mod is None:
+                _place_pipe(te_pipe, allow_direct=bool(gpu_tier["vram_gb"] >= 20.0))
+            with torch.no_grad():
+                for j in vace_jobs:
+                    neg_t = str(j.get("negative_prompt") or PAINTED_NEG)
+                    pe, ne = te_pipe.encode_prompt(
+                        prompt=j["prompt"], negative_prompt=neg_t,
+                        do_classifier_free_guidance=True, max_sequence_length=512,
+                        device=torch.device("cuda"), dtype=model_dtype,
+                    )
+                    vace_embeds[j["key"]] = (pe.detach().cpu(), ne.detach().cpu())
+            del te_pipe, te_mod
+            gc.collect()
+            torch.cuda.empty_cache()
+
+            # Phase 2: load VAE + VACE transformer only (text_encoder=None saves ~11 GiB host RAM)
+            vae = AutoencoderKLWan.from_pretrained(vace_src, subfolder="vae", torch_dtype=torch.float32)
+            pipe = WanVACEPipeline.from_pretrained(
+                vace_src, vae=vae, text_encoder=None, tokenizer=None, torch_dtype=model_dtype,
+            )
+            needs_vace_lora = (not vace_is_1_3b) and any(str(j.get("lora_preset") or "lightx2v_1022") != "base_hq" for j in vace_jobs)
             if needs_vace_lora:
                 pipe.load_lora_weights(hf_hub_download(repo_id=LIGHTX2V_VACE_REPO, filename=LIGHTX2V_VACE_FILE), adapter_name="lightx2v")
                 pipe.set_adapters(["lightx2v"], adapter_weights=[1.0])
             if hasattr(pipe.vae, "enable_tiling"):
                 pipe.vae.enable_tiling()
-            _place_pipe(pipe, allow_direct=bool(gpu_tier["vram_gb"] >= 70.0))
+            if vace_is_1_3b:
+                pipe.to("cuda")
+                print("[cinema-gpu] Wan2.1-VACE-1.3B placed directly on CUDA (~3.8 GiB, zero CPU offload)", flush=True)
+            else:
+                _place_pipe(pipe, allow_direct=bool(gpu_tier["vram_gb"] >= 70.0))
             active_neg: str | None = None
             nag_procs = []
             timings["vace_load_s"] = round(time.perf_counter() - tl, 1)
 
             for j in vace_jobs:
                 tg = time.perf_counter()
-                w, h = (720, 1280) if j.get("native_720p") else (480, 832)
-                lp = str(j.get("lora_preset") or "lightx2v_1022")
+                w, h = (720, 1280) if (j.get("native_720p") and not vace_is_1_3b) else (480, 832)
+                lp = "base_hq" if vace_is_1_3b else str(j.get("lora_preset") or "lightx2v_1022")
                 is_hq = (lp == "base_hq")
                 if needs_vace_lora:
                     if is_hq and hasattr(pipe, "disable_lora"):
@@ -1274,9 +1341,12 @@ def _run_batch_h100_impl(
                 n_steps = int(j.get("steps") or (20 if is_hq else 6))
                 cfg_s = 5.0 if is_hq else 1.0
                 neg_text = str(j.get("negative_prompt") or PAINTED_NEG)
+                pe_cpu, ne_cpu = vace_embeds[j["key"]]
+                pe_dev = pe_cpu.to(device="cuda", dtype=model_dtype)
+                ne_dev = ne_cpu.to(device="cuda", dtype=model_dtype)
                 nag_s = 0.0 if is_hq else float(j.get("nag_scale", 3.5))
                 if nag_s > 1.0 and neg_text != active_neg:
-                    nag_procs = _install_nag(pipe, neg_text)
+                    nag_procs = _install_nag(pipe, neg_text, raw_neg=ne_cpu)
                     active_neg = neg_text
                 for p in nag_procs:
                     p.nag_scale = nag_s
@@ -1291,7 +1361,8 @@ def _run_batch_h100_impl(
                         video=[img_a] + [gray] * (n_f - 2) + [img_b],
                         mask=[bm] + [wm] * (n_f - 2) + [bm],
                         reference_images=([img_a, img_b] + extra_refs)[:3],
-                        prompt=j["prompt"], negative_prompt=neg_text,
+                        prompt_embeds=pe_dev,
+                        negative_prompt_embeds=ne_dev if cfg_s > 1.0 else None,
                         height=h, width=w, num_frames=n_f, num_inference_steps=n_steps,
                         guidance_scale=cfg_s, conditioning_scale=c_scale,
                         generator=torch.Generator(device="cuda").manual_seed(int(j["seed"])),
@@ -1309,7 +1380,8 @@ def _run_batch_h100_impl(
                     extra_refs = [ImageOps.fit(Image.open(io.BytesIO(b)).convert("RGB"), (w, h), method=Image.Resampling.LANCZOS) for b in (j.get("ref_bytes") or [])]
                     out = pipe(
                         video=c_frames, mask=[wm] * len(c_frames), reference_images=([hero_ref] + extra_refs)[:3],
-                        prompt=j["prompt"], negative_prompt=neg_text,
+                        prompt_embeds=pe_dev,
+                        negative_prompt_embeds=ne_dev if cfg_s > 1.0 else None,
                         height=h, width=w, num_frames=len(c_frames), num_inference_steps=n_steps,
                         guidance_scale=cfg_s, conditioning_scale=c_scale,
                         generator=torch.Generator(device="cuda").manual_seed(int(j["seed"])),

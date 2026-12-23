@@ -18,10 +18,17 @@
     },
     {
       "id": "Wan-AI/Wan2.1-VACE-14B-diffusers",
-      "role": "Blender 3D depth-guided style transfer (vace_depth_style) and paint-locked portal match-cuts (vace_matchcut)",
+      "role": "Blender 3D depth-guided style transfer (vace_depth_style) and paint-locked portal match-cuts (vace_matchcut) on >=22GB GPUs (L4/A100/H100)",
       "spdx": "Apache-2.0",
       "commercial_ok": true,
       "url": "https://huggingface.co/Wan-AI/Wan2.1-VACE-14B-diffusers"
+    },
+    {
+      "id": "Wan-AI/Wan2.1-VACE-1.3B-diffusers",
+      "role": "GPU-resident Apache-2.0 Blender 3D depth-guided style transfer (vace_depth_style) and match-cuts on 16GB T4 GPUs",
+      "spdx": "Apache-2.0",
+      "commercial_ok": true,
+      "url": "https://huggingface.co/Wan-AI/Wan2.1-VACE-1.3B-diffusers"
     },
     {
       "id": "Kijai/WanVideo_comfy::Lightx2v/lightx2v_T2V_14B_cfg_step_distill_v2_lora_rank64_bf16.safetensors",

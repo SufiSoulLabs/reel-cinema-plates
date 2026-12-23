@@ -931,10 +931,10 @@ def test_v70_host_agnostic_optical_cc0_and_spdx(tmp_path: Path, monkeypatch) -> 
     r_mx = ss.run_soundstage(sp, out_iso, backend="local", stage="mix")
     assert r_mx["stage"] == "mix" and order == ["score", "sfx"] and (out_iso / "master_cinema_audio.wav").is_file()
 
-    # 6. 16/16 commercial-clean SPDX manifest includes Wan2.2-TI2V-5B, AmbientCG, and Smithsonian 3D
+    # 6. Commercial-clean SPDX manifest includes Wan2.2-TI2V-5B, AmbientCG, and Smithsonian 3D
     mf = json.loads((ROOT / "references" / "license_manifest.json").read_text(encoding="utf-8"))
     ids = {e["id"] for e in mf["models"]}
-    assert len(mf["models"]) == 16
+    assert len(mf["models"]) >= 16
     for req_id in (
         "Wan-AI/Wan2.2-TI2V-5B-Diffusers",
         "AmbientCG Public API v3",
@@ -1235,7 +1235,8 @@ def test_v80_3d_directed_cinema_clay_depth_vace_hq_and_ltx25(tmp_path: Path) -> 
     assert hd.check_blender_primitive_slop("bpy.ops.mesh.primitive_plane_add(); RCP_BLENDER['fetch_polyhaven_cc0']('vase')") is None
 
     mf = json.loads((ROOT / "references" / "license_manifest.json").read_text(encoding="utf-8"))
-    assert len(mf["models"]) == 16
+    assert len(mf["models"]) == 17
+    assert "Wan-AI/Wan2.1-VACE-1.3B-diffusers" in {e["id"] for e in mf["models"]}
     opt_ids = {e["id"] for e in mf.get("optional_community_models") or []}
     assert "Lightricks/LTX-2.5" in opt_ids and "Lightricks/LTX-2.5-22b-IC-LoRA-Layout-To-Render" in opt_ids
 
