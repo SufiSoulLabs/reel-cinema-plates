@@ -157,7 +157,7 @@ def test_antislop_buzzword_lint_and_strict_mode() -> None:
             },
             {
                 "key": "b2", "shot_size": "WS", "camera_angle": "high_angle", "camera_motion": "crane",
-                "engine": "i2v_a14b", "duration_s": 2.5,
+                "engine": "i2v_ttm", "blender_script": "arch.py", "duration_s": 2.5,
                 "action": "Lighthouse beam sweeps across dark basalt sea arch",
                 "hero_image": "b.png", "prompt": "Single amber lamp beam raking left across wet dark slate",
             },
@@ -889,8 +889,8 @@ def test_v70_host_agnostic_optical_cc0_and_spdx(tmp_path: Path, monkeypatch) -> 
         "compute_backend": "colab",
         "look": "optical_nocturne",
         "beats": [
-            {"key": "b1", "shot_size": "CU", "camera_angle": "low_angle", "camera_motion": "orbit", "engine": "i2v_ti2v_5b", "duration_s": 2.0, "action": "Light ripples across jade rim", "hero_image": "a.png", "prompt": "Sunlight refracts through celadon bowl"},
-            {"key": "b2", "shot_size": "WS", "camera_angle": "eye_level", "camera_motion": "dolly_out", "engine": "i2v_ttm", "duration_s": 2.5, "action": "Mist parts over lake", "hero_image": "b.png", "blender_script": "s.py", "prompt": "Morning mist rises over pale indigo water"},
+            {"key": "b1", "shot_size": "CU", "camera_angle": "low_angle", "camera_motion": "tilt", "engine": "i2v_ti2v_5b", "duration_s": 2.0, "action": "Light ripples across jade rim", "hero_image": "a.png", "prompt": "Sunlight refracts through celadon bowl"},
+            {"key": "b2", "shot_size": "WS", "camera_angle": "eye_level", "camera_motion": "orbit", "engine": "i2v_ttm", "duration_s": 2.5, "action": "Camera orbits 180 degrees around celadon lotus over misty lake", "hero_image": "b.png", "blender_script": "s.py", "prompt": "Morning mist rises over pale indigo water"},
         ],
     }
     assert hd.validate_hero_sequence(seq_colab) == []
@@ -1040,9 +1040,9 @@ def test_v71_director_fps24_and_static_camera_lint() -> None:
                 "hero_image": "a.png", "prompt": "Amber petal over dark emerald pool as drop falls.",
             },
             {
-                "key": "b2", "shot_size": "WS", "camera_angle": "low_angle", "camera_motion": "dolly_out",
-                "engine": "i2v_ti2v_5b", "duration_s": 2.5, "action": "Camera glides back",
-                "hero_image": "b.png", "prompt": "Slow steady pull back across misty sanctuary.",
+                "key": "b2", "shot_size": "WS", "camera_angle": "low_angle", "camera_motion": "orbit",
+                "engine": "i2v_ti2v_5b", "blender_script": "orbit.py", "duration_s": 2.5, "action": "Camera orbits 180 degrees across misty sanctuary",
+                "hero_image": "b.png", "prompt": "Slow steady orbital reveal across misty sanctuary.",
             },
         ],
     }
@@ -1107,6 +1107,61 @@ def test_v71_tempo_gate_detects_lurch_freeze_and_cadence(tmp_path: Path) -> None
     assert rep_st["shots"][0]["cadence_mod5_ratio"] >= 2.2
     assert any("freeze-snaps" in m for m in rep_st["failures"])
     assert any("pulldown stutter" in m for m in rep_st["warnings"])
+
+
+def test_v72_hero_spectacle_hard_gate() -> None:
+    import scripts.hero_director as hd
+
+    # 1. Pure 2D flat-photo AI sequence (even with valid framing/prompts) MUST be hard-rejected
+    flat_2d_only = {
+        "title": "flat_skiff_mistake",
+        "fps": 24,
+        "look": "optical_nocturne",
+        "beats": [
+            {"key": "b1", "shot_size": "CU", "camera_angle": "eye_level", "camera_motion": "static", "engine": "i2v_ti2v_5b", "duration_s": 2.1, "action": "Lantern sways softly", "hero_image": "a.jpg", "prompt": "Locked-off static frame."},
+            {"key": "b2", "shot_size": "WS", "camera_angle": "high_angle", "camera_motion": "dolly_out", "engine": "i2v_a14b", "duration_s": 2.4, "action": "Mist drifts over lake", "hero_image": "b.jpg", "prompt": "Slow pull back across lake."},
+        ],
+    }
+    errs_flat = hd.validate_hero_sequence(flat_2d_only)
+    assert any("Hero Spectacle Hard Gate failed" in e for e in errs_flat)
+
+    # 2. Flat 2D AI beat pretending to do bullet_orbit / orbit / flythrough / dolly_zoom MUST be hard-rejected
+    for impossible_mot in ("bullet_orbit", "orbit", "flythrough", "dolly_zoom"):
+        fake_3d = {
+            "title": "fake_3d",
+            "look": "optical_nocturne",
+            "beats": [
+                {"key": "b1", "shot_size": "MS", "camera_angle": "eye_level", "camera_motion": impossible_mot, "engine": "i2v_a14b", "duration_s": 2.0, "action": "Fake orbit", "hero_image": "a.jpg", "prompt": "glass vessel"},
+                {"key": "b2", "shot_size": "WS", "camera_angle": "low_angle", "camera_motion": "static", "engine": "i2v_ti2v_5b", "duration_s": 2.0, "action": "Hold", "hero_image": "b.jpg", "prompt": "Locked-off static frame."},
+            ],
+        }
+        errs_fake = hd.validate_hero_sequence(fake_3d)
+        assert any("requires real 3D geometry/trajectories" in e for e in errs_fake), f"Missed {impossible_mot}: {errs_fake}"
+
+    # 3. True 3D beat without any hero camera/time spectacle move (just static/dolly_in) MUST be hard-rejected
+    boring_3d = {
+        "title": "boring_3d",
+        "look": "optical_nocturne",
+        "beats": [
+            {"key": "b1", "shot_size": "CU", "camera_angle": "eye_level", "camera_motion": "static", "engine": "blender_native", "blender_script": "s1.py", "duration_s": 2.0, "action": "Hold on bowl"},
+            {"key": "b2", "shot_size": "WS", "camera_angle": "eye_level", "camera_motion": "dolly_in", "engine": "blender_native", "blender_script": "s2.py", "duration_s": 2.0, "action": "Slow drift"},
+        ],
+    }
+    assert any("Hero Spectacle Hard Gate failed" in e for e in hd.validate_hero_sequence(boring_3d))
+
+    # 4. Real 3D bullet-time 360 orbit / keyhole flythrough / 3D-guided orbit PASS cleanly
+    true_3d_bullet = {
+        "title": "bullet_time_glass_360",
+        "pattern": "bullet_time_freeze_orbit",
+        "look": "optical_nocturne",
+        "beats": [
+            {"key": "b1_drop", "shot_size": "CU", "camera_angle": "low_angle", "camera_motion": "dolly_in", "engine": "blender_native", "blender_script": "b1.py", "duration_s": 1.6, "action": "Glass vessel strikes dark pool"},
+            {"key": "b2_orbit", "shot_size": "MS", "camera_angle": "eye_level", "camera_motion": "bullet_orbit", "speed_ramp": "bullet_freeze", "engine": "blender_native", "blender_script": "b2.py", "duration_s": 2.6, "action": "Time freezes as camera whips 360 degrees around suspended glass shards and droplets"},
+            {"key": "b3_snap", "shot_size": "WS", "camera_angle": "high_angle", "camera_motion": "dolly_zoom", "engine": "blender_native", "blender_script": "b3.py", "duration_s": 2.0, "action": "Time snaps back to full speed as ripples radiate outward"},
+        ],
+    }
+    assert hd.validate_hero_sequence(true_3d_bullet) == []
+
 
 
 

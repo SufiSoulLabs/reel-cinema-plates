@@ -44,6 +44,19 @@ OPTICAL_BRIDGE_TRANSITIONS = frozenset({"whip_pan_left", "whip_pan_right", "zoom
 ALLOWED_SPEED_RAMPS = frozenset({"linear", "bullet_freeze", "whip_accel", "impact_slowmo", "snap_ramp"})
 SLOWMO_SPEED_RAMPS = frozenset({"bullet_freeze", "impact_slowmo"})
 ALLOWED_CADENCES = frozenset({"smooth_30", "on_twos_15"})
+TRUE_3D_ENGINES = frozenset({"blender_native", "i2v_ttm", "vace_depth_style"})
+TRUE_3D_ONLY_MOTIONS = frozenset({"bullet_orbit", "orbit", "flythrough", "dolly_zoom"})
+HERO_SPECTACLE_MOTIONS = frozenset({"bullet_orbit", "orbit", "flythrough", "dolly_zoom", "whip", "whip_pan", "crane"})
+
+
+def _is_true_3d_beat(beat: dict[str, Any]) -> bool:
+    """Return True when a beat is backed by real 3D geometry/physics/camera trajectories rather than flat 2D photo-animation."""
+    eng = str(beat.get("engine") or "").strip()
+    if eng in TRUE_3D_ENGINES:
+        return True
+    if eng == "i2v_ti2v_5b" and bool(beat.get("guide_video_mp4") or beat.get("blender_script")):
+        return True
+    return False
 
 # Hollow buzzwords that cameras, light meters, microphones, and stopwatches cannot measure (trigger AI statistical-average slop).
 SLOP_BUZZWORDS = (
@@ -248,6 +261,30 @@ def validate_hero_sequence(spec: dict[str, Any], *, strict_antislop: bool = Fals
             )
         if eng == "prebuilt_mp4" and not b.get("mp4"):
             errors.append(f"beats[{i}] ({key}): engine='prebuilt_mp4' requires 'mp4'")
+        if mot in TRUE_3D_ONLY_MOTIONS and eng != "prebuilt_mp4" and not _is_true_3d_beat(b):
+            errors.append(
+                f"beats[{i}] ({key}): camera_motion={mot!r} requires real 3D geometry/trajectories "
+                f"(engine in {sorted(TRUE_3D_ENGINES)} or 3D-guided 'i2v_ti2v_5b'), never flat 2D {eng!r}."
+            )
+
+    allow_flat_2d = bool(spec.get("allow_flat_2d_ai_only", False))
+    non_prebuilt = [b for b in beats if isinstance(b, dict) and str(b.get("engine") or "").strip() != "prebuilt_mp4"]
+    if non_prebuilt and not allow_flat_2d:
+        has_3d_spectacle = any(
+            _is_true_3d_beat(b)
+            and (
+                str(b.get("camera_motion") or "").strip() in HERO_SPECTACLE_MOTIONS
+                or str(b.get("speed_ramp") or "linear").strip() in SLOWMO_SPEED_RAMPS
+            )
+            for b in non_prebuilt
+        )
+        if not has_3d_spectacle:
+            errors.append(
+                "Hero Spectacle Hard Gate failed: sequence has no True-3D spectacle beat. "
+                "Flat 2D image-to-video photo-animation alone never counts as a hero shot — include at least one "
+                "real 3D beat (blender_native, i2v_ttm, vace_depth_style, or 3D-guided i2v_ti2v_5b) with a hero "
+                "camera/time move (bullet_orbit, orbit, flythrough, dolly_zoom, crane, whip, or bullet_freeze/impact_slowmo)."
+            )
 
     sound = spec.get("soundstage")
     if isinstance(sound, dict):
