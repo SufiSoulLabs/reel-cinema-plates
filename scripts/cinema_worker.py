@@ -1253,7 +1253,7 @@ def _run_batch_h100_impl(
                 pipe.set_adapters(["lightx2v"], adapter_weights=[1.0])
             if hasattr(pipe.vae, "enable_tiling"):
                 pipe.vae.enable_tiling()
-            _place_pipe(pipe, allow_direct=True)
+            _place_pipe(pipe, allow_direct=bool(gpu_tier["vram_gb"] >= 70.0))
             active_neg: str | None = None
             nag_procs = []
             timings["vace_load_s"] = round(time.perf_counter() - tl, 1)
