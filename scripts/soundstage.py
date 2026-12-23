@@ -142,13 +142,14 @@ def _render_score_impl(
             torch.cuda.empty_cache()
         llm = LLMHandler()
 
-    save_dir = "/dev/shm" if Path("/dev/shm").is_dir() else tempfile.gettempdir()
+    save_root = "/dev/shm" if Path("/dev/shm").is_dir() else tempfile.gettempdir()
     params = GenerationParams(caption=prompt, lyrics=lyrics, duration=float(duration), thinking=use_thinking)
     cfg = GenerationConfig(audio_format="wav", batch_size=1, seeds=[int(seed)], use_random_seed=False)
-    res = generate_music(dit, llm, params, cfg, save_dir=save_dir)
-    if not res.success:
-        raise RuntimeError(f"ACE-Step generation failed: {res.error}")
-    wav_bytes = Path(res.audios[0]["path"]).read_bytes()
+    with tempfile.TemporaryDirectory(dir=save_root) as ace_tmp:
+        res = generate_music(dit, llm, params, cfg, save_dir=ace_tmp)
+        if not res.success:
+            raise RuntimeError(f"ACE-Step generation failed: {res.error}")
+        wav_bytes = Path(res.audios[0]["path"]).read_bytes()
 
     del dit, llm
     gc.collect()

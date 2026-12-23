@@ -1309,6 +1309,103 @@ def test_v81_wangp_t4_and_arclength_fpv_spline():
     assert "MiniMax-H3" in excl_ids
 
 
+def test_v82_best_practices_and_ponytail_audit_fixes(tmp_path: Path):
+    """Verify v8.2 & Ponytail audit fixes: audio_guide/guidance_phases, ltx25 style_suffix, tag_clay_role, LTX lints, native audio in assemble_edl, and tempo_gate all-black NaN guard."""
+    import math
+    import subprocess
+    import types
+    from scripts import blender_worker as bw
+    from scripts import cinema_worker as cw
+    from scripts import hero_director as hd
+    from scripts import tempo_gate as tg
+
+    # 1. WanGP audio_guide (VGIA) + guidance_phases validation/clamping + cache key invalidation
+    job_ag = cw.build_wangp_ltx25_job(
+        prompt="sunlit atrium", clay_video="c.mp4", hero_frame="f0.jpg",
+        audio_guide="score.wav", guidance_phases=3, vram_gb=16.0,
+    )
+    assert job_ag["video_prompt_type"] == "VGIA" and job_ag["audio_guide"] == "score.wav"
+    assert job_ag["guidance_phases"] == 3
+    base_ltx = {"key": "l1", "mode": "ltx25_layout", "control_video_mp4": "c.mp4", "hero_image": "f0.jpg", "prompt": "glass dome"}
+    assert cw.validate_shots([{**base_ltx, "guidance_phases": 5}]) != []
+    assert cw.shot_sha256(base_ltx, ["h1"]) != cw.shot_sha256({**base_ltx, "guidance_phases": 3}, ["h1"])
+
+    # 2. Ponytail Audit Fix: ltx25_layout does NOT get hijacked by default Prussian-slate gouache style_suffix
+    assert cw.resolve_style_suffix(base_ltx) == ""
+    assert cw.resolve_style_suffix({**base_ltx, "style_suffix": " custom"}) == " custom"
+    assert "gouache" in (cw.resolve_style_suffix({"key": "w1", "mode": "i2v_a14b", "prompt": "x"}) or "").lower()
+
+    # 3. Multi-tone figure-ground clay helper (tag_clay_role -> pass_index 0/1/2/3)
+    helpers = bw._make_rcp_blender_helpers(None)
+    dummy = types.SimpleNamespace(pass_index=0)
+    assert helpers["tag_clay_role"](dummy, "hero") == 1 and dummy.pass_index == 1
+    assert helpers["tag_clay_role"](dummy, "mid") == 2 and dummy.pass_index == 2
+    assert helpers["tag_clay_role"](dummy, "bg") == 3 and dummy.pass_index == 3
+    try:
+        helpers["tag_clay_role"](dummy, "neon")
+        raise AssertionError("Expected ValueError for invalid clay role")
+    except ValueError:
+        pass
+
+    # 4. LTX-2.5 prose & soundscape prompt linter (catches tag soup & missing audio without false positives)
+    bad_ltx_spec = {
+        "beats": [{
+            "key": "b1", "engine": "ltx25_layout", "camera_motion": "orbit",
+            "prompt": "glass dome, teal light, marble floor, palm leaves, morning sun, crisp reflections, golden dust",
+        }]
+    }
+    ltx_warns = hd.lint_antislop_prompts(bad_ltx_spec)
+    assert any("tag soup" in w for w in ltx_warns)
+    assert any("synced audio" in w for w in ltx_warns)
+    good_ltx_spec = {
+        "beats": [{
+            "key": "b1", "engine": "ltx25_layout", "camera_motion": "orbit",
+            "prompt": (
+                "Medium shot orbiting smoothly around a sunlit glass fountain in an open marble conservatory. "
+                "Warm morning light passes through turquoise stained glass onto the stone basin. "
+                "Soft fountain water splashes gently in the quiet room."
+            ),
+        }]
+    }
+    assert hd.lint_antislop_prompts(good_ltx_spec) == []
+
+    # 5. Ponytail Audit Fix: assemble_edl preserves native beat audio when audio_wav=None
+    beat_with_audio = tmp_path / "beat_native_audio.mp4"
+    subprocess.run(
+        [
+            "ffmpeg", "-y", "-v", "error",
+            "-f", "lavfi", "-i", "testsrc2=size=128x224:rate=24:duration=0.6",
+            "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:duration=0.6",
+            "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "128k",
+            str(beat_with_audio),
+        ],
+        check=True,
+    )
+    out_edl = tmp_path / "assembled_native.mp4"
+    res_edl = hd.assemble_edl([{"key": "b1", "mp4": str(beat_with_audio)}], out_edl, fps=24, width=128, height=224)
+    assert res_edl["has_audio"] is True
+    a_probe = subprocess.check_output(
+        ["ffprobe", "-v", "error", "-select_streams", "a:0", "-show_entries", "stream=codec_name", "-of", "csv=p=0", str(out_edl)],
+        text=True,
+    ).strip()
+    assert a_probe == "aac"
+
+    # 6. Ponytail Audit Fix: tempo_gate emits finite 0.0 (not NaN) symmetry_diff_mean on an all-black clip
+    all_black = tmp_path / "all_black.mp4"
+    subprocess.run(
+        [
+            "ffmpeg", "-y", "-v", "error",
+            "-f", "lavfi", "-i", "color=c=black:s=128x224:r=24:d=0.4",
+            "-c:v", "libx264", "-pix_fmt", "yuv420p", str(all_black),
+        ],
+        check=True,
+    )
+    rep = tg.evaluate_hero_video(all_black, require_multibeat=False)
+    assert not math.isnan(rep["visual"]["symmetry_diff_mean"])
+    assert rep["visual"]["symmetry_diff_mean"] == 0.0
+    assert rep["verdict"] == "FAIL"
+
+
 
 
 

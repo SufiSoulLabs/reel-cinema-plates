@@ -95,14 +95,22 @@ def check_blender_primitive_slop(script_src: str) -> str | None:
     return None
 
 
+LTX_AUDIO_CUES = (
+    "sound", "audio", "ambience", "ambient", "fountain", "water", "rain", "wind", "birds", "birdsong",
+    "chime", "bell", "hum", "whisper", "footsteps", "splash", "crackle", "music", "cello", "piano",
+    "echo", "silence", "quiet", "hush", "rustl", "drip", "thunder", "waves", "ocean", "voice", "dialogue",
+)
+
+
 def lint_antislop_prompts(spec: dict[str, Any]) -> list[str]:
-    """Flag hollow buzzword prompts and static AI beats missing explicit camera-lock phrasing."""
+    """Flag hollow buzzword prompts, static AI beats missing camera-lock, and LTX-2.5 tag-soup / missing soundscape cues."""
     warnings: list[str] = []
     for i, b in enumerate(spec.get("beats") or []):
         if not isinstance(b, dict):
             continue
         key = str(b.get("key") or f"beat_{i + 1}")
-        prompt_l = str(b.get("prompt") or "").lower()
+        raw_prompt = str(b.get("prompt") or "").strip()
+        prompt_l = raw_prompt.lower()
         txt = f"{prompt_l} {b.get('action', '')}".lower()
         hits = [w for w in SLOP_BUZZWORDS if re.search(rf"\b{re.escape(w)}\b", txt)]
         if hits:
@@ -117,6 +125,19 @@ def lint_antislop_prompts(spec: dict[str, Any]) -> list[str]:
                 warnings.append(
                     f"beats[{i}] ({key}): camera_motion='static' on {eng} without explicit camera-lock phrasing "
                     "(add e.g. 'locked-off static frame, camera remains completely unmoving throughout')."
+                )
+        if eng == "ltx25_layout" and raw_prompt:
+            n_commas = raw_prompt.count(",")
+            n_sents = len([s for s in re.split(r"[.!?]+", raw_prompt) if s.strip()])
+            if n_commas >= 6 and n_sents < 2:
+                warnings.append(
+                    f"beats[{i}] ({key}): ltx25_layout prompt looks like comma-separated tag soup ({n_commas} commas, "
+                    f"{n_sents} sentence); rewrite as a flowing 4-8 sentence present-tense shot description."
+                )
+            if not b.get("audio_guide") and not any(cue in prompt_l for cue in LTX_AUDIO_CUES):
+                warnings.append(
+                    f"beats[{i}] ({key}): ltx25_layout generates synced audio natively — describe the ambient soundscape "
+                    "in the prompt (or provide 'audio_guide') so LTX-2.5 does not invent random background noise."
                 )
         if eng == "blender_native" and b.get("blender_script"):
             sp = Path(str(b["blender_script"]))
@@ -483,6 +504,26 @@ def assemble_edl(
     out_mp4.parent.mkdir(parents=True, exist_ok=True)
     beat_boundaries: list[tuple[str, float, float]] = []
 
+    def _probe_has_audio(p: Path) -> bool:
+        out = subprocess.check_output(
+            ["ffprobe", "-v", "error", "-select_streams", "a:0", "-show_entries", "stream=codec_type", "-of", "csv=p=0", str(p)],
+            text=True,
+        ).strip()
+        return bool(out)
+
+    will_replace_audio = (audio_wav is not None) or (
+        soundstage_spec is not None and audio_dir is not None and any(
+            isinstance(c, dict) and c.get("at_beat") for c in (soundstage_spec.get("sfx_cues") or [])
+        )
+    )
+    beat_has_audio = [False] * len(edl)
+    if not will_replace_audio:
+        for bi, b_item in enumerate(edl):
+            bp = Path(b_item["mp4"])
+            if bp.is_file():
+                beat_has_audio[bi] = _probe_has_audio(bp)
+    preserve_native_audio = (not will_replace_audio) and any(beat_has_audio)
+
     with tempfile.TemporaryDirectory() as td:
         tmp = Path(td)
         seg_files: list[Path] = []
@@ -520,20 +561,29 @@ def assemble_edl(
                     vf_parts.append("fps=15")  # Spider-Verse / tactile 15fps held-twos cadence inside 30fps CFR stream
                 vf_parts.extend([f"fps={fps}", "setsar=1"])
 
+                keep_seg_audio = preserve_native_audio and beat_has_audio[idx] and abs(speed - 1.0) <= 1e-3
                 cmd = ["ffmpeg", "-y", "-v", "error", "-ss", f"{t_start:.3f}", "-i", str(src)]
+                if preserve_native_audio and not keep_seg_audio:
+                    cmd.extend(["-f", "lavfi", "-i", "anullsrc=channel_layout=stereo:sample_rate=48000"])
                 if t_end is not None:
                     clip_in_dur = max(0.2, float(t_end) - t_start)
                     cmd.extend(["-t", f"{clip_in_dur:.3f}"])
                 elif dur_s is not None:
                     cmd.extend(["-t", f"{max(0.2, float(dur_s) * speed):.3f}"])
+                if preserve_native_audio:
+                    cmd.extend(["-map", "0:v:0", "-map", "0:a:0" if keep_seg_audio else "1:a:0"])
+                else:
+                    cmd.append("-an")
                 cmd.extend([
-                    "-an", "-vf", ",".join(vf_parts),
+                    "-vf", ",".join(vf_parts),
                     "-c:v", "libx264", "-preset", "fast", "-crf", "15",
                     "-pix_fmt", "yuv420p", "-r", str(fps), "-vsync", "cfr",
                     "-video_track_timescale", "30000",
                     "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709",
-                    str(seg_out),
                 ])
+                if preserve_native_audio:
+                    cmd.extend(["-c:a", "aac", "-b:a", "192k", "-ar", "48000", "-ac", "2", "-shortest"])
+                cmd.append(str(seg_out))
                 subprocess.run(cmd, check=True)
             else:
                 src_fps, src_total_dur = _probe_video_fps_and_dur(src)
@@ -580,19 +630,25 @@ def assemble_edl(
                     )
                     out_arr = np.stack(finished, axis=0)
 
-                proc = subprocess.Popen(
-                    [
-                        "ffmpeg", "-y", "-v", "error",
-                        "-f", "rawvideo", "-vcodec", "rawvideo", "-pix_fmt", "rgb24",
-                        "-s", f"{width}x{height}", "-r", str(fps), "-i", "-",
-                        "-an", "-c:v", "libx264", "-preset", "fast", "-crf", "15",
-                        "-pix_fmt", "yuv420p", "-r", str(fps), "-vsync", "cfr",
-                        "-video_track_timescale", "30000",
-                        "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709",
-                        str(seg_out),
-                    ],
-                    stdin=subprocess.PIPE,
-                )
+                ff_ramp = [
+                    "ffmpeg", "-y", "-v", "error",
+                    "-f", "rawvideo", "-vcodec", "rawvideo", "-pix_fmt", "rgb24",
+                    "-s", f"{width}x{height}", "-r", str(fps), "-i", "-",
+                ]
+                if preserve_native_audio:
+                    ff_ramp.extend(["-f", "lavfi", "-i", "anullsrc=channel_layout=stereo:sample_rate=48000", "-map", "0:v:0", "-map", "1:a:0"])
+                else:
+                    ff_ramp.append("-an")
+                ff_ramp.extend([
+                    "-c:v", "libx264", "-preset", "fast", "-crf", "15",
+                    "-pix_fmt", "yuv420p", "-r", str(fps), "-vsync", "cfr",
+                    "-video_track_timescale", "30000",
+                    "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709",
+                ])
+                if preserve_native_audio:
+                    ff_ramp.extend(["-c:a", "aac", "-b:a", "192k", "-ar", "48000", "-ac", "2", "-shortest"])
+                ff_ramp.append(str(seg_out))
+                proc = subprocess.Popen(ff_ramp, stdin=subprocess.PIPE)
                 assert proc.stdin is not None
                 proc.stdin.write(out_arr.tobytes())
                 proc.stdin.close()
@@ -623,26 +679,29 @@ def assemble_edl(
             effective_wav = Path(audio_dir) / "master_cinema_audio.wav"
 
         concat_txt = tmp / "concat.txt"
-        concat_txt.write_text("\n".join(f"file '{p.resolve()}'" for p in seg_files) + "\n", encoding="utf-8")
+        concat_lines = [f"file '{str(p.resolve()).replace(chr(39), chr(39) + chr(92) + chr(39) + chr(39))}'" for p in seg_files]
+        concat_txt.write_text("\n".join(concat_lines) + "\n", encoding="utf-8")
         silent_mp4 = tmp / "assembled_silent.mp4" if effective_wav is not None else out_mp4
-        # Lossless stream-copy concat (all segments share exact H.264 / 30fps / 30000 timescale / bt709 params — zero generation loss!)
-        subprocess.run(
-            [
-                "ffmpeg", "-y", "-v", "error",
-                "-f", "concat", "-safe", "0", "-i", str(concat_txt),
-                "-c:v", "copy", "-movflags", "+faststart", str(silent_mp4),
-            ],
-            check=True,
-        )
+        # Lossless stream-copy concat (all segments share exact H.264 / timescale / bt709 & optional 48kHz AAC params)
+        concat_cmd = [
+            "ffmpeg", "-y", "-v", "error",
+            "-f", "concat", "-safe", "0", "-i", str(concat_txt),
+            "-c:v", "copy",
+        ]
+        if preserve_native_audio:
+            concat_cmd.extend(["-c:a", "copy"])
+        concat_cmd.extend(["-movflags", "+faststart", str(silent_mp4)])
+        subprocess.run(concat_cmd, check=True)
 
         if effective_wav is not None and Path(effective_wav).is_file():
             mux_video_audio(silent_mp4, Path(effective_wav), out_mp4)
 
+    has_final_audio = bool((effective_wav is not None and Path(effective_wav).is_file()) or preserve_native_audio)
     return {
         "out_mp4": str(out_mp4),
         "total_duration_s": round(cursor_s, 3),
         "beats": beat_boundaries,
-        "has_audio": bool(effective_wav is not None and Path(effective_wav).is_file()),
+        "has_audio": has_final_audio,
         "audio_wav": str(effective_wav) if (effective_wav is not None and Path(effective_wav).is_file()) else None,
     }
 
@@ -805,7 +864,7 @@ def direct_hero_sequence(
                     ctrl_kw["backend"] = "local"
                 render_blender_beat(script_p, ctrl_dir, **ctrl_kw)
                 sh["control_video_mp4"] = str(ctrl_mp4)
-            for pf in ("hero_image", "last_image", "frame_start", "frame_end", "control_video_mp4", "guide_video_mp4", "mask_video_mp4"):
+            for pf in ("hero_image", "last_image", "frame_start", "frame_end", "control_video_mp4", "guide_video_mp4", "mask_video_mp4", "audio_guide"):
                 if sh.get(pf):
                     sh[pf] = str(_res(sh[pf]))
             if sh.get("ref_images"):

@@ -299,6 +299,8 @@ def build_wangp_ltx25_job(
     clay_video: Path | str,
     hero_frame: Path | str,
     extra_keyframes: list[Path | str] | None = None,
+    audio_guide: Path | str | None = None,
+    guidance_phases: int = 2,
     num_frames: int = 73,
     width: int | None = None,
     height: int | None = None,
@@ -315,14 +317,15 @@ def build_wangp_ltx25_job(
     prompt_s = str(prompt).strip()
     if not prompt_s.lower().startswith("match the appearance reference"):
         prompt_s = f"Match the appearance reference: {prompt_s}"
-    return {
+    phases = max(1, min(3, int(guidance_phases)))
+    job: dict[str, Any] = {
         "model_type": "ltx2_25_22B_layout_to_render",
-        "video_prompt_type": "VGI",
+        "video_prompt_type": "VGIA" if audio_guide else "VGI",
         "video_guide": str(clay_video),
         "image_refs": refs,
         "prompt": prompt_s,
         "num_inference_steps": 8,
-        "guidance_phases": 2,
+        "guidance_phases": phases,
         "video_length": n_f,
         "resolution": f"{w64}x{h64}",
         "denoising_strength": 1.0,
@@ -333,6 +336,9 @@ def build_wangp_ltx25_job(
         "force_fps": "control",
         "seed": int(seed),
     }
+    if audio_guide:
+        job["audio_guide"] = str(audio_guide)
+    return job
 
 
 def build_wangp_ltx25_cmd(
@@ -373,6 +379,8 @@ def resolve_exhibit_b_safe(shot: dict[str, Any]) -> bool:
 def resolve_style_suffix(shot: dict[str, Any]) -> str | None:
     if "style_suffix" in shot:
         return shot["style_suffix"]
+    if str(shot.get("mode") or "").strip() == "ltx25_layout":
+        return ""  # Painted Stage 0 hero frame defines the exact visual style; appending a preset suffix fights it
     return LOOK_STYLE_SUFFIXES.get(resolve_look(shot), "")
 
 
@@ -754,6 +762,9 @@ def validate_shots(shots: list[dict[str, Any]]) -> list[str]:
         ofps = s.get("out_fps")
         if ofps is not None and int(ofps) not in (24, 30, 60):
             errors.append(f"shots[{i}] ({key}): out_fps must be 24, 30, or 60, got {ofps!r}")
+        gp = s.get("guidance_phases")
+        if gp is not None and (not isinstance(gp, int) or gp < 1 or gp > 3):
+            errors.append(f"shots[{i}] ({key}): guidance_phases must be an integer in [1, 3], got {gp!r}")
         if mode == "i2v_ttm" and not (s.get("hero_image") and s.get("guide_video_mp4")):
             errors.append(f"shots[{i}] ({key}): mode='i2v_ttm' requires 'hero_image' and a real 3D 'guide_video_mp4'")
     return errors
@@ -775,6 +786,7 @@ def shot_sha256(shot: dict[str, Any], asset_hashes: list[str]) -> str:
         "tstrong_index": ts,
         "ttm_union_frame0": bool(shot.get("ttm_union_frame0", True)) if has_ttm else None,
         "ttm_mask_dilate": int(shot.get("ttm_mask_dilate", 1)) if has_ttm else None,
+        "guidance_phases": int(shot.get("guidance_phases", 2)) if mode == "ltx25_layout" else None,
         "look": look,
         "look_preset": _get_look_preset(look),
         "exhibit_b_safe": resolve_exhibit_b_safe(shot),
@@ -793,7 +805,7 @@ def shot_sha256(shot: dict[str, Any], asset_hashes: list[str]) -> str:
         "out_fps": resolve_out_fps(shot),
         "seed": int(shot.get("seed", 42)),
         "asset_hashes": asset_hashes,
-        "pipeline_ver": "rcp-v8.0-3d-directed-cinema",
+        "pipeline_ver": "rcp-v8.2-3d-directed-cinema",
     }
     return hashlib.sha256(json.dumps(payload, sort_keys=True).encode("utf-8")).hexdigest()
 
@@ -1042,6 +1054,7 @@ def _run_batch_h100_impl(
         return False
 
     raw_clips: dict[str, tuple[list[np.ndarray], float, int | None, bool]] = {}
+    raw_audio_sources: dict[str, Path] = {}
     timings: dict[str, float] = {}
     vace_jobs = [j for j in jobs if j["mode"] in ("vace_matchcut", "vace_depth_style")]
     a14b_jobs = [j for j in jobs if j["mode"] in ("i2v_a14b", "i2v_ttm")]
@@ -1510,6 +1523,10 @@ def _run_batch_h100_impl(
                         rp = tmp / f"{j['key']}_ref{ri}.jpg"
                         ImageOps.fit(Image.open(io.BytesIO(rb)).convert("RGB"), fit_wh, method=Image.Resampling.LANCZOS).save(rp, quality=95)
                         extra_kfs.append(rp)
+                    ag_path: Path | None = None
+                    if j.get("audio_guide_bytes"):
+                        ag_path = tmp / f"{j['key']}_audio_guide.wav"
+                        ag_path.write_bytes(j["audio_guide_bytes"])
                     wgp_out = tmp / f"{j['key']}_wangp_out"
                     wgp_out.mkdir(parents=True, exist_ok=True)
                     cfg_path = tmp / f"{j['key']}_wangp.json"
@@ -1518,6 +1535,8 @@ def _run_batch_h100_impl(
                         clay_video=cp,
                         hero_frame=hp,
                         extra_keyframes=extra_kfs,
+                        audio_guide=ag_path,
+                        guidance_phases=int(j.get("guidance_phases", 2)),
                         num_frames=int(j["frames"]),
                         width=fit_wh[0],
                         height=fit_wh[1],
@@ -1546,6 +1565,7 @@ def _run_batch_h100_impl(
                         flush=True,
                     )
                     raw_clips[j["key"]] = (_to_u8(dec), 24.0, j.get("out_frames"), False)
+                    raw_audio_sources[j["key"]] = mp4s[-1]
             else:
                 ltx_dir = cache_root / "ltx25"
                 ltx_dir.mkdir(parents=True, exist_ok=True)
@@ -1612,6 +1632,7 @@ def _run_batch_h100_impl(
                     timings[f"gen_{j['key']}_s"] = dt
                     print(f"[ltx25_layout] {j['key']} ({len(dec)}f@24fps 1088x1920 refs={1 + len(extra_kfs)}) generated in {dt}s", flush=True)
                     raw_clips[j["key"]] = (_to_u8(dec), 24.0, j.get("out_frames"), False)
+                    raw_audio_sources[j["key"]] = raw_out
 
         # 3) Native 1:1 24fps bypass OR symmetric MIT RIFE v4.26 (2x/4x midpoints) + bicubic 1080x1920 + GPU Look Finish
         job_by_key = {str(j["key"]): j for j in jobs}
@@ -1687,13 +1708,21 @@ def _run_batch_h100_impl(
                         rife_frames.append(torch.from_numpy(frs[i0]).permute(2, 0, 1).float().div_(255.0))
 
                 out_mp4 = tmp / f"{key}.mp4"
-                proc = subprocess.Popen(
-                    ["ffmpeg", "-y", "-v", "error", "-f", "rawvideo", "-vcodec", "rawvideo", "-pix_fmt", "rgb24",
-                     "-s", "1080x1920", "-r", str(out_fps), "-i", "-", "-c:v", "libx264", "-preset", "fast", "-crf", "15",
-                     "-pix_fmt", "yuv420p", "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709",
-                     "-movflags", "+faststart", str(out_mp4)],
-                    stdin=subprocess.PIPE,
-                )
+                audio_src = raw_audio_sources.get(key) if (not clip_uses_rife and custom_out_f is None) else None
+                ff_cmd = [
+                    "ffmpeg", "-y", "-v", "error", "-f", "rawvideo", "-vcodec", "rawvideo", "-pix_fmt", "rgb24",
+                    "-s", "1080x1920", "-r", str(out_fps), "-i", "-",
+                ]
+                if audio_src is not None and audio_src.is_file():
+                    ff_cmd.extend(["-i", str(audio_src), "-map", "0:v:0", "-map", "1:a:0?"])
+                ff_cmd.extend([
+                    "-c:v", "libx264", "-preset", "fast", "-crf", "15",
+                    "-pix_fmt", "yuv420p", "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709",
+                ])
+                if audio_src is not None and audio_src.is_file():
+                    ff_cmd.extend(["-c:a", "aac", "-b:a", "192k", "-ar", "48000", "-shortest"])
+                ff_cmd.extend(["-movflags", "+faststart", str(out_mp4)])
+                proc = subprocess.Popen(ff_cmd, stdin=subprocess.PIPE)
                 assert proc.stdin is not None
 
                 for f_idx, rf in enumerate(rife_frames):
@@ -1799,7 +1828,7 @@ def generate_plates(
         look = resolve_look(s)
         named_paths = [
             (field, _resolve(s.get(field)))
-            for field in ("hero_image", "last_image", "frame_start", "frame_end", "control_video_mp4", "guide_video_mp4", "mask_video_mp4")
+            for field in ("hero_image", "last_image", "frame_start", "frame_end", "control_video_mp4", "guide_video_mp4", "mask_video_mp4", "audio_guide")
             if s.get(field)
         ]
         ref_named = [(f"ref_images[{i}]", _resolve(r)) for i, r in enumerate(s.get("ref_images") or [])]
@@ -1827,6 +1856,7 @@ def generate_plates(
             "tstrong_index": ts_idx,
             "ttm_union_frame0": bool(s.get("ttm_union_frame0", True)),
             "ttm_mask_dilate": int(s.get("ttm_mask_dilate", 1)),
+            "guidance_phases": int(s.get("guidance_phases", 2)),
             "look": look,
             "look_preset": _get_look_preset(look),
             "role": str(s.get("role") or "framed_plate").strip(),
@@ -1866,6 +1896,10 @@ def generate_plates(
             job["hero_bytes"] = hp.read_bytes()
             if ref_paths:
                 job["ref_bytes"] = [p.read_bytes() for p in ref_paths if p.is_file()][:2]
+            if mode == "ltx25_layout" and s.get("audio_guide"):
+                ag = _resolve(s["audio_guide"])
+                if ag and ag.is_file():
+                    job["audio_guide_bytes"] = ag.read_bytes()
         pending.append(job)
 
     if not pending:

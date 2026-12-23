@@ -1486,10 +1486,23 @@ def _make_rcp_blender_helpers(bpy_mod: Any, *, work_dir: Path | None = None) -> 
             brushes.append(dp_b)
         return {"canvas": dp_c, "surface": surf, "brushes": brushes}
 
+    _CLAY_ROLE_INDEX = {"default": 0, "hero": 1, "mid": 2, "bg": 3}
+
+    def tag_clay_role(obj: Any, role: str = "hero") -> int:
+        """Assign neutral clay value tier via pass_index (hero=1 bright, mid=2 medium, bg=3 dark) for LTX-2.5 silhouette clarity."""
+        r = str(role or "default").strip().lower()
+        if r not in _CLAY_ROLE_INDEX:
+            raise ValueError(f"Invalid clay role {role!r}; allowed={sorted(_CLAY_ROLE_INDEX)}")
+        idx = _CLAY_ROLE_INDEX[r]
+        if obj is not None:
+            obj.pass_index = idx
+        return idx
+
     return {
         "link_light": link_light,
         "enable_caustics": enable_caustics,
         "mark_ttm_mask": mark_ttm_mask,
+        "tag_clay_role": tag_clay_role,
         "make_gouache_material": make_gouache_material,
         "make_translucent_liquid_material": make_translucent_liquid_material,
         "make_thin_film_glass_material": make_thin_film_glass_material,
@@ -2006,14 +2019,30 @@ def _render_blender_chunk_impl(
             nt.links.new(inv.outputs["Color"], comp.inputs["Image"])
             depth_out_node = comp
         elif mode == "clay_layout":
-            # Fast matte neutral-grey clay material override (pure 2-bounce Cycles GI gives crisp crevices 8x faster than ShaderNodeAmbientOcclusion)
+            # Fast matte neutral-grey clay material override with optional 4-tier Object Index value separation (0=0.56, 1=0.76 hero, 2=0.48 mid, 3=0.28 bg)
             clay_mat = bpy.data.materials.new("RCP_ClayLayout")
             clay_mat.use_nodes = True
             cnt = clay_mat.node_tree
             cnt.nodes.clear()
             c_out = cnt.nodes.new("ShaderNodeOutputMaterial")
             c_bsdf = cnt.nodes.new("ShaderNodeBsdfPrincipled")
-            c_bsdf.inputs["Base Color"].default_value = (0.56, 0.56, 0.56, 1.0)
+            c_info = cnt.nodes.new("ShaderNodeObjectInfo")
+            c_div = cnt.nodes.new("ShaderNodeMath")
+            c_div.operation = "DIVIDE"
+            c_div.use_clamp = True
+            c_div.inputs[1].default_value = 3.0
+            c_ramp = cnt.nodes.new("ShaderNodeValToRGB")
+            c_ramp.color_ramp.interpolation = "CONSTANT"
+            els = c_ramp.color_ramp.elements
+            els[0].position, els[0].color = 0.0, (0.56, 0.56, 0.56, 1.0)
+            els[1].position, els[1].color = 0.25, (0.76, 0.76, 0.76, 1.0)
+            e2 = els.new(0.58)
+            e2.color = (0.48, 0.48, 0.48, 1.0)
+            e3 = els.new(0.88)
+            e3.color = (0.28, 0.28, 0.28, 1.0)
+            cnt.links.new(c_info.outputs["Object Index"], c_div.inputs[0])
+            cnt.links.new(c_div.outputs["Value"], c_ramp.inputs["Fac"])
+            cnt.links.new(c_ramp.outputs["Color"], c_bsdf.inputs["Base Color"])
             c_bsdf.inputs["Roughness"].default_value = 0.82
             if "Specular IOR Level" in c_bsdf.inputs:
                 c_bsdf.inputs["Specular IOR Level"].default_value = 0.18

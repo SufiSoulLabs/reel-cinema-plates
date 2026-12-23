@@ -359,7 +359,8 @@ def evaluate_hero_video(
     num_cuts = max(0, len(shots) - 1)
     mean_p99 = float(p99_arr.mean())
     sharp_mean = float(np.mean([r["sharp"] for r in rows])) if rows else 0.0
-    sym_mean = float(np.mean([r["sym_diff"] for r in rows if not r["black"]])) if rows else 0.0
+    non_black_sym = [r["sym_diff"] for r in rows if not r["black"]]
+    sym_mean = float(np.mean(non_black_sym)) if non_black_sym else 0.0
     black_frames = sum(1 for r in rows if r["black"])
 
     failures: list[str] = []
