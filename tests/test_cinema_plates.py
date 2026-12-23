@@ -343,7 +343,7 @@ def test_blender_worker_cycles_config_and_sha256_cache(tmp_path: Path, monkeypat
 
 
 def test_cinema_worker_validation_sha256_and_gpu_finish_ssot(tmp_path: Path, monkeypatch) -> None:
-    assert ALLOWED_MODES == frozenset({"i2v_a14b", "i2v_ttm", "i2v_ti2v_5b", "vace_depth_style", "vace_matchcut"})
+    assert ALLOWED_MODES == frozenset({"i2v_a14b", "i2v_ttm", "i2v_ti2v_5b", "vace_depth_style", "vace_matchcut", "ltx25_layout"})
     assert DEFAULT_LOOK == "graphic_twilight"
     assert "miniature_twilight" not in ALLOWED_LOOKS and "custom" in ALLOWED_LOOKS
     assert resolve_exhibit_b_safe({"key": "a", "mode": "i2v_a14b", "prompt": "x"}) is True
@@ -1161,6 +1161,84 @@ def test_v72_hero_spectacle_hard_gate() -> None:
         ],
     }
     assert hd.validate_hero_sequence(true_3d_bullet) == []
+
+
+def test_v80_3d_directed_cinema_clay_depth_vace_hq_and_ltx25(tmp_path: Path) -> None:
+    import scripts.blender_worker as bw
+    import scripts.cinema_worker as cw
+    import scripts.hero_director as hd
+
+    # 1. Auto-calibrated Mist depth prevents close-up white clipping
+    s_close, d_close = bw.compute_mist_range_from_distances(1.2, 4.8)
+    assert abs(s_close - 1.05) < 1e-4 and abs(d_close - 5.0) < 1e-4
+    s_min, d_min = bw.compute_mist_range_from_distances(0.05, 0.1)
+    assert s_min == 0.05 and d_min >= 0.5
+
+    # 2. Fast clay_layout Cycles config + keyframe PNG export
+    cfg_clay = bw.build_cycles_gpu_config(width=1088, height=1920, samples=48, mode="clay_layout")
+    assert cfg_clay["mode"] == "clay_layout" and cfg_clay["samples"] == 16 and cfg_clay["max_bounces"] == 4
+    assert cfg_clay["use_compositor"] is False and cfg_clay["use_motion_blur"] is False
+    cfg_depth = bw.build_cycles_gpu_config(width=720, height=1280, samples=48, mode="depth_canny")
+    assert cfg_depth["samples"] == 8 and cfg_depth["use_denoising"] is False
+
+    fdir = tmp_path / "clay_frames"
+    fdir.mkdir()
+    for fi in (1, 13, 25):
+        Image.new("RGB", (16, 16), (fi * 8, 80, 90)).save(fdir / f"frame_{fi:04d}.png")
+    kfs = bw._export_layout_keyframes(fdir, [1, 13, 25], tmp_path / "clay_out", "clay")
+    assert set(kfs.keys()) == {"f0", "fmid", "fend"}
+    assert all(Path(p).is_file() for p in kfs.values())
+
+    # 3. Upgraded Apache-2.0 vace_depth_style supports un-distilled base_hq (20 steps, CFG=5, NAG=0) & cache invalidation
+    v_fast = {"key": "v1", "mode": "vace_depth_style", "control_video_mp4": "d.mp4", "hero_image": "f0.png", "prompt": "glass vessel"}
+    v_hq = {**v_fast, "lora_preset": "base_hq"}
+    assert cw.validate_shots([v_fast, {**v_hq, "key": "v2"}]) == []
+    assert cw.resolve_steps(v_fast) == 6 and cw.resolve_nag_scale(v_fast) == 3.5
+    assert cw.resolve_steps(v_hq) == 20 and cw.resolve_nag_scale(v_hq) == 0.0
+    assert cw.shot_sha256(v_fast, ["h1", "h2"]) != cw.shot_sha256(v_hq, ["h1", "h2"])
+
+    # 4. LTX-2.5 22B IC-LoRA Layout-To-Render: validation, 8k+1 frame snapping, CLI builder, True-3D hard-gate compliance
+    ltx_shot = {"key": "l1", "mode": "ltx25_layout", "role": "hero_full", "control_video_mp4": "clay.mp4", "hero_image": "f0.png", "prompt": "blown glass orbit"}
+    assert cw.validate_shots([ltx_shot]) == []
+    assert cw.resolve_out_fps(ltx_shot) == 24 and cw.resolve_nag_scale(ltx_shot) == 0.0 and cw.resolve_steps(ltx_shot) == 8
+    assert cw.snap_ltx25_frames(72) == 65 and cw.snap_ltx25_frames(65) == 65 and cw.snap_ltx25_frames(10) == 17
+    assert any("clay layout" in e for e in cw.validate_shots([{"key": "bad_ltx", "mode": "ltx25_layout", "prompt": "x"}]))
+
+    cmd_40 = cw.build_ltx25_ic_lora_cmd(
+        python_exe="/venv/bin/python", prompt="glass hall", clay_video="clay.mp4", hero_frame="f0.png",
+        out_mp4="out.mp4", model_dir="/cache/ltx25", lora_path="/cache/ltx25/loras/layout.safetensors",
+        extra_keyframes=["fmid.png", "fend.png"], num_frames=72, width=1088, height=1920, fps=24, seed=7, vram_gb=40.0,
+    )
+    assert "--stage-2-ic-lora" in cmd_40 and "--quantization" in cmd_40 and "fp8-cast" in cmd_40
+    assert cmd_40[cmd_40.index("--num-frames") + 1] == "65"
+    assert cmd_40.count("--image") == 3
+    cmd_80 = cw.build_ltx25_ic_lora_cmd(
+        python_exe="/venv/bin/python", prompt="glass hall", clay_video="clay.mp4", hero_frame="f0.png",
+        out_mp4="out.mp4", model_dir="/cache/ltx25", lora_path="/cache/ltx25/loras/layout.safetensors",
+        num_frames=65, vram_gb=80.0,
+    )
+    assert "--quantization" not in cmd_80
+
+    # 5. Director 8k+1 frame snapping, True-3D hard-gate compliance, anti-primitive-slop lint, and optional_community_models manifest
+    assert hd.smart_frames_for_beat({"engine": "ltx25_layout", "duration_s": 2.2}) % 8 == 1
+    seq_ltx = {
+        "title": "v8_ltx_proof",
+        "fps": 24,
+        "look": "optical_nocturne",
+        "beats": [
+            {"key": "b1_fpv", "shot_size": "WS", "camera_angle": "eye_level", "camera_motion": "flythrough", "engine": "ltx25_layout", "blender_script": "b1.py", "hero_image": "f0.png", "duration_s": 2.2, "action": "FPV dive down arched hall"},
+            {"key": "b2_orbit", "shot_size": "MS", "camera_angle": "low_angle", "camera_motion": "bullet_orbit", "engine": "vace_depth_style", "lora_preset": "base_hq", "blender_script": "b2.py", "hero_image": "f1.png", "duration_s": 2.4, "action": "300-degree bullet-time orbit around frozen splash"},
+        ],
+    }
+    assert hd.validate_hero_sequence(seq_ltx) == []
+    assert hd.check_blender_primitive_slop("bpy.ops.mesh.primitive_cube_add(size=1)") is not None
+    assert hd.check_blender_primitive_slop("bpy.ops.mesh.primitive_plane_add(); RCP_BLENDER['fetch_polyhaven_cc0']('vase')") is None
+
+    mf = json.loads((ROOT / "references" / "license_manifest.json").read_text(encoding="utf-8"))
+    assert len(mf["models"]) == 16
+    opt_ids = {e["id"] for e in mf.get("optional_community_models") or []}
+    assert "Lightricks/LTX-2.5" in opt_ids and "Lightricks/LTX-2.5-22b-IC-LoRA-Layout-To-Render" in opt_ids
+
 
 
 

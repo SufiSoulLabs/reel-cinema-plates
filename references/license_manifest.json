@@ -114,5 +114,23 @@
       "commercial_ok": true,
       "url": "https://www.si.edu/openaccess"
     }
+  ],
+  "optional_community_models": [
+    {
+      "id": "Lightricks/LTX-2.5",
+      "role": "22B open-weight 24fps audio-video foundation model powering optional ltx25_layout 3D-to-cinema rendering on Colab A100",
+      "license": "LTX-2.x-Community-Under-10M",
+      "commercial_ok_under_10m_usd": true,
+      "gated_hf_token_required": true,
+      "url": "https://huggingface.co/Lightricks/LTX-2.5"
+    },
+    {
+      "id": "Lightricks/LTX-2.5-22b-IC-LoRA-Layout-To-Render",
+      "role": "Dec 2026 IC-LoRA turning rough Blender clay_layout playblasts + 1-3 painted keyframes into finished 1080p@24fps cinema shots",
+      "license": "LTX-2.x-Community-Under-10M",
+      "commercial_ok_under_10m_usd": true,
+      "gated_hf_token_required": true,
+      "url": "https://huggingface.co/Lightricks/LTX-2.5-22b-IC-LoRA-Layout-To-Render"
+    }
   ]
 }

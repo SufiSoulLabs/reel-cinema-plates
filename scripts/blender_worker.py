@@ -30,7 +30,7 @@ except ImportError:
     modal = None  # Allows running blender_worker.py directly on Google Colab GPU or local bpy without Modal installed
 
 APP_NAME = "reel-cinema-blender"
-ALLOWED_BLENDER_MODES = frozenset({"beauty", "depth_canny", "ttm_guide"})
+ALLOWED_BLENDER_MODES = frozenset({"beauty", "depth_canny", "ttm_guide", "clay_layout"})
 ALLOWED_STYLIZE = frozenset({"none", "painterly", "graphic_ink", "optical_caustics"})
 
 if modal is not None:
@@ -46,6 +46,19 @@ if modal is not None:
 else:
     app = None
     blender_gpu_image = None
+
+
+def compute_mist_range_from_distances(
+    min_dist: float,
+    max_dist: float,
+    *,
+    near_pad: float = 0.15,
+    far_pad: float = 1.25,
+) -> tuple[float, float]:
+    """Return calibrated Blender Mist `(start, depth)` spanning scene bounds without clipping close-ups."""
+    d_near = max(0.05, float(min_dist) - float(near_pad))
+    d_far = max(d_near + 0.5, float(max_dist) + float(far_pad))
+    return round(d_near, 4), round(d_far - d_near, 4)
 
 
 def build_cycles_gpu_config(
@@ -70,8 +83,15 @@ def build_cycles_gpu_config(
         sty = "none"
 
     res_pct = 35 if draft else 100
-    spp = max(8, int(samples // 3)) if draft else (min(16, max(8, int(samples))) if mode == "ttm_guide" else max(1, int(samples)))
-    adaptive_thr = 0.04 if (draft or mode == "ttm_guide") else 0.015
+    if draft:
+        spp = max(8, int(samples // 3))
+    elif mode in ("ttm_guide", "clay_layout"):
+        spp = min(16, max(8, int(samples)))
+    elif mode == "depth_canny":
+        spp = min(8, max(4, int(samples)))
+    else:
+        spp = max(1, int(samples))
+    adaptive_thr = 0.04 if (draft or mode in ("ttm_guide", "clay_layout", "depth_canny")) else 0.015
     use_compositor = mode == "beauty" and not draft
     glare_mix = -0.86 if look == "graphic_twilight" else (-0.72 if look == "optical_nocturne" else -0.90)
     opt_fin = (look == "optical_nocturne") if optical_finish is None else bool(optical_finish)
@@ -90,15 +110,15 @@ def build_cycles_gpu_config(
         "denoising_input_passes": "RGB_ALBEDO_NORMAL",
         "denoising_use_gpu": True,
         "sample_clamp_indirect": 10.0,
-        "max_bounces": 8,
-        "diffuse_bounces": 4,
-        "glossy_bounces": 4,
-        "transmission_bounces": 8,
+        "max_bounces": 4 if mode == "clay_layout" else 8,
+        "diffuse_bounces": 2 if mode == "clay_layout" else 4,
+        "glossy_bounces": 1 if mode == "clay_layout" else 4,
+        "transmission_bounces": 2 if mode == "clay_layout" else 8,
         "enable_caustics": sty == "optical_caustics",
         "use_motion_blur": bool(enable_motion_blur and mode == "beauty"),
         "motion_blur_shutter": 0.45,
-        "view_transform": "AgX" if mode in ("beauty", "ttm_guide") else "Raw",
-        "agx_look": "AgX - Medium High Contrast" if mode in ("beauty", "ttm_guide") else "None",
+        "view_transform": "AgX" if mode in ("beauty", "ttm_guide", "clay_layout") else "Raw",
+        "agx_look": "AgX - Medium High Contrast" if mode in ("beauty", "ttm_guide", "clay_layout") else "None",
         "use_compositor": use_compositor,
         "optical_finish": bool(opt_fin and use_compositor),
         "stylize": sty,
@@ -1879,12 +1899,48 @@ def _render_blender_chunk_impl(
         scene = bpy.context.scene
         mode = str(cfg.get("mode", "beauty"))
 
-        # Optional 3D Mist depth pass for `vace_depth_style` (Blender 3D geometry -> Wan2.1-VACE control)
+        # Optional 3D Mist depth pass for `vace_depth_style` (auto-calibrated to actual camera-to-scene distances!)
         depth_out_node = None
         mask_dir: Path | None = None
         if mode == "depth_canny":
+            from mathutils import Vector
+
             vl = scene.view_layers[0]
             vl.use_pass_mist = True
+            # Auto-calibrate Mist range across sampled frames so close-up hero scenes never clip to pure white
+            sample_idxs = sorted({frames[0], frames[len(frames) // 2], frames[-1]}) if frames else [1]
+            dists: list[float] = []
+            cam = scene.camera
+            if cam is not None:
+                for sf in sample_idxs:
+                    scene.frame_set(int(sf))
+                    cam_pos = cam.matrix_world.translation
+                    cam_fwd = (cam.matrix_world.to_quaternion() @ Vector((0.0, 0.0, -1.0))).normalized()
+                    for obj in scene.objects:
+                        if obj.type != "MESH" or obj.hide_render:
+                            continue
+                        if not getattr(obj, "visible_camera", True):
+                            continue
+                        for corner in obj.bound_box:
+                            wc = obj.matrix_world @ Vector(corner)
+                            rel = wc - cam_pos
+                            proj = float(rel.dot(cam_fwd))
+                            if 0.05 < proj < 80.0:
+                                dists.append(proj)
+            if dists:
+                dists.sort()
+                d_lo = dists[max(0, int(len(dists) * 0.02))]
+                d_hi = dists[min(len(dists) - 1, int(len(dists) * 0.96))]
+                m_start, m_depth = compute_mist_range_from_distances(d_lo, d_hi)
+            else:
+                m_start, m_depth = 0.5, 18.0
+            if scene.world is None:
+                scene.world = bpy.data.worlds.new("DepthMistWorld")
+            scene.world.mist_settings.use_mist = True
+            scene.world.mist_settings.falloff = "LINEAR"
+            scene.world.mist_settings.start = float(m_start)
+            scene.world.mist_settings.depth = float(m_depth)
+            print(f"[blender-depth] auto-calibrated Mist start={m_start:.2f}m depth={m_depth:.2f}m ({len(dists)} samples)", flush=True)
             scene.use_nodes = True
             nt = scene.node_tree
             nt.nodes.clear()
@@ -1894,6 +1950,49 @@ def _render_blender_chunk_impl(
             nt.links.new(rl.outputs["Mist"], inv.inputs["Color"])
             nt.links.new(inv.outputs["Color"], comp.inputs["Image"])
             depth_out_node = comp
+        elif mode == "clay_layout":
+            # Crisp neutral-grey AO clay material override for 3D-to-Video layout-to-render (LTX-2.5 / keyframe painting)
+            clay_mat = bpy.data.materials.new("RCP_ClayLayout")
+            clay_mat.use_nodes = True
+            cnt = clay_mat.node_tree
+            cnt.nodes.clear()
+            c_out = cnt.nodes.new("ShaderNodeOutputMaterial")
+            c_bsdf = cnt.nodes.new("ShaderNodeBsdfPrincipled")
+            c_bsdf.inputs["Roughness"].default_value = 0.78
+            if "Specular IOR Level" in c_bsdf.inputs:
+                c_bsdf.inputs["Specular IOR Level"].default_value = 0.22
+            c_ao = cnt.nodes.new("ShaderNodeAmbientOcclusion")
+            c_ao.samples = 8
+            c_ao.inputs["Distance"].default_value = 1.6
+            c_ao.inputs["Color"].default_value = (0.58, 0.58, 0.58, 1.0)
+            c_mix = cnt.nodes.new("ShaderNodeMix")
+            c_mix.data_type = "RGBA"
+            c_mix.blend_type = "MULTIPLY"
+            c_mix.inputs["Factor"].default_value = 0.85
+            c_mix.inputs["A"].default_value = (0.58, 0.58, 0.58, 1.0)
+            cnt.links.new(c_ao.outputs["AO"], c_mix.inputs["B"])
+            cnt.links.new(c_mix.outputs["Result"], c_bsdf.inputs["Base Color"])
+            cnt.links.new(c_bsdf.outputs["BSDF"], c_out.inputs["Surface"])
+            scene.view_layers[0].material_override = clay_mat
+            # Clean soft neutral studio ambient so clay silhouettes & depth planes always read crisply
+            wld = bpy.data.worlds.new("RCP_ClayStudioWorld")
+            scene.world = wld
+            wld.use_nodes = True
+            wnt = wld.node_tree
+            wnt.nodes.clear()
+            w_out = wnt.nodes.new("ShaderNodeOutputWorld")
+            w_bg = wnt.nodes.new("ShaderNodeBackground")
+            w_bg.inputs["Color"].default_value = (0.34, 0.34, 0.36, 1.0)
+            w_bg.inputs["Strength"].default_value = 0.85
+            wnt.links.new(w_bg.outputs["Background"], w_out.inputs["Surface"])
+            # Ensure one clean directional clay key light so 3D form has crisp readable light/shadow sides
+            if not any(o.type == "LIGHT" and not o.hide_render for o in scene.objects):
+                l_sun = bpy.data.lights.new("ClayKeySun", type="SUN")
+                l_sun.energy = 2.6
+                l_sun.angle = 0.25
+                lo_sun = bpy.data.objects.new("ClayKeySun", l_sun)
+                scene.collection.objects.link(lo_sun)
+                lo_sun.rotation_euler = (0.85, 0.2, 0.7)
         elif mode == "ttm_guide":
             # Single-pass dual export: RGB guide (Composite) + binary Object-Index=1 motion mask (OutputFile)
             vl = scene.view_layers[0]
@@ -2008,7 +2107,7 @@ def _blender_beat_sha256(
         "fps": int(fps),
         "cfg": cfg,
         "assets": {k: hashlib.sha256(v).hexdigest()[:16] for k, v in sorted(assets.items())},
-        "worker_ver": "v7.0",
+        "worker_ver": "v8.0",
     }
     return hashlib.sha256(json.dumps(payload, sort_keys=True).encode("utf-8")).hexdigest()
 
@@ -2027,6 +2126,23 @@ def _encode_png_seq_to_mp4(frames_dir: Path, pattern: str, out_mp4: Path, fps: i
         ],
         check=True,
     )
+
+
+def _export_layout_keyframes(frames_dir: Path, all_frames: list[int], out_dir: Path, prefix: str) -> dict[str, str]:
+    """Copy start, middle, and end layout frames into `out_dir/keyframes/` for pixel-aligned AI keyframe painting."""
+    if not all_frames:
+        return {}
+    kf_dir = out_dir / "keyframes"
+    kf_dir.mkdir(parents=True, exist_ok=True)
+    picks = [("f0", all_frames[0]), ("fmid", all_frames[len(all_frames) // 2]), ("fend", all_frames[-1])]
+    exported: dict[str, str] = {}
+    for tag, f_idx in picks:
+        src = frames_dir / f"frame_{int(f_idx):04d}.png"
+        if src.is_file():
+            dst = kf_dir / f"{prefix}_{tag}.png"
+            dst.write_bytes(src.read_bytes())
+            exported[tag] = str(dst)
+    return exported
 
 
 def render_blender_beat(
@@ -2080,6 +2196,7 @@ def render_blender_beat(
     mp4_ready = (out_mp4 is None) or bool(frame_list) or Path(out_mp4).is_file()
     mask_ready = (mode != "ttm_guide") or (out_mask_mp4 is None) or bool(frame_list) or Path(out_mask_mp4).is_file()
     if cache.get(cache_key) == beat_hash and all(p.is_file() for p in expected_pngs) and mp4_ready and mask_ready:
+        kfs = _export_layout_keyframes(frames_dir, all_frames, out_dir, "clay" if mode == "clay_layout" else mode) if mode in ("clay_layout", "depth_canny") else {}
         return {
             "status": "CACHE_HIT",
             "frames_dir": str(frames_dir),
@@ -2091,6 +2208,7 @@ def render_blender_beat(
             "stylize": cfg["stylize"],
             "out_mp4": str(out_mp4) if (out_mp4 is not None and not frame_list) else None,
             "out_mask_mp4": str(out_mask_mp4) if (mode == "ttm_guide" and out_mask_mp4 is not None and not frame_list) else None,
+            "keyframes": kfs,
             "elapsed_s": round(time.perf_counter() - t0, 2),
         }
 
@@ -2126,6 +2244,7 @@ def render_blender_beat(
     if mode == "ttm_guide" and out_mask_mp4 is not None and not frame_list and saved_masks:
         _encode_png_seq_to_mp4(masks_dir, "mask_%04d.png", Path(out_mask_mp4), fps)
         mask_mp4_str = str(out_mask_mp4)
+    kfs = _export_layout_keyframes(frames_dir, all_frames, out_dir, "clay" if mode == "clay_layout" else mode) if mode in ("clay_layout", "depth_canny") else {}
 
     cache[cache_key] = beat_hash
     mf_path.write_text(json.dumps(cache, indent=2, sort_keys=True) + "\n", encoding="utf-8")
@@ -2142,12 +2261,13 @@ def render_blender_beat(
         "stylize": cfg["stylize"],
         "out_mp4": mp4_str,
         "out_mask_mp4": mask_mp4_str,
+        "keyframes": kfs,
         "elapsed_s": round(time.perf_counter() - t0, 2),
     }
 
 
 def main() -> int:
-    ap = argparse.ArgumentParser(description="Render a Blender 4.5 beat on Modal L4 or local/Colab GPU (v7.0).")
+    ap = argparse.ArgumentParser(description="Render a Blender 4.5 beat on Modal L4 or local/Colab GPU (v8.0).")
     ap.add_argument("script", type=Path)
     ap.add_argument("--out-dir", type=Path, required=True)
     ap.add_argument("--out-mp4", type=Path, default=None)
@@ -2160,7 +2280,7 @@ def main() -> int:
     ap.add_argument("--samples", type=int, default=48)
     ap.add_argument("--chunk-size", type=int, default=24)
     ap.add_argument("--look", type=str, default="graphic_twilight")
-    ap.add_argument("--mode", choices=["beauty", "depth_canny", "ttm_guide"], default="beauty")
+    ap.add_argument("--mode", choices=["beauty", "depth_canny", "ttm_guide", "clay_layout"], default="beauty")
     ap.add_argument("--stylize", choices=["none", "painterly", "graphic_ink", "optical_caustics"], default="graphic_ink")
     ap.add_argument("--draft", action="store_true")
     ap.add_argument("--local", action="store_true", help="Render directly on local/Colab GPU without Modal")

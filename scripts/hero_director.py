@@ -36,7 +36,7 @@ ALLOWED_CAMERA_MOTIONS = frozenset({
     "flythrough", "whip", "dolly_zoom", "whip_pan", "bullet_orbit",
 })
 ALLOWED_ENGINES = frozenset({
-    "blender_native", "vace_depth_style", "i2v_a14b", "i2v_ttm", "i2v_ti2v_5b", "vace_matchcut", "prebuilt_mp4"
+    "blender_native", "vace_depth_style", "ltx25_layout", "i2v_a14b", "i2v_ttm", "i2v_ti2v_5b", "vace_matchcut", "prebuilt_mp4"
 })
 ALLOWED_COMPUTE_BACKENDS = frozenset({"modal", "local", "colab"})
 ALLOWED_TRANSITIONS = frozenset({"hard_cut", "match_cut", "whip_pan_left", "whip_pan_right", "zoom_punch"})
@@ -44,7 +44,7 @@ OPTICAL_BRIDGE_TRANSITIONS = frozenset({"whip_pan_left", "whip_pan_right", "zoom
 ALLOWED_SPEED_RAMPS = frozenset({"linear", "bullet_freeze", "whip_accel", "impact_slowmo", "snap_ramp"})
 SLOWMO_SPEED_RAMPS = frozenset({"bullet_freeze", "impact_slowmo"})
 ALLOWED_CADENCES = frozenset({"smooth_30", "on_twos_15"})
-TRUE_3D_ENGINES = frozenset({"blender_native", "i2v_ttm", "vace_depth_style"})
+TRUE_3D_ENGINES = frozenset({"blender_native", "i2v_ttm", "vace_depth_style", "ltx25_layout"})
 TRUE_3D_ONLY_MOTIONS = frozenset({"bullet_orbit", "orbit", "flythrough", "dolly_zoom"})
 HERO_SPECTACLE_MOTIONS = frozenset({"bullet_orbit", "orbit", "flythrough", "dolly_zoom", "whip", "whip_pan", "crane"})
 
@@ -80,6 +80,19 @@ def load_cinematography_patterns() -> dict[str, Any]:
 
 
 STATIC_CAMERA_CUES = ("static", "locked", "fixed", "unmoving", "stationary", "tripod", "still camera", "still frame")
+REAL_3D_ASSET_CUES = ("fetch_polyhaven_cc0", "fetch_smithsonian_cc0", "import_scene.gltf", ".glb", ".gltf", "import_mesh")
+
+
+def check_blender_primitive_slop(script_src: str) -> str | None:
+    """Warn when a full blender_native beauty script relies solely on raw Python primitives without scanned/sculpted 3D assets."""
+    src = str(script_src or "")
+    if "primitive_" in src and not any(cue in src for cue in REAL_3D_ASSET_CUES):
+        return (
+            "Raw primitive-only Blender scene detected (no CC0 Poly Haven / Smithsonian / .glb asset imports). "
+            "Use this script as a 'clay_layout'/'depth_canny' 3D director for ltx25_layout or vace_depth_style, "
+            "or load real scanned/sculpted 3D assets before shipping blender_native beauty."
+        )
+    return None
 
 
 def lint_antislop_prompts(spec: dict[str, Any]) -> list[str]:
@@ -105,19 +118,27 @@ def lint_antislop_prompts(spec: dict[str, Any]) -> list[str]:
                     f"beats[{i}] ({key}): camera_motion='static' on {eng} without explicit camera-lock phrasing "
                     "(add e.g. 'locked-off static frame, camera remains completely unmoving throughout')."
                 )
+        if eng == "blender_native" and b.get("blender_script"):
+            sp = Path(str(b["blender_script"]))
+            if sp.is_file():
+                msg = check_blender_primitive_slop(sp.read_text(encoding="utf-8", errors="ignore"))
+                if msg:
+                    warnings.append(f"beats[{i}] ({key}): {msg}")
     return warnings
 
 
 def smart_frames_for_beat(beat: dict[str, Any], *, base_fps: float | None = None) -> int:
-    """Compute engine-FPS-aware Wan/VACE frame count (4k+1) covering trim_start_s + duration_s*speed + 0.60s tail buffer."""
+    """Compute engine-FPS-aware Wan/VACE (4k+1) or LTX-2.5 (8k+1) frame count covering trim_start_s + duration_s*speed + 0.60s tail."""
+    eng = str(beat.get("engine") or "i2v_a14b").strip()
     if beat.get("frames") is not None:
         raw = int(beat["frames"])
+        if eng == "ltx25_layout":
+            return max(17, ((raw - 1) // 8) * 8 + 1)
         return max(17, ((raw - 1) // 4) * 4 + 1)
-    eng = str(beat.get("engine") or "i2v_a14b").strip()
     if eng == "vace_matchcut":
         return 33
-    eff_fps = float(base_fps) if base_fps is not None else (24.0 if eng == "i2v_ti2v_5b" else 16.0)
-    max_f = 97 if eff_fps >= 22.0 else 81  # Stay strictly within Wan 2.2's documented non-looping temporal horizon
+    eff_fps = float(base_fps) if base_fps is not None else (24.0 if eng in ("i2v_ti2v_5b", "ltx25_layout") else 16.0)
+    max_f = 97 if eff_fps >= 22.0 else 81  # Stay strictly within non-looping temporal horizon
     t_start = max(0.0, float(beat.get("trim_start_s", 0.0)))
     dur_s = float(beat.get("duration_s", 2.0))
     speed = max(0.25, min(4.0, float(beat.get("speed", 1.0))))
@@ -125,7 +146,10 @@ def smart_frames_for_beat(beat: dict[str, Any], *, base_fps: float | None = None
     tempo_scale = (30.0 / 32.0) if (eff_fps < 20.0 and int(beat.get("out_fps") or 30) == 30) else 1.0
     needed_s = t_start + (dur_s * speed) / tempo_scale + 0.60
     needed_f = int(math.ceil(needed_s * eff_fps))
-    snapped = ((max(33, needed_f) - 1 + 3) // 4) * 4 + 1
+    if eng == "ltx25_layout":
+        snapped = ((max(25, needed_f) - 1 + 7) // 8) * 8 + 1
+    else:
+        snapped = ((max(33, needed_f) - 1 + 3) // 4) * 4 + 1
     return min(max_f, snapped)
 
 
@@ -258,6 +282,12 @@ def validate_hero_sequence(spec: dict[str, Any], *, strict_antislop: bool = Fals
         ):
             errors.append(
                 f"beats[{i}] ({key}): engine='i2v_ttm' requires 'hero_image' and a real 3D 'guide_video_mp4' or 'blender_script'"
+            )
+        if eng in ("ltx25_layout", "vace_depth_style") and not (
+            b.get("hero_image") and (b.get("control_video_mp4") or b.get("blender_script"))
+        ):
+            errors.append(
+                f"beats[{i}] ({key}): engine={eng!r} requires 'hero_image' and a real 3D 'control_video_mp4' or 'blender_script'"
             )
         if eng == "prebuilt_mp4" and not b.get("mp4"):
             errors.append(f"beats[{i}] ({key}): engine='prebuilt_mp4' requires 'mp4'")
@@ -664,6 +694,7 @@ def direct_hero_sequence(
     a14b_fast = [b for b in a14b_all if str(b.get("lora_preset") or ("base_hq" if b["engine"] == "i2v_ttm" else "slowmo_fix")).strip() != "base_hq"]
     ti2v_5b_beats = [b for b in beats if b["engine"] == "i2v_ti2v_5b"]
     vace_beats = [b for b in beats if b["engine"] in ("vace_matchcut", "vace_depth_style")]
+    ltx25_beats = [b for b in beats if b["engine"] == "ltx25_layout"]
     sound_spec = spec.get("soundstage")
 
     # Pre-compute planned beat boundaries so symbolic `at_beat` audio cues render & mix cleanly on the first pass too!
@@ -718,9 +749,9 @@ def direct_hero_sequence(
             if str(b.get("speed_ramp") or "linear").strip() in SLOWMO_SPEED_RAMPS:
                 sh.setdefault("out_fps", 60)
             else:
-                sh.setdefault("out_fps", target_fps)
+                sh.setdefault("out_fps", 24 if eng == "ltx25_layout" else target_fps)
             sh["frames"] = smart_frames_for_beat({**b, "out_fps": sh["out_fps"]})
-            # If an i2v_ttm / i2v_ti2v_5b beat provides a blender_script without a prebuilt guide_video_mp4, render ttm_guide first!
+            # Auto-render Blender 3D guide (ttm_guide / clay_layout / depth_canny) if blender_script is provided without prebuilt video
             if eng in ("i2v_ttm", "i2v_ti2v_5b") and b.get("blender_script") and not b.get("guide_video_mp4"):
                 b_key = str(b["key"])
                 script_p = _res(b["blender_script"])
@@ -749,9 +780,36 @@ def direct_hero_sequence(
                 sh["guide_video_mp4"] = str(guide_mp4)
                 if res_ttm.get("out_mask_mp4") and mask_mp4.is_file():
                     sh["mask_video_mp4"] = str(mask_mp4)
+            elif eng in ("ltx25_layout", "vace_depth_style") and b.get("blender_script") and not b.get("control_video_mp4"):
+                b_key = str(b["key"])
+                script_p = _res(b["blender_script"])
+                assert script_p is not None and script_p.is_file(), f"Missing blender_script: {script_p}"
+                is_ltx = (eng == "ltx25_layout")
+                bl_mode = "clay_layout" if is_ltx else "depth_canny"
+                ctrl_dir = out_dir / "blender" / f"{b_key}_{bl_mode}"
+                ctrl_mp4 = ctrl_dir / f"{bl_mode}.mp4"
+                assets_p = {ak: _res(av) for ak, av in (b.get("assets") or {}).items()}
+                ctrl_kw: dict[str, Any] = dict(
+                    num_frames=int(sh["frames"]),
+                    fps=24 if is_ltx else 16,
+                    width=1088 if is_ltx else (720 if sh.get("native_720p", False) else 480),
+                    height=1920 if is_ltx else (1280 if sh.get("native_720p", False) else 832),
+                    samples=int(b.get("layout_samples", 12 if is_ltx else 6)),
+                    chunk_size=int(b.get("chunk_size", 25)),
+                    look=look,
+                    mode=bl_mode,
+                    assets_paths={k: v for k, v in assets_p.items() if v is not None},
+                    out_mp4=ctrl_mp4,
+                )
+                if use_local:
+                    ctrl_kw["backend"] = "local"
+                render_blender_beat(script_p, ctrl_dir, **ctrl_kw)
+                sh["control_video_mp4"] = str(ctrl_mp4)
             for pf in ("hero_image", "last_image", "frame_start", "frame_end", "control_video_mp4", "guide_video_mp4", "mask_video_mp4"):
                 if sh.get(pf):
                     sh[pf] = str(_res(sh[pf]))
+            if sh.get("ref_images"):
+                sh["ref_images"] = [str(_res(rp)) for rp in sh["ref_images"] if rp]
             shots_payload.append(sh)
         group_dir = out_dir / "beats" / group_name
         group_dir.mkdir(parents=True, exist_ok=True)
@@ -777,23 +835,25 @@ def direct_hero_sequence(
 
     beat_mp4s: dict[str, Path] = {}
     if use_local:
-        # Run sequentially on single Colab/local GPU so Blender, Wan/VACE, and Soundstage never fight for VRAM!
+        # Run sequentially on single Colab/local GPU so Blender, Wan/VACE/LTX-2.5, and Soundstage never fight for VRAM!
         beat_mp4s.update(_run_blender())
         beat_mp4s.update(_run_h100_group("a14b_fast", a14b_fast))
         beat_mp4s.update(_run_h100_group("a14b_hq", a14b_hq))
         beat_mp4s.update(_run_h100_group("ti2v_5b", ti2v_5b_beats))
         beat_mp4s.update(_run_h100_group("vace", vace_beats))
+        beat_mp4s.update(_run_h100_group("ltx25", ltx25_beats))
         audio_wav = _run_audio()
     else:
-        # Concurrent Modal fan-out: L4 Blender + H100 A14B fast + per-beat parallel H100 base_hq + TI2V-5B + VACE + L40S Soundstage
+        # Concurrent Modal fan-out: L4 Blender + H100 A14B fast + per-beat parallel H100 base_hq + TI2V-5B + VACE + LTX-2.5 + L40S Soundstage
         hq_groups = [(f"a14b_hq_{hi}", [hb]) for hi, hb in enumerate(a14b_hq)] if len(a14b_hq) > 1 else ([("a14b_hq", a14b_hq)] if a14b_hq else [])
-        max_workers = max(6, 5 + len(hq_groups))
+        max_workers = max(7, 6 + len(hq_groups))
         with ThreadPoolExecutor(max_workers=max_workers) as pool:
             f_bl = pool.submit(_run_blender)
             f_fast = pool.submit(_run_h100_group, "a14b_fast", a14b_fast)
             f_hqs = [pool.submit(_run_h100_group, gname, gbeats) for gname, gbeats in hq_groups]
             f_5b = pool.submit(_run_h100_group, "ti2v_5b", ti2v_5b_beats)
             f_vace = pool.submit(_run_h100_group, "vace", vace_beats)
+            f_ltx = pool.submit(_run_h100_group, "ltx25", ltx25_beats)
             f_au = pool.submit(_run_audio)
             beat_mp4s.update(f_bl.result())
             beat_mp4s.update(f_fast.result())
@@ -801,6 +861,7 @@ def direct_hero_sequence(
                 beat_mp4s.update(fh.result())
             beat_mp4s.update(f_5b.result())
             beat_mp4s.update(f_vace.result())
+            beat_mp4s.update(f_ltx.result())
             audio_wav = f_au.result()
 
     for b in beats:
