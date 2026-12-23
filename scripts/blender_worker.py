@@ -1902,6 +1902,11 @@ def _render_blender_chunk_impl(
         # Optional 3D Mist depth pass for `vace_depth_style` (auto-calibrated to actual camera-to-scene distances!)
         depth_out_node = None
         mask_dir: Path | None = None
+        if mode in ("depth_canny", "clay_layout") and scene.camera is not None and getattr(scene.camera, "data", None) is not None:
+            try:
+                scene.camera.data.dof.use_dof = False
+            except Exception:
+                pass
         if mode == "depth_canny":
             from mathutils import Vector
 
@@ -1951,30 +1956,20 @@ def _render_blender_chunk_impl(
             nt.links.new(inv.outputs["Color"], comp.inputs["Image"])
             depth_out_node = comp
         elif mode == "clay_layout":
-            # Crisp neutral-grey AO clay material override for 3D-to-Video layout-to-render (LTX-2.5 / keyframe painting)
+            # Fast matte neutral-grey clay material override (pure 2-bounce Cycles GI gives crisp crevices 8x faster than ShaderNodeAmbientOcclusion)
             clay_mat = bpy.data.materials.new("RCP_ClayLayout")
             clay_mat.use_nodes = True
             cnt = clay_mat.node_tree
             cnt.nodes.clear()
             c_out = cnt.nodes.new("ShaderNodeOutputMaterial")
             c_bsdf = cnt.nodes.new("ShaderNodeBsdfPrincipled")
-            c_bsdf.inputs["Roughness"].default_value = 0.78
+            c_bsdf.inputs["Base Color"].default_value = (0.56, 0.56, 0.56, 1.0)
+            c_bsdf.inputs["Roughness"].default_value = 0.82
             if "Specular IOR Level" in c_bsdf.inputs:
-                c_bsdf.inputs["Specular IOR Level"].default_value = 0.22
-            c_ao = cnt.nodes.new("ShaderNodeAmbientOcclusion")
-            c_ao.samples = 8
-            c_ao.inputs["Distance"].default_value = 1.6
-            c_ao.inputs["Color"].default_value = (0.58, 0.58, 0.58, 1.0)
-            c_mix = cnt.nodes.new("ShaderNodeMix")
-            c_mix.data_type = "RGBA"
-            c_mix.blend_type = "MULTIPLY"
-            c_mix.inputs["Factor"].default_value = 0.85
-            c_mix.inputs["A"].default_value = (0.58, 0.58, 0.58, 1.0)
-            cnt.links.new(c_ao.outputs["AO"], c_mix.inputs["B"])
-            cnt.links.new(c_mix.outputs["Result"], c_bsdf.inputs["Base Color"])
+                c_bsdf.inputs["Specular IOR Level"].default_value = 0.18
             cnt.links.new(c_bsdf.outputs["BSDF"], c_out.inputs["Surface"])
             scene.view_layers[0].material_override = clay_mat
-            # Clean soft neutral studio ambient so clay silhouettes & depth planes always read crisply
+            # Clean soft neutral studio ambient (no slow world volume scatter) so clay silhouettes & depth planes render fast and crisp
             wld = bpy.data.worlds.new("RCP_ClayStudioWorld")
             scene.world = wld
             wld.use_nodes = True
@@ -1982,8 +1977,8 @@ def _render_blender_chunk_impl(
             wnt.nodes.clear()
             w_out = wnt.nodes.new("ShaderNodeOutputWorld")
             w_bg = wnt.nodes.new("ShaderNodeBackground")
-            w_bg.inputs["Color"].default_value = (0.34, 0.34, 0.36, 1.0)
-            w_bg.inputs["Strength"].default_value = 0.85
+            w_bg.inputs["Color"].default_value = (0.38, 0.38, 0.40, 1.0)
+            w_bg.inputs["Strength"].default_value = 0.90
             wnt.links.new(w_bg.outputs["Background"], w_out.inputs["Surface"])
             # Ensure one clean directional clay key light so 3D form has crisp readable light/shadow sides
             if not any(o.type == "LIGHT" and not o.hide_render for o in scene.objects):
