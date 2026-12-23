@@ -138,6 +138,21 @@
       "commercial_ok_under_10m_usd": true,
       "gated_hf_token_required": true,
       "url": "https://huggingface.co/Lightricks/LTX-2.5-22b-IC-LoRA-Layout-To-Render"
+    },
+    {
+      "id": "deepbeepmeep/WanGP",
+      "role": "Headless INT8 ConvRot + WGPKernels memory runner enabling LTX-2.5 22B Layout-To-Render hands-off on 16GB Colab T4 --high-mem (--attention sdpa, zero gated HF_TOKEN)",
+      "license": "WanGP-Community-2.0",
+      "commercial_ok_with_attribution": true,
+      "saas_resell_allowed": false,
+      "gated_hf_token_required": false,
+      "url": "https://github.com/deepbeepmeep/WanGP"
+    }
+  ],
+  "excluded_models": [
+    {
+      "id": "MiniMax-H3",
+      "reason": "License excludes commercial/production deployment across US, EU, and UK territories."
     }
   ]
 }

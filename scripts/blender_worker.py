@@ -652,11 +652,13 @@ def _make_rcp_blender_helpers(bpy_mod: Any, *, work_dir: Path | None = None) -> 
         look_ahead: float = 0.08,
         bank_strength: float = 0.45,
         lens_mm: float = 24.0,
+        focus_target: tuple[float, float, float] | None = None,
     ) -> list[dict[str, Any]]:
         nf = int(num_frames or bpy_mod.context.scene.frame_end or 49)
         kfs = compute_camera_rig_keyframes(
             "fpv_spline", nf,
-            waypoints=waypoints, look_ahead=look_ahead, bank_strength=bank_strength, lens_mm=lens_mm,
+            waypoints=waypoints, look_ahead=look_ahead, bank_strength=bank_strength,
+            lens_mm=lens_mm, focus_target=focus_target,
         )
         _apply_rig_keyframes(cam_obj, kfs)
         return kfs
@@ -1614,57 +1616,105 @@ def compute_camera_rig_keyframes(rig_type: str, num_frames: int, **params: Any) 
             })
         return kfs
 
-    # fpv_spline: Catmull-Rom interpolation across 3D waypoints with banking roll into lateral turns
+    # fpv_spline: Centripetal Catmull-Rom + arc-length constant-speed sampling + smoothed banking roll
     pts = [tuple(float(c) for c in p) for p in (params.get("waypoints") or [(0.0, -6.0, 2.0), (1.5, -2.0, 1.2), (-0.8, 2.5, 0.8), (0.0, 6.0, 1.0)])]
     if len(pts) < 2:
         raise ValueError("fpv_spline requires at least 2 waypoints")
     look_ahead = max(0.01, float(params.get("look_ahead", 0.08)))
     bank_s = float(params.get("bank_strength", 0.45))
     lens = float(params.get("lens_mm", 24.0))
+    raw_ft = params.get("focus_target")
+    focus_target = tuple(float(c) for c in raw_ft[:3]) if raw_ft is not None else None
 
-    def _catmull(u_val: float) -> tuple[float, float, float]:
-        u_c = max(0.0, min(1.0, u_val))
-        n_seg = len(pts) - 1
-        seg_f = u_c * n_seg
-        idx = min(n_seg - 1, int(seg_f))
-        t = seg_f - idx
-        p0 = pts[max(0, idx - 1)]
-        p1 = pts[idx]
-        p2 = pts[min(n_seg, idx + 1)]
-        p3 = pts[min(n_seg, idx + 2)]
-        t2, t3 = t * t, t * t * t
-        out_c = []
-        for k in range(3):
-            v = 0.5 * (
-                (2.0 * p1[k])
-                + (-p0[k] + p2[k]) * t
-                + (2.0 * p0[k] - 5.0 * p1[k] + 4.0 * p2[k] - p3[k]) * t2
-                + (-p0[k] + 3.0 * p1[k] - 3.0 * p2[k] + p3[k]) * t3
-            )
-            out_c.append(v)
-        return (out_c[0], out_c[1], out_c[2])
+    def _dist(a: tuple[float, float, float], b: tuple[float, float, float]) -> float:
+        return math.sqrt((b[0] - a[0]) ** 2 + (b[1] - a[1]) ** 2 + (b[2] - a[2]) ** 2)
 
+    def _lerp3(a: tuple[float, float, float], b: tuple[float, float, float], w: float) -> tuple[float, float, float]:
+        return (a[0] + (b[0] - a[0]) * w, a[1] + (b[1] - a[1]) * w, a[2] + (b[2] - a[2]) * w)
+
+    # Pad phantom endpoints linearly so start/end tangents never kink or overshoot
+    p_start = (2.0 * pts[0][0] - pts[1][0], 2.0 * pts[0][1] - pts[1][1], 2.0 * pts[0][2] - pts[1][2])
+    p_end = (2.0 * pts[-1][0] - pts[-2][0], 2.0 * pts[-1][1] - pts[-2][1], 2.0 * pts[-1][2] - pts[-2][2])
+    ext = [p_start, *pts, p_end]
+
+    def _centripetal_seg(p0, p1, p2, p3, u_seg: float) -> tuple[float, float, float]:
+        # Barry-Goldman centripetal Catmull-Rom (alpha=0.5): zero cusps or overshoot on uneven spacing
+        t0 = 0.0
+        t1 = t0 + max(1e-4, _dist(p0, p1) ** 0.5)
+        t2 = t1 + max(1e-4, _dist(p1, p2) ** 0.5)
+        t3 = t2 + max(1e-4, _dist(p2, p3) ** 0.5)
+        t = t1 + max(0.0, min(1.0, u_seg)) * (t2 - t1)
+        a1 = _lerp3(p0, p1, (t - t0) / (t1 - t0))
+        a2 = _lerp3(p1, p2, (t - t1) / (t2 - t1))
+        a3 = _lerp3(p2, p3, (t - t2) / (t3 - t2))
+        b1 = _lerp3(a1, a2, (t - t0) / (t2 - t0))
+        b2 = _lerp3(a2, a3, (t - t1) / (t3 - t1))
+        return _lerp3(b1, b2, (t - t1) / (t2 - t1))
+
+    # Build arc-length lookup table across all segments for constant real travel speed
+    n_seg = len(pts) - 1
+    lut_n = max(128, n_seg * 64)
+    lut_pts: list[tuple[float, float, float]] = []
+    lut_s: list[float] = [0.0]
+    for j in range(lut_n + 1):
+        sf = (j / lut_n) * n_seg
+        idx = min(n_seg - 1, int(sf))
+        pt = _centripetal_seg(ext[idx], ext[idx + 1], ext[idx + 2], ext[idx + 3], sf - idx)
+        if j > 0:
+            lut_s.append(lut_s[-1] + _dist(lut_pts[-1], pt))
+        lut_pts.append(pt)
+    total_len = max(1e-6, lut_s[-1])
+
+    def _at_arclen(u_val: float) -> tuple[float, float, float]:
+        target_s = max(0.0, min(1.0, u_val)) * total_len
+        lo, hi = 0, lut_n
+        while lo + 1 < hi:
+            mid = (lo + hi) // 2
+            if lut_s[mid] <= target_s:
+                lo = mid
+            else:
+                hi = mid
+        span = max(1e-9, lut_s[hi] - lut_s[lo])
+        return _lerp3(lut_pts[lo], lut_pts[hi], (target_s - lut_s[lo]) / span)
+
+    positions = [_at_arclen(i / denom) for i in range(nf)]
+    raw_rolls: list[float] = []
+    du = max(0.025, 1.0 / max(12, nf))
     for i in range(nf):
         u = i / denom
-        pos = _catmull(u)
-        tgt = _catmull(min(1.0, u + look_ahead))
-        if u >= 1.0 - 1e-4:
-            prev = _catmull(max(0.0, 1.0 - look_ahead))
-            tgt = (pos[0] + (pos[0] - prev[0]), pos[1] + (pos[1] - prev[1]), pos[2] + (pos[2] - prev[2]))
-        # Estimate signed horizontal curvature for physically banked FPV roll
-        du = 0.03
-        p_prev = _catmull(max(0.0, u - du))
-        p_next = _catmull(min(1.0, u + du))
+        pos = positions[i]
+        p_prev = _at_arclen(max(0.0, u - du))
+        p_next = _at_arclen(min(1.0, u + du))
         v1 = (pos[0] - p_prev[0], pos[1] - p_prev[1])
         v2 = (p_next[0] - pos[0], p_next[1] - pos[1])
         cross_z = v1[0] * v2[1] - v1[1] * v2[0]
         mag = max(1e-6, math.hypot(*v1) * math.hypot(*v2))
-        roll_r = max(-0.65, min(0.65, -bank_s * (cross_z / mag) * 2.5))
+        raw_rolls.append(max(-0.65, min(0.65, -bank_s * (cross_z / mag) * 2.5)))
+
+    # 5-tap binomial filter on roll eliminates end-of-curve bank jitter while keeping strong mid-turn bank
+    rolls: list[float] = []
+    weights = (0.1, 0.2, 0.4, 0.2, 0.1)
+    for i in range(nf):
+        acc = 0.0
+        for off, w in zip((-2, -1, 0, 1, 2), weights):
+            acc += w * raw_rolls[max(0, min(nf - 1, i + off))]
+        rolls.append(acc)
+
+    for i in range(nf):
+        u = i / denom
+        pos = positions[i]
+        if focus_target is not None:
+            tgt = focus_target
+        else:
+            tgt = _at_arclen(min(1.0, u + look_ahead))
+            if u >= 1.0 - 1e-4:
+                prev = _at_arclen(max(0.0, 1.0 - look_ahead))
+                tgt = (pos[0] + (pos[0] - prev[0]), pos[1] + (pos[1] - prev[1]), pos[2] + (pos[2] - prev[2]))
         kfs.append({
             "frame": i + 1,
             "loc": tuple(round(c, 5) for c in pos),
             "target": tuple(round(c, 5) for c in tgt),
-            "roll_rad": round(roll_r, 5),
+            "roll_rad": round(rolls[i], 5),
             "lens_mm": round(lens, 4),
         })
     return kfs

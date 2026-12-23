@@ -1241,6 +1241,74 @@ def test_v80_3d_directed_cinema_clay_depth_vace_hq_and_ltx25(tmp_path: Path) -> 
     assert "Lightricks/LTX-2.5" in opt_ids and "Lightricks/LTX-2.5-22b-IC-LoRA-Layout-To-Render" in opt_ids
 
 
+def test_v81_wangp_t4_and_arclength_fpv_spline():
+    """Verify v8.1: constant-speed centripetal fpv_spline + focus_target, WanGP T4 INT8 builders, RAM/VRAM guards, and manifest."""
+    import math
+    from scripts import blender_worker as bw
+    from scripts import cinema_worker as cw
+
+    # 1. Unevenly spaced waypoints (9.3m vs 2.4m) must NOT cause a 10x braking slam or end-of-curve roll jitter
+    uneven_pts = [
+        (0.0, -11.8, 4.45),
+        (-0.92, -4.0, 2.55),
+        (0.88, 4.5, 1.75),
+        (0.0, 13.8, 2.45),
+        (0.0, 16.2, 2.50),
+    ]
+    kfs = bw.compute_camera_rig_keyframes("fpv_spline", 73, waypoints=uneven_pts, bank_strength=0.48, lens_mm=22.0)
+    steps = [
+        math.sqrt(sum((kfs[i + 1]["loc"][c] - kfs[i]["loc"][c]) ** 2 for c in range(3)))
+        for i in range(len(kfs) - 1)
+    ]
+    assert max(steps) / min(steps) < 1.08, f"Expected near-constant arc-length speed, got ratio={max(steps)/min(steps):.3f}"
+    assert max(abs(k["roll_rad"]) for k in kfs) > 0.05
+    # Verify optional focus_target locks aim cleanly onto centerpiece
+    kfs_aim = bw.compute_camera_rig_keyframes("fpv_spline", 25, waypoints=uneven_pts, focus_target=(0.0, 22.0, 2.2))
+    assert all(k["target"] == (0.0, 22.0, 2.2) for k in kfs_aim)
+
+    # 2. WanGP T4 INT8 ConvRot job & CLI builders (sdpa attention, 8k+1 frame snap, T4 768x1344 vs A100 1088x1920)
+    job_t4 = cw.build_wangp_ltx25_job(
+        prompt="sunlit stained-glass conservatory", clay_video="clay.mp4", hero_frame="f0.jpg",
+        extra_keyframes=["fmid.jpg"], num_frames=72, seed=7, vram_gb=16.0,
+    )
+    assert job_t4["model_type"] == "ltx2_25_22B_layout_to_render"
+    assert job_t4["video_prompt_type"] == "VGI"
+    assert job_t4["video_length"] == 65
+    assert job_t4["resolution"] == "768x1344"
+    assert job_t4["image_refs"] == ["f0.jpg", "fmid.jpg"]
+    assert job_t4["prompt"].startswith("Match the appearance reference:")
+
+    job_a100 = cw.build_wangp_ltx25_job(
+        prompt="Match the appearance reference: crystal dome", clay_video="clay.mp4", hero_frame="f0.jpg",
+        num_frames=73, vram_gb=40.0,
+    )
+    assert job_a100["resolution"] == "1088x1920" and job_a100["video_length"] == 73
+    assert job_a100["prompt"].count("Match the appearance reference") == 1
+
+    wcmd = cw.build_wangp_ltx25_cmd(
+        python_exe="/usr/bin/python3", wangp_dir="/cache/wangp", settings_json="/tmp/job.json", out_dir="/tmp/out",
+    )
+    assert "--attention" in wcmd and wcmd[wcmd.index("--attention") + 1] == "sdpa"
+    assert "--profile" in wcmd and wcmd[wcmd.index("--profile") + 1] == "4"
+    assert "--quantize-transformer" not in wcmd
+
+    # 3. Native ltx_pipelines RAM/VRAM guards (--offload disk when host_ram < 72GB, --tile when vram < 28GB)
+    cmd_l4 = cw.build_ltx25_ic_lora_cmd(
+        python_exe="/venv/bin/python", prompt="glass hall", clay_video="clay.mp4", hero_frame="f0.png",
+        out_mp4="out.mp4", model_dir="/cache/ltx25", lora_path="/cache/ltx25/loras/layout.safetensors",
+        vram_gb=24.0, host_ram_gb=50.0,
+    )
+    assert "--offload" in cmd_l4 and cmd_l4[cmd_l4.index("--offload") + 1] == "disk"
+    assert "--tile" in cmd_l4
+
+    # 4. License manifest tracks deepbeepmeep/WanGP as optional community & excludes MiniMax-H3
+    mf = json.loads((ROOT / "references" / "license_manifest.json").read_text(encoding="utf-8"))
+    opt_ids = {e["id"] for e in mf.get("optional_community_models") or []}
+    excl_ids = {e["id"] for e in mf.get("excluded_models") or []}
+    assert "deepbeepmeep/WanGP" in opt_ids
+    assert "MiniMax-H3" in excl_ids
+
+
 
 
 

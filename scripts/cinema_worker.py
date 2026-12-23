@@ -40,6 +40,8 @@ WAN22_TI2V_5B_ID = "Wan-AI/Wan2.2-TI2V-5B-Diffusers"
 LTX25_REPO = "Lightricks/LTX-2.5"
 LTX25_LAYOUT_LORA_REPO = "Lightricks/LTX-2.5-22b-IC-LoRA-Layout-To-Render"
 LTX25_LAYOUT_LORA_FILE = "ltx-2.5-22b-ic-lora-layout-to-render-1.0.safetensors"
+WANGP_REPO_URL = "https://github.com/deepbeepmeep/WanGP.git"
+WGPKERNELS_VERSION = "1.8.0"
 LIGHTX2V_VACE_REPO = "Kijai/WanVideo_comfy"
 LIGHTX2V_VACE_FILE = "Lightx2v/lightx2v_T2V_14B_cfg_step_distill_v2_lora_rank64_bf16.safetensors"
 LIGHTX2V_A14B_REPO = "lightx2v/Wan2.2-Distill-Loras"
@@ -248,6 +250,7 @@ def build_ltx25_ic_lora_cmd(
     fps: int = 24,
     seed: int = 42,
     vram_gb: float = 40.0,
+    host_ram_gb: float = 80.0,
 ) -> list[str]:
     """Build Lightricks `ltx_pipelines.ic_lora` CLI invocation (pure-Python offline testable)."""
     n_f = snap_ltx25_frames(num_frames)
@@ -283,7 +286,77 @@ def build_ltx25_ic_lora_cmd(
         "--output-path", str(out_mp4),
     ])
     if float(vram_gb) < 70.0:
-        cmd.extend(["--quantization", "fp8-cast", "--offload", "cpu"])
+        offload_mode = "disk" if float(host_ram_gb) < 72.0 else "cpu"
+        cmd.extend(["--quantization", "fp8-cast", "--offload", offload_mode])
+    if float(vram_gb) < 28.0:
+        cmd.append("--tile")
+    return cmd
+
+
+def build_wangp_ltx25_job(
+    *,
+    prompt: str,
+    clay_video: Path | str,
+    hero_frame: Path | str,
+    extra_keyframes: list[Path | str] | None = None,
+    num_frames: int = 73,
+    width: int | None = None,
+    height: int | None = None,
+    seed: int = 42,
+    vram_gb: float = 16.0,
+) -> dict[str, Any]:
+    """Build validated WanGP headless settings JSON for LTX-2.5 22B INT8 ConvRot Layout-To-Render (T4/L4/A100)."""
+    n_f = snap_ltx25_frames(num_frames)
+    # Default 768x1344 on 16GB T4 (~7 min/beat, proven crisp after 1080x1920 Lanczos finish); 1088x1920 on >=22GB
+    def_w, def_h = (768, 1344) if float(vram_gb) < 22.0 else (1088, 1920)
+    w64 = max(512, (int(width or def_w) // 64) * 64)
+    h64 = max(512, (int(height or def_h) // 64) * 64)
+    refs = [str(hero_frame)] + [str(p) for p in (extra_keyframes or []) if p][:2]
+    prompt_s = str(prompt).strip()
+    if not prompt_s.lower().startswith("match the appearance reference"):
+        prompt_s = f"Match the appearance reference: {prompt_s}"
+    return {
+        "model_type": "ltx2_25_22B_layout_to_render",
+        "video_prompt_type": "VGI",
+        "video_guide": str(clay_video),
+        "image_refs": refs,
+        "prompt": prompt_s,
+        "num_inference_steps": 8,
+        "guidance_phases": 2,
+        "video_length": n_f,
+        "resolution": f"{w64}x{h64}",
+        "denoising_strength": 1.0,
+        "masking_strength": 0.0,
+        "input_video_strength": 1.0,
+        "remove_background_images_ref": 0,
+        "prompt_enhancer": "",
+        "force_fps": "control",
+        "seed": int(seed),
+    }
+
+
+def build_wangp_ltx25_cmd(
+    *,
+    python_exe: str,
+    wangp_dir: Path | str,
+    settings_json: Path | str,
+    out_dir: Path | str,
+    attention: str = "sdpa",
+    profile: int = 4,
+    dry_run: bool = False,
+) -> list[str]:
+    """Build WanGP headless CLI command (`--attention sdpa` avoids Triton/Sage sm_75 compile errors on Colab T4)."""
+    cmd = [
+        str(python_exe), "-u", str(Path(wangp_dir) / "wgp.py"),
+        "--process", str(settings_json),
+        "--output-dir", str(out_dir),
+        "--fp16",
+        "--profile", str(int(profile)),
+        "--attention", str(attention or "sdpa"),
+        "--verbose", "1",
+    ]
+    if dry_run:
+        cmd.append("--dry-run")
     return cmd
 
 
@@ -1397,74 +1470,148 @@ def _run_batch_h100_impl(
             gc.collect()
             torch.cuda.empty_cache()
 
-        # 2b) Lightricks LTX-2.5 22B + IC-LoRA Layout-To-Render (Blender clay playblast + pixel-aligned keyframes -> 1080p@24fps)
+        # 2b) Lightricks LTX-2.5 22B + IC-LoRA Layout-To-Render:
+        #     - <22GB GPUs (Colab T4 --high-mem) or RCP_LTX25_BACKEND=wangp -> WanGP INT8 ConvRot (zero HF_TOKEN, ~7m/beat)
+        #     - >=22GB GPUs (A100/L4/H100) -> native ltx_pipelines.ic_lora (with --offload disk / --tile RAM/VRAM guards)
         if ltx25_jobs:
             tl = time.perf_counter()
-            ltx_py = os.environ.get("RCP_LTX25_PYTHON") or sys.executable
-            ltx_dir = cache_root / "ltx25"
-            ltx_dir.mkdir(parents=True, exist_ok=True)
-            hf_tok = os.environ.get("HF_TOKEN") or None
-            req_ltx_files = (
-                "diffusion_models/ltx-2.5-22b-distilled-transformer-bf16.safetensors",
-                "text_encoders/gemma4-12b-with-proj-ltx-2.5-bf16.safetensors",
-                "vae/ltx-2.5-video-vae-bf16.safetensors",
-                "vae/ltx-2.5-audio-vae-bf16.safetensors",
-                "latent_upscale_models/ltx-2.5-latent-spatial-upscaler-x2-bf16-1.0.safetensors",
-            )
+            vram_gb = float(gpu_tier["vram_gb"])
             try:
-                for rel_f in req_ltx_files:
-                    hf_hub_download(repo_id=LTX25_REPO, filename=rel_f, local_dir=str(ltx_dir), token=hf_tok)
-                lora_p = Path(
-                    hf_hub_download(
-                        repo_id=LTX25_LAYOUT_LORA_REPO,
-                        filename=LTX25_LAYOUT_LORA_FILE,
-                        local_dir=str(ltx_dir / "loras"),
-                        token=hf_tok,
-                    )
-                )
-            except Exception as exc:
-                raise RuntimeError(
-                    f"Failed to download gated LTX-2.5 weights ({exc}). Ensure HF_TOKEN is set for an account "
-                    f"that accepted {LTX25_REPO} and {LTX25_LAYOUT_LORA_REPO} on Hugging Face."
-                ) from exc
-            timings["ltx25_load_s"] = round(time.perf_counter() - tl, 1)
+                _mem_kb = next(int(ln.split()[1]) for ln in Path("/proc/meminfo").read_text().splitlines() if ln.startswith("MemTotal:"))
+                ltx_host_ram_gb = _mem_kb / (1024.0 * 1024.0)
+            except Exception:
+                ltx_host_ram_gb = 80.0
+            ltx_backend = (os.environ.get("RCP_LTX25_BACKEND") or ("wangp" if vram_gb < 22.0 else "ltx_pipelines")).strip().lower()
+            ltx_py = os.environ.get("RCP_LTX25_PYTHON") or sys.executable
 
-            for j in ltx25_jobs:
-                tg = time.perf_counter()
-                cp = tmp / f"{j['key']}_clay.mp4"
-                cp.write_bytes(j["control_bytes"])
-                hp = tmp / f"{j['key']}_f0.png"
-                ImageOps.fit(Image.open(io.BytesIO(j["hero_bytes"])).convert("RGB"), (1088, 1920), method=Image.Resampling.LANCZOS).save(hp)
-                extra_kfs: list[Path] = []
-                for ri, rb in enumerate((j.get("ref_bytes") or [])[:2]):
-                    rp = tmp / f"{j['key']}_ref{ri}.png"
-                    ImageOps.fit(Image.open(io.BytesIO(rb)).convert("RGB"), (1088, 1920), method=Image.Resampling.LANCZOS).save(rp)
-                    extra_kfs.append(rp)
-                raw_out = tmp / f"{j['key']}_ltx_raw.mp4"
-                cmd = build_ltx25_ic_lora_cmd(
-                    python_exe=ltx_py,
-                    prompt=j["prompt"],
-                    clay_video=cp,
-                    hero_frame=hp,
-                    out_mp4=raw_out,
-                    model_dir=ltx_dir,
-                    lora_path=lora_p,
-                    extra_keyframes=extra_kfs,
-                    num_frames=int(j["frames"]),
-                    width=1088,
-                    height=1920,
-                    fps=24,
-                    seed=int(j["seed"]),
-                    vram_gb=float(gpu_tier["vram_gb"]),
+            if ltx_backend == "wangp":
+                wangp_dir = Path(os.environ.get("RCP_WANGP_DIR") or (cache_root / "wangp"))
+                if not (wangp_dir / "wgp.py").is_file():
+                    wangp_dir.parent.mkdir(parents=True, exist_ok=True)
+                    subprocess.run(["git", "clone", "--depth", "1", WANGP_REPO_URL, str(wangp_dir)], check=True)
+                    subprocess.run([ltx_py, "-m", "pip", "install", "-q", "-r", str(wangp_dir / "requirements.txt"), "hf-xet"], check=True)
+                    cu_tag = "cu130" if (torch.version.cuda or "13.0").startswith("13") else "cu128"
+                    whl = (
+                        f"https://github.com/deepbeepmeep/WGPKernels/releases/download/"
+                        f"v{WGPKERNELS_VERSION}/wgpkernels-{WGPKERNELS_VERSION}%2B{cu_tag}-py3-none-linux_x86_64.whl"
+                    )
+                    subprocess.run([ltx_py, "-m", "pip", "install", "-q", whl], check=True)
+                timings["ltx25_load_s"] = round(time.perf_counter() - tl, 1)
+
+                fit_wh = (768, 1344) if vram_gb < 22.0 else (1088, 1920)
+                for j in ltx25_jobs:
+                    tg = time.perf_counter()
+                    cp = tmp / f"{j['key']}_clay.mp4"
+                    cp.write_bytes(j["control_bytes"])
+                    hp = tmp / f"{j['key']}_f0.jpg"
+                    ImageOps.fit(Image.open(io.BytesIO(j["hero_bytes"])).convert("RGB"), fit_wh, method=Image.Resampling.LANCZOS).save(hp, quality=95)
+                    extra_kfs: list[Path] = []
+                    for ri, rb in enumerate((j.get("ref_bytes") or [])[:2]):
+                        rp = tmp / f"{j['key']}_ref{ri}.jpg"
+                        ImageOps.fit(Image.open(io.BytesIO(rb)).convert("RGB"), fit_wh, method=Image.Resampling.LANCZOS).save(rp, quality=95)
+                        extra_kfs.append(rp)
+                    wgp_out = tmp / f"{j['key']}_wangp_out"
+                    wgp_out.mkdir(parents=True, exist_ok=True)
+                    cfg_path = tmp / f"{j['key']}_wangp.json"
+                    job_cfg = build_wangp_ltx25_job(
+                        prompt=j["prompt"],
+                        clay_video=cp,
+                        hero_frame=hp,
+                        extra_keyframes=extra_kfs,
+                        num_frames=int(j["frames"]),
+                        width=fit_wh[0],
+                        height=fit_wh[1],
+                        seed=int(j["seed"]),
+                        vram_gb=vram_gb,
+                    )
+                    cfg_path.write_text(json.dumps(job_cfg, indent=2) + "\n", encoding="utf-8")
+                    cmd = build_wangp_ltx25_cmd(
+                        python_exe=ltx_py,
+                        wangp_dir=wangp_dir,
+                        settings_json=cfg_path,
+                        out_dir=wgp_out,
+                        attention=os.environ.get("RCP_WANGP_ATTENTION", "sdpa"),
+                    )
+                    subprocess.run(cmd, cwd=str(wangp_dir), check=True)
+                    mp4s = sorted(wgp_out.glob("*.mp4"), key=lambda p: p.stat().st_mtime)
+                    if not mp4s:
+                        raise RuntimeError(f"WanGP LTX-2.5 produced no MP4 for {j['key']!r}")
+                    dec = [np.asarray(f) for f in iio.imiter(str(mp4s[-1]), plugin="FFMPEG")]
+                    if not dec:
+                        raise RuntimeError(f"WanGP LTX-2.5 produced empty video for {j['key']!r}")
+                    dt = round(time.perf_counter() - tg, 1)
+                    timings[f"gen_{j['key']}_s"] = dt
+                    print(
+                        f"[ltx25_layout:wangp] {j['key']} ({len(dec)}f@24fps {job_cfg['resolution']} refs={1 + len(extra_kfs)}) generated in {dt}s",
+                        flush=True,
+                    )
+                    raw_clips[j["key"]] = (_to_u8(dec), 24.0, j.get("out_frames"), False)
+            else:
+                ltx_dir = cache_root / "ltx25"
+                ltx_dir.mkdir(parents=True, exist_ok=True)
+                hf_tok = os.environ.get("HF_TOKEN") or None
+                req_ltx_files = (
+                    "diffusion_models/ltx-2.5-22b-distilled-transformer-bf16.safetensors",
+                    "text_encoders/gemma4-12b-with-proj-ltx-2.5-bf16.safetensors",
+                    "vae/ltx-2.5-video-vae-bf16.safetensors",
+                    "vae/ltx-2.5-audio-vae-bf16.safetensors",
+                    "latent_upscale_models/ltx-2.5-latent-spatial-upscaler-x2-bf16-1.0.safetensors",
                 )
-                subprocess.run(cmd, check=True)
-                dec = [np.asarray(f) for f in iio.imiter(str(raw_out), plugin="FFMPEG")]
-                if not dec:
-                    raise RuntimeError(f"LTX-2.5 produced empty video for {j['key']!r}")
-                dt = round(time.perf_counter() - tg, 1)
-                timings[f"gen_{j['key']}_s"] = dt
-                print(f"[ltx25_layout] {j['key']} ({len(dec)}f@24fps 1088x1920 refs={1 + len(extra_kfs)}) generated in {dt}s", flush=True)
-                raw_clips[j["key"]] = (_to_u8(dec), 24.0, j.get("out_frames"), False)
+                try:
+                    for rel_f in req_ltx_files:
+                        hf_hub_download(repo_id=LTX25_REPO, filename=rel_f, local_dir=str(ltx_dir), token=hf_tok)
+                    lora_p = Path(
+                        hf_hub_download(
+                            repo_id=LTX25_LAYOUT_LORA_REPO,
+                            filename=LTX25_LAYOUT_LORA_FILE,
+                            local_dir=str(ltx_dir / "loras"),
+                            token=hf_tok,
+                        )
+                    )
+                except Exception as exc:
+                    raise RuntimeError(
+                        f"Failed to download gated LTX-2.5 weights ({exc}). Ensure HF_TOKEN is set for an account "
+                        f"that accepted {LTX25_REPO} and {LTX25_LAYOUT_LORA_REPO} on Hugging Face, or set RCP_LTX25_BACKEND=wangp."
+                    ) from exc
+                timings["ltx25_load_s"] = round(time.perf_counter() - tl, 1)
+
+                for j in ltx25_jobs:
+                    tg = time.perf_counter()
+                    cp = tmp / f"{j['key']}_clay.mp4"
+                    cp.write_bytes(j["control_bytes"])
+                    hp = tmp / f"{j['key']}_f0.png"
+                    ImageOps.fit(Image.open(io.BytesIO(j["hero_bytes"])).convert("RGB"), (1088, 1920), method=Image.Resampling.LANCZOS).save(hp)
+                    extra_kfs: list[Path] = []
+                    for ri, rb in enumerate((j.get("ref_bytes") or [])[:2]):
+                        rp = tmp / f"{j['key']}_ref{ri}.png"
+                        ImageOps.fit(Image.open(io.BytesIO(rb)).convert("RGB"), (1088, 1920), method=Image.Resampling.LANCZOS).save(rp)
+                        extra_kfs.append(rp)
+                    raw_out = tmp / f"{j['key']}_ltx_raw.mp4"
+                    cmd = build_ltx25_ic_lora_cmd(
+                        python_exe=ltx_py,
+                        prompt=j["prompt"],
+                        clay_video=cp,
+                        hero_frame=hp,
+                        out_mp4=raw_out,
+                        model_dir=ltx_dir,
+                        lora_path=lora_p,
+                        extra_keyframes=extra_kfs,
+                        num_frames=int(j["frames"]),
+                        width=1088,
+                        height=1920,
+                        fps=24,
+                        seed=int(j["seed"]),
+                        vram_gb=vram_gb,
+                        host_ram_gb=ltx_host_ram_gb,
+                    )
+                    subprocess.run(cmd, check=True)
+                    dec = [np.asarray(f) for f in iio.imiter(str(raw_out), plugin="FFMPEG")]
+                    if not dec:
+                        raise RuntimeError(f"LTX-2.5 produced empty video for {j['key']!r}")
+                    dt = round(time.perf_counter() - tg, 1)
+                    timings[f"gen_{j['key']}_s"] = dt
+                    print(f"[ltx25_layout] {j['key']} ({len(dec)}f@24fps 1088x1920 refs={1 + len(extra_kfs)}) generated in {dt}s", flush=True)
+                    raw_clips[j["key"]] = (_to_u8(dec), 24.0, j.get("out_frames"), False)
 
         # 3) Native 1:1 24fps bypass OR symmetric MIT RIFE v4.26 (2x/4x midpoints) + bicubic 1080x1920 + GPU Look Finish
         job_by_key = {str(j["key"]): j for j in jobs}
