@@ -132,6 +132,15 @@ def _render_score_impl(
     except Exception as exc:
         print(f"[acestep] LM init skipped ({exc}); running lean DiT mode", flush=True)
         use_thinking = False
+    if not use_thinking:
+        # Release any partially-moved LM tensors before lean DiT preflight checks free VRAM on 16 GB T4s.
+        if hasattr(llm, "llm"):
+            llm.llm = None
+        del llm
+        gc.collect()
+        if torch.cuda.is_available():
+            torch.cuda.empty_cache()
+        llm = LLMHandler()
 
     save_dir = "/dev/shm" if Path("/dev/shm").is_dir() else tempfile.gettempdir()
     params = GenerationParams(caption=prompt, lyrics=lyrics, duration=float(duration), thinking=use_thinking)
