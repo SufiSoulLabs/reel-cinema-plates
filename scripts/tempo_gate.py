@@ -90,20 +90,50 @@ def _laplacian_var(gray_f: np.ndarray) -> float:
     return float(np.var(lap * 255.0))
 
 
-def _segment_shots(rows: list[dict[str, Any]], fps: float, cut_thr: float = 0.32) -> list[dict[str, Any]]:
+def _phase_corr_shift(prev_fft: np.ndarray, cur_fft: np.ndarray, sh: int, sw: int) -> tuple[float, float]:
+    """Pure-NumPy 2D-FFT sub-pixel global translation (dx, dy) between consecutive frames."""
+    cps = prev_fft * np.conj(cur_fft)
+    cps /= (np.abs(cps) + 1e-8)
+    corr = np.fft.irfft2(cps, s=(sh, sw))
+    py, px = np.unravel_index(int(np.argmax(corr)), corr.shape)
+
+    def _sub(line: np.ndarray, p: int, size: int) -> float:
+        v0, v1, v2 = float(line[(p - 1) % size]), float(line[p]), float(line[(p + 1) % size])
+        den = v0 - 2.0 * v1 + v2
+        off = max(-0.5, min(0.5, 0.5 * (v0 - v2) / den)) if abs(den) > 1e-9 else 0.0
+        val = p + off
+        return val - size if val > size * 0.5 else val
+
+    return _sub(corr[py, :], int(px), sw), _sub(corr[:, px], int(py), sh)
+
+
+def _segment_shots(
+    rows: list[dict[str, Any]],
+    fps: float,
+    cut_thr: float = 0.32,
+    beat_boundaries_s: list[tuple[str, float, float]] | None = None,
+) -> list[dict[str, Any]]:
     n = len(rows)
     if n == 0:
         return []
     d = np.array([r["hist_d"] for r in rows], dtype=np.float32)
+    m = np.array([r.get("mad", 0.0) for r in rows], dtype=np.float32)
     blk = np.array([r["black"] for r in rows], dtype=bool)
     bounds = {0}
-    for i in range(1, n):
-        if blk[i] != blk[i - 1]:
-            bounds.add(i)
-        elif not blk[i]:
-            loc = float(np.median(d[max(1, i - 6) : i])) if i > 1 else 0.0
-            if d[i] > cut_thr and d[i] > 2.5 * loc + 0.04:
+    if beat_boundaries_s:
+        for _, t0, _ in beat_boundaries_s:
+            fi = int(round(float(t0) * fps))
+            if 0 < fi < n:
+                bounds.add(fi)
+    else:
+        for i in range(1, n):
+            if blk[i] != blk[i - 1]:
                 bounds.add(i)
+            elif not blk[i]:
+                loc = float(np.median(d[max(1, i - 6) : i])) if i > 1 else 0.0
+                loc_m = float(np.median(m[max(1, i - 6) : i])) if i > 1 else 0.0
+                if (d[i] > cut_thr and d[i] > 2.5 * loc + 0.04) or (m[i] > 22.0 and m[i] > 3.5 * loc_m + 8.0 and d[i] > 0.08):
+                    bounds.add(i)
     b = sorted(bounds) + [n]
     shots: list[dict[str, Any]] = []
     for k in range(len(b) - 1):
@@ -193,7 +223,9 @@ def evaluate_hero_video(
     rows: list[dict[str, Any]] = []
     thumbs: list[np.ndarray] = []
     prev_gray: np.ndarray | None = None
+    prev_fft: np.ndarray | None = None
     prev_hist: np.ndarray | None = None
+    hann_win = (np.hanning(sh)[:, None] * np.hanning(sw)[None, :]).astype(np.float32)
 
     for idx in range(n_decoded):
         rgb_u8 = np.frombuffer(raw_bytes[idx * frame_sz : (idx + 1) * frame_sz], dtype=np.uint8).reshape((sh, sw, 3))
@@ -211,8 +243,15 @@ def evaluate_hero_video(
 
         f_med = 0.0
         f_p95 = 0.0
+        mad_255 = 0.0
+        shift_dx = 0.0
+        shift_dy = 0.0
+        cur_fft = np.fft.rfft2((gray - float(gray.mean())) * hann_win) if not black else None
         if prev_gray is not None and not black:
             f_med, f_p95 = _normal_flow_speed(prev_gray, gray, diag, fps)
+            mad_255 = float(np.mean(np.abs(gray - prev_gray)) * 255.0)
+            if prev_fft is not None and cur_fft is not None:
+                shift_dx, shift_dy = _phase_corr_shift(prev_fft, cur_fft, sh, sw)
 
         sharp = _laplacian_var(gray) if not black else 0.0
         half_w = sw // 2
@@ -226,17 +265,23 @@ def evaluate_hero_video(
             "hist_d": round(hd, 4),
             "flow_med": round(f_med, 5),
             "flow_p95": round(f_p95, 5),
+            "mad": round(mad_255, 3),
+            "shift_dx": round(shift_dx, 3),
+            "shift_dy": round(shift_dy, 3),
             "sharp": round(sharp, 2),
             "sym_diff": round(sym_diff, 4),
         })
         if out_dir is not None:
             thumbs.append(rgb_u8.copy())
         prev_gray = gray
+        prev_fft = cur_fft
         prev_hist = hist
 
-    shots = _segment_shots(rows, fps, cut_thr=cut_thr)
+    shots = _segment_shots(rows, fps, cut_thr=cut_thr, beat_boundaries_s=beat_boundaries_s)
     head_n = max(2, int(round(0.30 * fps)))
+    lurch_win = max(4, int(round(0.20 * fps)))
     sluggish_heads: list[dict[str, Any]] = []
+    jerk_events: list[dict[str, Any]] = []
     for sh in shots:
         seg = rows[sh["f0"] : sh["f1"] + 1]
         sh["sym_diff_mean"] = round(float(np.mean([r["sym_diff"] for r in seg])), 4) if seg else 0.0
@@ -246,6 +291,56 @@ def evaluate_hero_video(
         sh["flow_head_p99"] = head_p99
         if float(sh["dur"]) >= 1.2 and head_p99 < 0.025:
             sluggish_heads.append({"shot_idx": sh["idx"], "t0": sh["t0"], "flow_head_p99": head_p99})
+
+        # Temporal-smoothness diagnostics (skip cut-boundary frame 0 of each beat)
+        inner = seg[1:]
+        mads = [float(r["mad"]) for r in inner]
+        # 1) Macro global lurch / recoil via 0.20s windowed 2D-FFT translation
+        win_shifts: list[tuple[float, float]] = []
+        if len(inner) >= lurch_win:
+            for k in range(0, len(inner) - lurch_win + 1):
+                sx = sum(float(r["shift_dx"]) for r in inner[k : k + lurch_win])
+                sy = sum(float(r["shift_dy"]) for r in inner[k : k + lurch_win])
+                win_shifts.append((float(inner[k]["t"]), math.hypot(sx, sy)))
+        if win_shifts:
+            med_w = float(np.median([v for _, v in win_shifts]))
+            best_t, best_px = max(win_shifts, key=lambda kv: kv[1])
+            lurch_ratio = best_px / max(0.0015 * sw, med_w)
+            max_lurch_pct = (best_px / float(sw)) * 100.0
+        else:
+            best_t, lurch_ratio, max_lurch_pct = sh["t0"], 1.0, 0.0
+
+        # 2) Single-frame freeze-snaps (interior frame stalls < 0.42x neighbors while active motion > 2.5 MAD)
+        freeze_ts: list[float] = []
+        for k in range(1, len(mads) - 1):
+            hi_nb = max(mads[k - 1], mads[k + 1])
+            lo_nb = min(mads[k - 1], mads[k + 1])
+            if hi_nb > 2.5 and mads[k] < 0.42 * lo_nb:
+                freeze_ts.append(round(float(inner[k]["t"]), 2))
+
+        # 3) Periodic 5-frame pulldown cadence ratio (median-per-phase is immune to single-frame outliers)
+        cadence_mod5 = 1.0
+        if abs(fps - 30.0) < 1.0 and len(mads) >= 20:
+            phases = [float(np.median([mads[k] for k in range(len(mads)) if k % 5 == r])) for r in range(5)]
+            if max(phases) > 1.2:
+                cadence_mod5 = max(phases) / max(0.15, min(phases))
+
+        sh["global_lurch_ratio"] = round(float(lurch_ratio), 2)
+        sh["max_lurch_pct"] = round(float(max_lurch_pct), 2)
+        sh["max_lurch_t_s"] = round(float(best_t), 2)
+        sh["freeze_snaps"] = len(freeze_ts)
+        sh["freeze_snap_times_s"] = freeze_ts[:8]
+        sh["cadence_mod5_ratio"] = round(float(cadence_mod5), 2)
+        if (lurch_ratio >= 3.2 and max_lurch_pct >= 3.5) or len(freeze_ts) >= 2 or cadence_mod5 >= 2.2:
+            jerk_events.append({
+                "shot_idx": sh["idx"],
+                "lurch_ratio": sh["global_lurch_ratio"],
+                "max_lurch_pct": sh["max_lurch_pct"],
+                "max_lurch_t_s": sh["max_lurch_t_s"],
+                "freeze_snaps": len(freeze_ts),
+                "cadence_mod5_ratio": sh["cadence_mod5_ratio"],
+            })
+
     n_frames = len(rows)
     dur_s = n_frames / max(1.0, fps)
     flow_p95_arr = np.array([r["flow_p95"] for r in rows[1:]], dtype=np.float32) if n_frames > 1 else np.zeros(1, dtype=np.float32)
@@ -281,6 +376,25 @@ def evaluate_hero_video(
             f"Single monotonous shot detected (dur={dur_s:.2f}s, cuts=0, flow_cv={flow_cv:.2f} < 0.25); "
             "expected multi-beat cuts or distinct kinetic pacing."
         )
+    for sh in shots:
+        if int(sh.get("freeze_snaps", 0)) >= 4:
+            failures.append(
+                f"Beat {sh['idx']} has {sh['freeze_snaps']} single-frame freeze-snaps at t={sh['freeze_snap_times_s']}s "
+                "(likely fractional RIFE optical-flow breakdown)."
+            )
+        elif int(sh.get("freeze_snaps", 0)) >= 2:
+            warnings.append(
+                f"Beat {sh['idx']} has {sh['freeze_snaps']} single-frame freeze-snaps at t={sh['freeze_snap_times_s']}s."
+            )
+        if float(sh.get("global_lurch_ratio", 1.0)) >= 3.2 and float(sh.get("max_lurch_pct", 0.0)) >= 3.5:
+            warnings.append(
+                f"Beat {sh['idx']} sudden global lurch/recoil at t={sh['max_lurch_t_s']}s "
+                f"({sh['max_lurch_pct']}% width in 0.20s, {sh['global_lurch_ratio']}x median — verify intentional whip vs AI recoil)."
+            )
+        if float(sh.get("cadence_mod5_ratio", 1.0)) >= 2.2:
+            warnings.append(
+                f"Beat {sh['idx']} periodic 5-frame pulldown stutter (mod5_ratio={sh['cadence_mod5_ratio']}x — avoid fractional 24->30 RIFE)."
+            )
     if mean_p99 < min_p99_luma:
         warnings.append(f"Crushed/dark highlights (mean p99 luma={mean_p99:.3f} < {min_p99_luma})")
     if n_frames > 0 and sharp_mean < 120.0:
@@ -346,6 +460,7 @@ def evaluate_hero_video(
             "flow_cv": round(flow_cv, 3),
             "dead_windows_s": dead_windows,
             "sluggish_heads": sluggish_heads,
+            "jerk_events": jerk_events,
         },
         "visual": {
             "luma_p99_mean": round(mean_p99, 4),

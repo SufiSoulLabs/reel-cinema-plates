@@ -66,38 +66,54 @@ def load_cinematography_patterns() -> dict[str, Any]:
     return json.loads(PATTERNS_PATH.read_text(encoding="utf-8"))["patterns"]
 
 
+STATIC_CAMERA_CUES = ("static", "locked", "fixed", "unmoving", "stationary", "tripod", "still camera", "still frame")
+
+
 def lint_antislop_prompts(spec: dict[str, Any]) -> list[str]:
-    """Flag hollow buzzword prompts that leave physical light/material/camera gaps for the model's generic average."""
+    """Flag hollow buzzword prompts and static AI beats missing explicit camera-lock phrasing."""
     warnings: list[str] = []
     for i, b in enumerate(spec.get("beats") or []):
         if not isinstance(b, dict):
             continue
         key = str(b.get("key") or f"beat_{i + 1}")
-        txt = f"{b.get('prompt', '')} {b.get('action', '')}".lower()
+        prompt_l = str(b.get("prompt") or "").lower()
+        txt = f"{prompt_l} {b.get('action', '')}".lower()
         hits = [w for w in SLOP_BUZZWORDS if re.search(rf"\b{re.escape(w)}\b", txt)]
         if hits:
             warnings.append(
                 f"beats[{i}] ({key}): hollow anti-slop buzzwords {hits}; replace with observable physics "
                 "(light source & direction, material wear, lens, concrete physical change)."
             )
+        eng = str(b.get("engine") or "").strip()
+        mot = str(b.get("camera_motion") or "").strip()
+        if mot == "static" and eng in ("i2v_a14b", "i2v_ttm", "i2v_ti2v_5b") and prompt_l:
+            if not any(cue in prompt_l for cue in STATIC_CAMERA_CUES):
+                warnings.append(
+                    f"beats[{i}] ({key}): camera_motion='static' on {eng} without explicit camera-lock phrasing "
+                    "(add e.g. 'locked-off static frame, camera remains completely unmoving throughout')."
+                )
     return warnings
 
 
-def smart_frames_for_beat(beat: dict[str, Any], *, base_fps: float = 16.0) -> int:
-    """Compute minimal Wan/VACE frame count (4k+1 in [33, 65]) covering trim_start_s + duration_s*speed + 0.45s margin."""
+def smart_frames_for_beat(beat: dict[str, Any], *, base_fps: float | None = None) -> int:
+    """Compute engine-FPS-aware Wan/VACE frame count (4k+1) covering trim_start_s + duration_s*speed + 0.60s tail buffer."""
     if beat.get("frames") is not None:
         raw = int(beat["frames"])
         return max(17, ((raw - 1) // 4) * 4 + 1)
     eng = str(beat.get("engine") or "i2v_a14b").strip()
     if eng == "vace_matchcut":
         return 33
+    eff_fps = float(base_fps) if base_fps is not None else (24.0 if eng == "i2v_ti2v_5b" else 16.0)
+    max_f = 97 if eff_fps >= 22.0 else 81  # Stay strictly within Wan 2.2's documented non-looping temporal horizon
     t_start = max(0.0, float(beat.get("trim_start_s", 0.0)))
     dur_s = float(beat.get("duration_s", 2.0))
     speed = max(0.25, min(4.0, float(beat.get("speed", 1.0))))
-    needed_s = t_start + dur_s * speed + 0.45
-    needed_f = int(math.ceil(needed_s * base_fps))
+    # Symmetric 2x midpoint RIFE (16fps -> 32 frames/src-sec stamped at 30fps) runs 1.067x faster than raw 16fps
+    tempo_scale = (30.0 / 32.0) if (eff_fps < 20.0 and int(beat.get("out_fps") or 30) == 30) else 1.0
+    needed_s = t_start + (dur_s * speed) / tempo_scale + 0.60
+    needed_f = int(math.ceil(needed_s * eff_fps))
     snapped = ((max(33, needed_f) - 1 + 3) // 4) * 4 + 1
-    return min(65, snapped)
+    return min(max_f, snapped)
 
 
 def resolve_soundstage_cues_to_beats(
@@ -142,6 +158,8 @@ def validate_hero_sequence(spec: dict[str, Any], *, strict_antislop: bool = Fals
     cb = spec.get("compute_backend")
     if cb is not None and str(cb).strip().lower() not in ALLOWED_COMPUTE_BACKENDS:
         errors.append(f"Invalid compute_backend {cb!r}; allowed={sorted(ALLOWED_COMPUTE_BACKENDS)}")
+    if spec.get("fps") is not None and int(spec["fps"]) not in (24, 30):
+        errors.append(f"Invalid fps {spec['fps']!r}; allowed=[24, 30]")
 
     pat = spec.get("pattern")
     if pat is not None:
@@ -217,6 +235,11 @@ def validate_hero_sequence(spec: dict[str, Any], *, strict_antislop: bool = Fals
 
         if eng == "blender_native" and not b.get("blender_script"):
             errors.append(f"beats[{i}] ({key}): engine='blender_native' requires 'blender_script'")
+        if eng == "i2v_ti2v_5b" and b.get("last_image"):
+            errors.append(
+                f"beats[{i}] ({key}): engine='i2v_ti2v_5b' ignores 'last_image' (expand_timesteps=True in Diffusers); "
+                "use engine='i2v_a14b' or 'vace_matchcut' for first+last frame anchoring."
+            )
         if eng == "i2v_ttm" and not (
             b.get("hero_image") and (b.get("guide_video_mp4") or b.get("blender_script"))
         ):
@@ -585,6 +608,7 @@ def direct_hero_sequence(
     out_dir.mkdir(parents=True, exist_ok=True)
     look = str(spec.get("look") or DEFAULT_LOOK).strip()
     exhibit_b_safe = bool(spec["exhibit_b_safe"]) if ("exhibit_b_safe" in spec and spec["exhibit_b_safe"] is not None) else (look == "graphic_twilight")
+    target_fps = int(spec.get("fps") or 30)
     eff_backend = str(compute_backend or spec.get("compute_backend") or "modal").strip().lower()
     if eff_backend not in ALLOWED_COMPUTE_BACKENDS:
         raise ValueError(f"Invalid compute_backend {eff_backend!r}; allowed={sorted(ALLOWED_COMPUTE_BACKENDS)}")
@@ -620,7 +644,7 @@ def direct_hero_sequence(
             script_p = _res(b["blender_script"])
             assert script_p is not None and script_p.is_file(), f"Missing blender_script: {script_p}"
             sr = str(b.get("speed_ramp") or "linear").strip()
-            bl_fps = int(b.get("fps") or (60 if sr in SLOWMO_SPEED_RAMPS else 30))
+            bl_fps = int(b.get("fps") or (60 if sr in SLOWMO_SPEED_RAMPS else target_fps))
             n_f = int(b.get("frames") or max(24, int(round(float(b["duration_s"]) * float(bl_fps))) + 6))
             mp4_p = out_dir / "beats" / f"{b_key}.mp4"
             assets_p = {ak: _res(av) for ak, av in (b.get("assets") or {}).items()}
@@ -653,10 +677,12 @@ def direct_hero_sequence(
             sh.setdefault("exhibit_b_safe", exhibit_b_safe)
             sh.setdefault("role", "hero_full")
             sh.setdefault("gpu_finish", True)
-            sh["frames"] = smart_frames_for_beat(b)
             # Gold Upgrade #2: slow-motion speed ramps auto-source 60fps MIT RIFE frames on GPU for buttery slow-mo hangs
             if str(b.get("speed_ramp") or "linear").strip() in SLOWMO_SPEED_RAMPS:
                 sh.setdefault("out_fps", 60)
+            else:
+                sh.setdefault("out_fps", target_fps)
+            sh["frames"] = smart_frames_for_beat({**b, "out_fps": sh["out_fps"]})
             # If an i2v_ttm / i2v_ti2v_5b beat provides a blender_script without a prebuilt guide_video_mp4, render ttm_guide first!
             if eng in ("i2v_ttm", "i2v_ti2v_5b") and b.get("blender_script") and not b.get("guide_video_mp4"):
                 b_key = str(b["key"])
@@ -669,7 +695,7 @@ def direct_hero_sequence(
                 hi_w = 704 if eng == "i2v_ti2v_5b" else 720
                 ttm_kw: dict[str, Any] = dict(
                     num_frames=int(sh["frames"]),
-                    fps=16,
+                    fps=24 if eng == "i2v_ti2v_5b" else 16,
                     width=hi_w if sh.get("native_720p", True) else 480,
                     height=1280 if sh.get("native_720p", True) else 832,
                     samples=int(b.get("ttm_samples", 12)),
@@ -768,6 +794,7 @@ def direct_hero_sequence(
     palette = str(spec.get("palette") or "graphic_twilight_vermilion").strip()
     edl_payload: dict[str, Any] = {
         "title": spec.get("title", "hero"),
+        "fps": target_fps,
         "look": look,
         "palette": palette,
         "paper_finish": paper_finish,
@@ -784,6 +811,7 @@ def direct_hero_sequence(
     asm = assemble_edl(
         edl,
         final_mp4,
+        fps=target_fps,
         audio_wav=audio_wav,
         soundstage_spec=sound_spec,
         audio_dir=(out_dir / "audio") if sound_spec else None,
@@ -816,7 +844,7 @@ def direct_hero_sequence(
 
 
 def main() -> int:
-    ap = argparse.ArgumentParser(description="Direct & assemble a v7.0 multi-beat hero sequence (Colab/local OR Modal).")
+    ap = argparse.ArgumentParser(description="Direct & assemble a v7.1 multi-beat hero sequence (Colab/local OR Modal).")
     ap.add_argument("manifest", type=Path, help="Path to hero_sequence.json (or edl.json with --reassemble)")
     ap.add_argument("--out-dir", type=Path, default=Path("outputs/hero"))
     ap.add_argument("--reassemble", action="store_true", help="Fast <2s Fine Cut re-assembly from an edited edl.json (auto-resyncs at_beat audio)")
@@ -829,6 +857,7 @@ def main() -> int:
         res = assemble_edl(
             data["edl"],
             out_mp4,
+            fps=int(data.get("fps") or 30),
             audio_wav=Path(data["audio_wav"]) if data.get("audio_wav") else None,
             soundstage_spec=data.get("soundstage"),
             audio_dir=Path(data["audio_dir"]) if data.get("audio_dir") else None,

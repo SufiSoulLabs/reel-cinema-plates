@@ -48,6 +48,7 @@ RIFE_ZIP_URL = "https://huggingface.co/hzwer/RIFE/resolve/main/RIFEv4.26_0921.zi
 
 ALLOWED_MODES = frozenset({"i2v_a14b", "i2v_ttm", "i2v_ti2v_5b", "vace_depth_style", "vace_matchcut"})
 ALLOWED_LORA_PRESETS = frozenset({"slowmo_fix", "lightx2v_1022", "base_hq"})
+ALLOWED_SCHEDULERS = frozenset({"auto", "euler", "unipc"})
 ALLOWED_ROLES = frozenset({"framed_plate", "hero_full"})
 ALLOWED_LOOKS = frozenset({"graphic_twilight", "optical_nocturne", "noir_painted", "custom"})
 DEFAULT_LOOK = "graphic_twilight"
@@ -125,7 +126,8 @@ def detect_gpu_tier(vram_gb: float | None = None) -> dict[str, Any]:
             "dtype": "bfloat16",
             "offload": "model_cpu",
             "allow_direct_vram": False,
-            "recommended_i2v": "i2v_a14b",
+            # Standard Colab L4 has ~53 GB host RAM (<67 GB needed for full BF16 A14B two-expert + UMT5-XXL); use A100 High-RAM for BF16 A14B
+            "recommended_i2v": "i2v_ti2v_5b",
         }
     if gb >= 12.0:
         return {
@@ -260,32 +262,113 @@ def resolve_lora_preset(shot: dict[str, Any]) -> str:
 def resolve_steps(shot: dict[str, Any]) -> int:
     mode = str(shot.get("mode") or "i2v_a14b").strip()
     if shot.get("steps") is not None:
-        return max(4, min(40, int(shot["steps"])))
+        return max(4, min(50, int(shot["steps"])))
     if mode == "i2v_ti2v_5b":
-        return 20
+        return 32
     if mode in ("i2v_a14b", "i2v_ttm"):
         lp = resolve_lora_preset(shot)
         if lp == "base_hq":
-            return 20
-        return 8 if mode == "i2v_ttm" else 4
+            return 24
+        return 8 if mode == "i2v_ttm" else 6
     return 6
 
 
 def resolve_flow_shift(shot: dict[str, Any]) -> float:
     if shot.get("flow_shift") is not None:
         return float(shot["flow_shift"])
-    return 5.0 if resolve_native_720p(shot) else 8.0
+    mode = str(shot.get("mode") or "i2v_a14b").strip()
+    is_720p = resolve_native_720p(shot)
+    if mode == "i2v_ti2v_5b":
+        return 5.0 if is_720p else 3.0
+    if mode in ("i2v_a14b", "i2v_ttm") and resolve_lora_preset(shot) == "base_hq":
+        return 5.0 if is_720p else 3.5
+    return 5.0 if is_720p else 8.0
+
+
+def resolve_scheduler(shot: dict[str, Any]) -> str:
+    """Resolve diffusion scheduler: Euler for distilled 4-8st LoRAs (cleaner motion), UniPC for base_hq/TI2V-5B/VACE."""
+    raw = str(shot.get("scheduler") or "auto").strip().lower()
+    if raw in ("euler", "unipc"):
+        return raw
+    mode = str(shot.get("mode") or "i2v_a14b").strip()
+    if mode in ("i2v_a14b", "i2v_ttm") and resolve_lora_preset(shot) != "base_hq":
+        return "euler"
+    return "unipc"
+
+
+def resolve_high_lora_weight(shot: dict[str, Any]) -> float:
+    """High-noise expert LoRA weight (default 0.75 per Kijai/SVI 2.2 ablations to prevent end-of-clip snap-back)."""
+    if shot.get("high_lora_weight") is not None:
+        return float(shot["high_lora_weight"])
+    return 0.75
+
+
+def resolve_out_fps(shot: dict[str, Any]) -> int:
+    """Resolve delivery FPS: native 24fps bypass for TI2V-5B unless explicitly overridden, 30fps default otherwise."""
+    if shot.get("out_fps") is not None:
+        raw = int(shot["out_fps"])
+        if raw >= 60:
+            return 60
+        return 24 if raw <= 24 else 30
+    mode = str(shot.get("mode") or "i2v_a14b").strip()
+    return 24 if mode == "i2v_ti2v_5b" else 30
 
 
 def resolve_ttm_indices(shot: dict[str, Any]) -> tuple[int, int]:
-    """Return (tweak_index, tstrong_index) for ICLR 2026 Time-to-Move Dual-Clock Denoising."""
+    """Return step-proportional (tweak_index, tstrong_index) for ICLR 2026 Time-to-Move Dual-Clock Denoising."""
     n_steps = resolve_steps(shot)
-    default_weak, default_strong = (2, 6) if n_steps >= 16 else (1, min(3, max(1, n_steps - 2)))
+    default_weak = max(1, int(round(n_steps * 0.05)))
+    default_strong = max(default_weak + 1, min(max(default_weak + 1, n_steps - 2), int(round(n_steps * 0.18))))
     tw = int(shot.get("tweak_index") if shot.get("tweak_index") is not None else default_weak)
     ts = int(shot.get("tstrong_index") if shot.get("tstrong_index") is not None else default_strong)
     tw = max(0, min(n_steps - 1, tw))
     ts = max(tw, min(n_steps - 1, ts))
     return tw, ts
+
+
+def plan_rife_schedule(
+    n_src: int,
+    src_fps: float,
+    out_fps: int,
+    *,
+    custom_out_frames: int | None = None,
+    ease_s: bool = False,
+) -> list[tuple[int, int, float]]:
+    """Return (i0, i1, frac) schedule using 1:1 bypass or symmetric integer-midpoint RIFE to avoid cadence judder."""
+    if n_src <= 1:
+        return [(0, 0, 0.0)]
+    if not ease_s and custom_out_frames is None:
+        # Native 1:1 bypass (e.g. TI2V-5B 24fps -> 24fps): zero optical-flow warping on glass/water/caustics
+        if abs(src_fps - float(out_fps)) < 0.25:
+            return [(i, i, 0.0) for i in range(n_src)]
+        # Symmetric 2x midpoint RIFE (16fps -> 32 frames/src-sec stamped at 30fps = clean 1.067x tempo lift, 0 judder)
+        if abs(src_fps - 16.0) < 0.25 and out_fps == 30:
+            out: list[tuple[int, int, float]] = []
+            for i in range(n_src - 1):
+                out.append((i, i, 0.0))
+                out.append((i, i + 1, 0.5))
+            out.append((n_src - 1, n_src - 1, 0.0))
+            return out
+        # Symmetric 4x RIFE (16fps -> 60fps slow-mo beats)
+        if abs(src_fps - 16.0) < 0.25 and out_fps == 60:
+            out = []
+            for i in range(n_src - 1):
+                for q in (0.0, 0.25, 0.5, 0.75):
+                    out.append((i, i if q == 0.0 else i + 1, q))
+            out.append((n_src - 1, n_src - 1, 0.0))
+            return out
+    n_out = int(custom_out_frames) if custom_out_frames else (int(round(((n_src - 1) / src_fps) * float(out_fps))) + 1)
+    sched: list[tuple[int, int, float]] = []
+    for k_i in range(max(1, n_out)):
+        if ease_s:
+            u = k_i / max(1, n_out - 1)
+            pos = (u * u * (3.0 - 2.0 * u)) * (n_src - 1)
+        else:
+            pos = (k_i / float(out_fps)) * src_fps
+        i0 = min(n_src - 1, int(pos))
+        i1 = min(n_src - 1, i0 + 1)
+        sched.append((i0, i1, 0.0 if i0 == i1 else max(0.0, min(1.0, pos - i0))))
+    return sched
 
 
 def build_ttm_latent_mask_np(
@@ -477,8 +560,14 @@ def validate_shots(shots: list[dict[str, Any]]) -> list[str]:
         if role is not None and str(role).strip() not in ALLOWED_ROLES:
             errors.append(f"shots[{i}] ({key}): invalid role {role!r}; allowed={sorted(ALLOWED_ROLES)}")
         steps = s.get("steps")
-        if steps is not None and (not isinstance(steps, int) or steps < 4 or steps > 40):
-            errors.append(f"shots[{i}] ({key}): steps must be an integer in [4, 40], got {steps!r}")
+        if steps is not None and (not isinstance(steps, int) or steps < 4 or steps > 50):
+            errors.append(f"shots[{i}] ({key}): steps must be an integer in [4, 50], got {steps!r}")
+        sched = s.get("scheduler")
+        if sched is not None and str(sched).strip().lower() not in ALLOWED_SCHEDULERS:
+            errors.append(f"shots[{i}] ({key}): invalid scheduler {sched!r}; allowed={sorted(ALLOWED_SCHEDULERS)}")
+        hlw = s.get("high_lora_weight")
+        if hlw is not None and (not isinstance(hlw, (int, float)) or not (0.2 <= float(hlw) <= 1.5)):
+            errors.append(f"shots[{i}] ({key}): high_lora_weight must be in [0.2, 1.5], got {hlw!r}")
         if s.get("tweak_index") is not None and s.get("tstrong_index") is not None:
             if int(s["tweak_index"]) > int(s["tstrong_index"]):
                 errors.append(f"shots[{i}] ({key}): tweak_index ({s['tweak_index']}) must be <= tstrong_index ({s['tstrong_index']})")
@@ -507,9 +596,14 @@ def validate_shots(shots: list[dict[str, Any]]) -> list[str]:
             errors.append(f"shots[{i}] ({key}): mode='vace_matchcut' requires 'frame_start' and 'frame_end'")
         if mode in ("i2v_a14b", "i2v_ti2v_5b") and not s.get("hero_image"):
             errors.append(f"shots[{i}] ({key}): mode={mode!r} requires 'hero_image'")
+        if mode == "i2v_ti2v_5b" and s.get("last_image"):
+            errors.append(
+                f"shots[{i}] ({key}): mode='i2v_ti2v_5b' ignores 'last_image' (expand_timesteps=True in Diffusers); "
+                "use mode='i2v_a14b' or 'vace_matchcut' for first+last frame anchoring."
+            )
         ofps = s.get("out_fps")
-        if ofps is not None and int(ofps) not in (30, 60):
-            errors.append(f"shots[{i}] ({key}): out_fps must be 30 or 60, got {ofps!r}")
+        if ofps is not None and int(ofps) not in (24, 30, 60):
+            errors.append(f"shots[{i}] ({key}): out_fps must be 24, 30, or 60, got {ofps!r}")
         if mode == "i2v_ttm" and not (s.get("hero_image") and s.get("guide_video_mp4")):
             errors.append(f"shots[{i}] ({key}): mode='i2v_ttm' requires 'hero_image' and a real 3D 'guide_video_mp4'")
     return errors
@@ -524,6 +618,8 @@ def shot_sha256(shot: dict[str, Any], asset_hashes: list[str]) -> str:
         "key": shot["key"],
         "mode": mode,
         "lora_preset": resolve_lora_preset(shot) if mode in ("i2v_a14b", "i2v_ttm", "i2v_ti2v_5b") else None,
+        "scheduler": resolve_scheduler(shot) if mode in ("i2v_a14b", "i2v_ttm", "i2v_ti2v_5b") else "unipc",
+        "high_lora_weight": resolve_high_lora_weight(shot) if mode in ("i2v_a14b", "i2v_ttm") else None,
         "flow_shift": resolve_flow_shift(shot) if mode in ("i2v_a14b", "i2v_ttm", "i2v_ti2v_5b") else 5.0,
         "tweak_index": tw,
         "tstrong_index": ts,
@@ -544,10 +640,10 @@ def shot_sha256(shot: dict[str, Any], asset_hashes: list[str]) -> str:
         "gpu_finish": bool(shot.get("gpu_finish", True)),
         "frames": int(shot.get("frames", default_frames_for_mode(mode))),
         "out_frames": shot.get("out_frames"),
-        "out_fps": int(shot.get("out_fps") or 30),
+        "out_fps": resolve_out_fps(shot),
         "seed": int(shot.get("seed", 42)),
         "asset_hashes": asset_hashes,
-        "pipeline_ver": "rcp-v7.0-host-agnostic",
+        "pipeline_ver": "rcp-v7.1-motion-coherence",
     }
     return hashlib.sha256(json.dumps(payload, sort_keys=True).encode("utf-8")).hexdigest()
 
@@ -606,6 +702,7 @@ def _run_batch_h100_impl(
     import torch
     import torch.nn.functional as F
     from diffusers import AutoencoderKLWan, WanImageToVideoPipeline, WanVACEPipeline
+    from diffusers.schedulers.scheduling_flow_match_euler_discrete import FlowMatchEulerDiscreteScheduler
     from diffusers.schedulers.scheduling_unipc_multistep import UniPCMultistepScheduler
     from huggingface_hub import hf_hub_download
     from PIL import Image, ImageOps
@@ -743,7 +840,8 @@ def _run_batch_h100_impl(
             try:
                 from diffusers.hooks import apply_group_offloading
 
-                n_blk = 2 if gpu_tier["tier"] == "l4_24gb" else 1
+                # Diffusers async CUDA streams require num_blocks_per_group=1
+                n_blk = 1
                 te = getattr(pipe, "text_encoder", None)
                 if te is not None:
                     apply_group_offloading(
@@ -850,13 +948,18 @@ def _run_batch_h100_impl(
             if nxt < len(sigmas) and step_idx < ts_idx:
                 s_next = sigmas[nxt].to(device=lat.device, dtype=torch.float32)
                 z_w_next = (1.0 - s_next) * z_w_f32.to(lat.device) + s_next * eps_f32.to(lat.device)
+                lat_f32 = lat.float()
+                taper = 0.5 if (step_idx == ts_idx - 1 and ts_idx > tw_idx + 1) else 1.0
                 if step_idx < tw_idx:
-                    blended = z_w_next
+                    blended = z_w_next if taper >= 0.99 else ((1.0 - taper) * lat_f32 + taper * z_w_next)
                 else:
-                    m = mask_lat.to(lat.device)
-                    blended = (1.0 - m) * lat.float() + m * z_w_next
+                    m = mask_lat.to(lat.device) * taper
+                    blended = (1.0 - m) * lat_f32 + m * z_w_next
                 if lock_frame0:
-                    blended[:, :, 0:1] = lat.float()[:, :, 0:1]
+                    blended[:, :, 0:1] = lat_f32[:, :, 0:1]
+                    # Soften latent frame-1 boundary so slight hero-vs-guide offsets ease in smoothly instead of snapping
+                    if blended.shape[2] > 1:
+                        blended[:, :, 1:2] = 0.45 * lat_f32[:, :, 1:2] + 0.55 * blended[:, :, 1:2]
                 callback_kwargs["latents"] = blended.to(lat.dtype)
                 if hasattr(cb_pipe.scheduler, "lower_order_nums"):
                     cb_pipe.scheduler.lower_order_nums = 0
@@ -865,6 +968,12 @@ def _run_batch_h100_impl(
         call_kw["latents"] = eps_f32.to(model_dtype)
         call_kw["callback_on_step_end"] = _ttm_step_cb
         call_kw["callback_on_step_end_tensor_inputs"] = ["latents"]
+
+    def _configure_scheduler(target_pipe, sched_name: str, shift_val: float) -> None:
+        if str(sched_name or "unipc").strip().lower() == "euler":
+            target_pipe.scheduler = FlowMatchEulerDiscreteScheduler(num_train_timesteps=1000, shift=float(shift_val))
+        else:
+            target_pipe.scheduler = UniPCMultistepScheduler.from_config(target_pipe.scheduler.config, flow_shift=float(shift_val))
 
     with tempfile.TemporaryDirectory() as td:
         tmp = Path(td)
@@ -946,27 +1055,28 @@ def _run_batch_h100_impl(
                 tg = time.perf_counter()
                 w, h = (720, 1280) if j.get("native_720p") else (480, 832)
                 n_f = ((int(j["frames"]) - 1) // 4) * 4 + 1
-                n_steps = int(j.get("steps") or 4)
                 lp = str(j.get("lora_preset") or "slowmo_fix")
-                f_shift = float(j.get("flow_shift") or (5.0 if j.get("native_720p") else 8.0))
-                pipe.scheduler = UniPCMultistepScheduler.from_config(pipe.scheduler.config, flow_shift=f_shift)
+                n_steps = int(j.get("steps") or (24 if lp == "base_hq" else 6))
+                f_shift = float(j.get("flow_shift") or (5.0 if j.get("native_720p") else (3.5 if lp == "base_hq" else 8.0)))
+                sched_name = str(j.get("scheduler") or ("unipc" if lp == "base_hq" else "euler"))
+                _configure_scheduler(pipe, sched_name, f_shift)
 
-                role = str(j.get("role") or "framed_plate")
                 if lp == "base_hq":
                     if loaded_presets and hasattr(pipe, "disable_lora"):
                         pipe.disable_lora()
+                    hi_w = 0.0
                     cfg_hi, cfg_lo = 3.5, 3.5
                 else:
                     if hasattr(pipe, "enable_lora"):
                         pipe.enable_lora()
-                    hi_w = 1.25 if (role == "hero_full" and n_steps >= 6 and lp == "lightx2v_1022") else 1.0
+                    hi_w = float(j.get("high_lora_weight", 0.75))
                     if lp == "slowmo_fix":
                         pipe.set_adapters(["slowmo_high", "slowmo_low"], adapter_weights=[hi_w, 1.0])
                     else:
                         pipe.set_adapters(["l1022_high", "l1022_low"], adapter_weights=[hi_w, 1.0])
                     cfg_hi, cfg_lo = 1.0, 1.0
 
-                active_motion_amp[0] = 1.0 if j["mode"] == "i2v_ttm" else float(j.get("motion_amplitude", 1.08))
+                active_motion_amp[0] = 1.0 if (j["mode"] == "i2v_ttm" or lp == "base_hq") else float(j.get("motion_amplitude", 1.08))
                 neg_text = str(j.get("negative_prompt") or PAINTED_NEG)
                 nag_s = float(j.get("nag_scale", 0.0 if lp == "base_hq" else 3.5))
                 if nag_s > 1.0 and neg_text != active_a14b_neg:
@@ -1000,7 +1110,11 @@ def _run_batch_h100_impl(
                     out = pipe(**kw).frames[0]
                 dt = round(time.perf_counter() - tg, 1)
                 timings[f"gen_{j['key']}_s"] = dt
-                print(f"[{j['mode']}] {j['key']} ({w}x{h} {n_f}f {n_steps}st lp={lp} shift={f_shift}) generated in {dt}s", flush=True)
+                print(
+                    f"[{j['mode']}] {j['key']} ({w}x{h} {n_f}f {n_steps}st lp={lp} sched={sched_name} "
+                    f"hi_w={hi_w} shift={f_shift}) generated in {dt}s",
+                    flush=True,
+                )
                 raw_clips[j["key"]] = (_to_u8(out), 16.0, j.get("out_frames"), False)
             del pipe, vae
             gc.collect()
@@ -1020,11 +1134,13 @@ def _run_batch_h100_impl(
 
             for j in ti2v_5b_jobs:
                 tg = time.perf_counter()
-                w, h = (704, 1280) if j.get("native_720p") else (480, 832)
+                is_720 = bool(j.get("native_720p", True))
+                w, h = (704, 1280) if is_720 else (480, 832)
                 n_f = ((int(j["frames"]) - 1) // 4) * 4 + 1
-                n_steps = int(j.get("steps") or 20)
-                f_shift = float(j.get("flow_shift") or 5.0)
-                pipe.scheduler = UniPCMultistepScheduler.from_config(pipe.scheduler.config, flow_shift=f_shift)
+                n_steps = int(j.get("steps") or 32)
+                f_shift = float(j.get("flow_shift") or (5.0 if is_720 else 3.0))
+                sched_name = str(j.get("scheduler") or "unipc")
+                _configure_scheduler(pipe, sched_name, f_shift)
                 neg_text = str(j.get("negative_prompt") or PAINTED_NEG)
                 img = ImageOps.fit(Image.open(io.BytesIO(j["hero_bytes"])).convert("RGB"), (w, h), method=Image.Resampling.LANCZOS)
                 kw5: dict[str, Any] = dict(
@@ -1039,7 +1155,11 @@ def _run_batch_h100_impl(
                 out = pipe(**kw5).frames[0]
                 dt = round(time.perf_counter() - tg, 1)
                 timings[f"gen_{j['key']}_s"] = dt
-                print(f"[i2v_ti2v_5b] {j['key']} ({w}x{h} {n_f}f {n_steps}st ttm={bool(j.get('guide_bytes'))}) generated in {dt}s", flush=True)
+                print(
+                    f"[i2v_ti2v_5b] {j['key']} ({w}x{h} {n_f}f {n_steps}st sched={sched_name} "
+                    f"shift={f_shift} ttm={bool(j.get('guide_bytes'))}) generated in {dt}s",
+                    flush=True,
+                )
                 raw_clips[j["key"]] = (_to_u8(out), 24.0, j.get("out_frames"), False)
             del pipe, vae
             gc.collect()
@@ -1113,38 +1233,51 @@ def _run_batch_h100_impl(
             gc.collect()
             torch.cuda.empty_cache()
 
-        # 3) MIT RIFE v4.26 30/60fps + crisp antialias bicubic 1080x1920 + GPU Look Finish & Micro-Grain
+        # 3) Native 1:1 24fps bypass OR symmetric MIT RIFE v4.26 (2x/4x midpoints) + bicubic 1080x1920 + GPU Look Finish
         job_by_key = {str(j["key"]): j for j in jobs}
-        polish_dir = cache_root / "polish"
-        polish_dir.mkdir(parents=True, exist_ok=True)
-        rife_dir = polish_dir / "RIFEv4.26_0921"
-        if not (rife_dir / "flownet.pkl").is_file():
-            zp = polish_dir / "rife426.zip"
-            urllib.request.urlretrieve(RIFE_ZIP_URL, str(zp))
-            with zipfile.ZipFile(zp) as zf:
-                zf.extractall(polish_dir)
-            zp.unlink(missing_ok=True)
+        schedules: dict[str, tuple[int, list[tuple[int, int, float]]]] = {}
+        needs_rife = False
+        for key, (frs, sfps, custom_out_f, ease_s) in raw_clips.items():
+            j_meta = job_by_key.get(key, {})
+            raw_ofps = int(j_meta.get("out_fps") or (24 if abs(sfps - 24.0) < 0.25 else 30))
+            out_fps = 60 if raw_ofps >= 60 else (24 if raw_ofps <= 24 else 30)
+            sched = plan_rife_schedule(len(frs), sfps, out_fps, custom_out_frames=custom_out_f, ease_s=ease_s)
+            schedules[key] = (out_fps, sched)
+            if any(1e-3 < frac < 0.999 and i0 != i1 for i0, i1, frac in sched):
+                needs_rife = True
 
-        grid_cache: dict = {}
-        def _warp(ten_in, ten_flow):
-            k = (str(ten_flow.device), str(ten_flow.size()))
-            if k not in grid_cache:
-                th = torch.linspace(-1.0, 1.0, ten_flow.shape[3], device=ten_flow.device).view(1, 1, 1, -1).expand(ten_flow.shape[0], -1, ten_flow.shape[2], -1)
-                tv = torch.linspace(-1.0, 1.0, ten_flow.shape[2], device=ten_flow.device).view(1, 1, -1, 1).expand(ten_flow.shape[0], -1, -1, ten_flow.shape[3])
-                grid_cache[k] = torch.cat([th, tv], 1)
-            fl = torch.cat([ten_flow[:, 0:1] / ((ten_in.shape[3] - 1.0) / 2.0), ten_flow[:, 1:2] / ((ten_in.shape[2] - 1.0) / 2.0)], 1)
-            return F.grid_sample(ten_in, (grid_cache[k] + fl).permute(0, 2, 3, 1), mode="bilinear", padding_mode="border", align_corners=True)
+        flownet = None
+        if needs_rife:
+            polish_dir = cache_root / "polish"
+            polish_dir.mkdir(parents=True, exist_ok=True)
+            rife_dir = polish_dir / "RIFEv4.26_0921"
+            if not (rife_dir / "flownet.pkl").is_file():
+                zp = polish_dir / "rife426.zip"
+                urllib.request.urlretrieve(RIFE_ZIP_URL, str(zp))
+                with zipfile.ZipFile(zp) as zf:
+                    zf.extractall(polish_dir)
+                zp.unlink(missing_ok=True)
 
-        mpkg, mwl = types.ModuleType("model"), types.ModuleType("model.warplayer")
-        mwl.warp = _warp
-        sys.modules["model"], sys.modules["model.warplayer"] = mpkg, mwl
-        if str(rife_dir) not in sys.path:
-            sys.path.insert(0, str(rife_dir))
-        import IFNet_HDv3
+            grid_cache: dict = {}
+            def _warp(ten_in, ten_flow):
+                k = (str(ten_flow.device), str(ten_flow.size()))
+                if k not in grid_cache:
+                    th = torch.linspace(-1.0, 1.0, ten_flow.shape[3], device=ten_flow.device).view(1, 1, 1, -1).expand(ten_flow.shape[0], -1, ten_flow.shape[2], -1)
+                    tv = torch.linspace(-1.0, 1.0, ten_flow.shape[2], device=ten_flow.device).view(1, 1, -1, 1).expand(ten_flow.shape[0], -1, -1, ten_flow.shape[3])
+                    grid_cache[k] = torch.cat([th, tv], 1)
+                fl = torch.cat([ten_flow[:, 0:1] / ((ten_in.shape[3] - 1.0) / 2.0), ten_flow[:, 1:2] / ((ten_in.shape[2] - 1.0) / 2.0)], 1)
+                return F.grid_sample(ten_in, (grid_cache[k] + fl).permute(0, 2, 3, 1), mode="bilinear", padding_mode="border", align_corners=True)
 
-        flownet = IFNet_HDv3.IFNet().cuda().eval()
-        sd = torch.load(str(rife_dir / "flownet.pkl"), map_location="cuda")
-        flownet.load_state_dict({k.replace("module.", ""): v for k, v in sd.items()}, strict=False)
+            mpkg, mwl = types.ModuleType("model"), types.ModuleType("model.warplayer")
+            mwl.warp = _warp
+            sys.modules["model"], sys.modules["model.warplayer"] = mpkg, mwl
+            if str(rife_dir) not in sys.path:
+                sys.path.insert(0, str(rife_dir))
+            import IFNet_HDv3
+
+            flownet = IFNet_HDv3.IFNet().cuda().eval()
+            sd = torch.load(str(rife_dir / "flownet.pkl"), map_location="cuda")
+            flownet.load_state_dict({k.replace("module.", ""): v for k, v in sd.items()}, strict=False)
 
         clips_out: dict[str, bytes] = {}
         gpu_finished_keys: list[str] = []
@@ -1157,24 +1290,21 @@ def _run_batch_h100_impl(
                 look_preset = j_meta.get("look_preset")
                 j_seed = int(j_meta.get("seed", 42))
                 n_src, h0, w0 = len(frs), frs[0].shape[0], frs[0].shape[1]
-                out_fps = 60 if int(j_meta.get("out_fps") or 30) >= 60 else 30
-                n_out = int(custom_out_f) if custom_out_f else (int(round(((n_src - 1) / sfps) * float(out_fps))) + 1)
-                ph, pw = ((h0 - 1) // 64 + 1) * 64, ((w0 - 1) // 64 + 1) * 64
-                t_src = [F.pad(torch.from_numpy(f).cuda().permute(2, 0, 1).unsqueeze(0).float().div_(255.0), (0, pw - w0, 0, ph - h0), mode="replicate") for f in frs]
+                out_fps, sched = schedules[key]
+                clip_uses_rife = any(1e-3 < frac < 0.999 and i0 != i1 for i0, i1, frac in sched)
 
                 rife_frames: list[torch.Tensor] = []
-                for k_i in range(n_out):
-                    if ease_s:
-                        u = k_i / max(1, n_out - 1)
-                        pos = (u * u * (3.0 - 2.0 * u)) * (n_src - 1)
-                    else:
-                        pos = (k_i / float(out_fps)) * sfps
-                    i0, i1 = min(n_src - 1, int(pos)), min(n_src - 1, int(pos) + 1)
-                    frac = pos - i0
-                    tf = t_src[i0] if (i0 == i1 or frac < 1e-3) else (t_src[i1] if frac > 0.999 else flownet(torch.cat([t_src[i0], t_src[i1]], 1), frac, [16.0, 8.0, 4.0, 2.0, 1.0])[2][-1])
-                    rife_frames.append(tf[0, :, :h0, :w0].clamp(0.0, 1.0).cpu())
-                del t_src
-                torch.cuda.empty_cache()
+                if clip_uses_rife and flownet is not None:
+                    ph, pw = ((h0 - 1) // 64 + 1) * 64, ((w0 - 1) // 64 + 1) * 64
+                    t_src = [F.pad(torch.from_numpy(f).cuda().permute(2, 0, 1).unsqueeze(0).float().div_(255.0), (0, pw - w0, 0, ph - h0), mode="replicate") for f in frs]
+                    for i0, i1, frac in sched:
+                        tf = t_src[i0] if (i0 == i1 or frac < 1e-3) else (t_src[i1] if frac > 0.999 else flownet(torch.cat([t_src[i0], t_src[i1]], 1), frac, [16.0, 8.0, 4.0, 2.0, 1.0])[2][-1])
+                        rife_frames.append(tf[0, :, :h0, :w0].clamp(0.0, 1.0).cpu())
+                    del t_src
+                    torch.cuda.empty_cache()
+                else:
+                    for i0, _, _ in sched:
+                        rife_frames.append(torch.from_numpy(frs[i0]).permute(2, 0, 1).float().div_(255.0))
 
                 out_mp4 = tmp / f"{key}.mp4"
                 proc = subprocess.Popen(
@@ -1198,7 +1328,11 @@ def _run_batch_h100_impl(
                     proc.stdin.write((crop[0].clamp_(0.0, 1.0).permute(1, 2, 0) * 255.0).round().byte().cpu().numpy().tobytes())
                 if do_gpu_fin:
                     gpu_finished_keys.append(key)
-                print(f"[polish] {key} {len(rife_frames)}f ({w0}x{h0} -> 1080x1920, gpu_finish={do_gpu_fin}, look={look_name})", flush=True)
+                print(
+                    f"[polish] {key} {len(rife_frames)}f@{out_fps}fps ({w0}x{h0} -> 1080x1920, "
+                    f"rife={'on' if clip_uses_rife else 'bypass'}, gpu_finish={do_gpu_fin}, look={look_name})",
+                    flush=True,
+                )
 
                 proc.stdin.close()
                 if proc.wait() != 0:
@@ -1306,6 +1440,8 @@ def generate_plates(
             "key": key,
             "mode": mode,
             "lora_preset": resolve_lora_preset(s) if mode in ("i2v_a14b", "i2v_ttm", "i2v_ti2v_5b") else "slowmo_fix",
+            "scheduler": resolve_scheduler(s) if mode in ("i2v_a14b", "i2v_ttm", "i2v_ti2v_5b") else "unipc",
+            "high_lora_weight": resolve_high_lora_weight(s) if mode in ("i2v_a14b", "i2v_ttm") else 1.0,
             "flow_shift": resolve_flow_shift(s) if mode in ("i2v_a14b", "i2v_ttm", "i2v_ti2v_5b") else 5.0,
             "tweak_index": tw_idx,
             "tstrong_index": ts_idx,
@@ -1323,7 +1459,7 @@ def generate_plates(
             "motion_amplitude": resolve_motion_amplitude(s),
             "frames": int(s.get("frames", default_frames_for_mode(mode))),
             "out_frames": s.get("out_frames"),
-            "out_fps": int(s.get("out_fps") or 30),
+            "out_fps": resolve_out_fps(s),
             "seed": int(s.get("seed", 42)),
             "gpu_finish": bool(s.get("gpu_finish", True)),
         }

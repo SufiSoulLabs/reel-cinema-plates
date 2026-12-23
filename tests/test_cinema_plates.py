@@ -170,9 +170,11 @@ def test_antislop_buzzword_lint_and_strict_mode() -> None:
 
 
 def test_smart_frames_for_beat_and_parallel_h100_fanout(tmp_path: Path, monkeypatch) -> None:
-    # Smart frame sizing trims short beats cleanly to 4k+1 in [33, 65]
-    assert smart_frames_for_beat({"engine": "i2v_a14b", "duration_s": 1.6, "trim_start_s": 0.2}) == 37
-    assert smart_frames_for_beat({"engine": "i2v_a14b", "duration_s": 4.0, "trim_start_s": 0.3}) == 65
+    # Smart frame sizing adds +0.60s tail buffer and respects Wan 2.2 ceilings (81f @ 16fps, 97f @ 24fps)
+    assert smart_frames_for_beat({"engine": "i2v_a14b", "duration_s": 1.6, "trim_start_s": 0.2}) == 41
+    assert smart_frames_for_beat({"engine": "i2v_a14b", "duration_s": 4.5, "trim_start_s": 0.3}) == 81
+    assert smart_frames_for_beat({"engine": "i2v_ti2v_5b", "duration_s": 2.0, "trim_start_s": 0.0}) == 65
+    assert smart_frames_for_beat({"engine": "i2v_ti2v_5b", "duration_s": 4.0, "trim_start_s": 0.3}) == 97
     assert smart_frames_for_beat({"engine": "vace_matchcut", "duration_s": 1.5}) == 33
     assert smart_frames_for_beat({"engine": "i2v_a14b", "duration_s": 1.5, "frames": 49}) == 49
 
@@ -483,18 +485,19 @@ def test_v62_ttm_lora_presets_blender_npr_and_jcut_sync(tmp_path: Path, monkeypa
     # 1. Gold #1 & #2: i2v_ttm + Slow-Mo Fix + base_hq resolvers & validation
     ttm_s = {"key": "b2", "mode": "i2v_ttm", "role": "hero_full", "hero_image": "a.png", "guide_video_mp4": "g.mp4", "prompt": "brass pendulum"}
     assert resolve_lora_preset(ttm_s) == "base_hq"
-    assert resolve_steps(ttm_s) == 20
+    assert resolve_steps(ttm_s) == 24
     assert resolve_nag_scale(ttm_s) == 0.0
-    assert resolve_ttm_indices(ttm_s) == (2, 6)
+    assert resolve_ttm_indices(ttm_s) == (1, 4)
     assert resolve_flow_shift(ttm_s) == 5.0
-    assert resolve_flow_shift({**ttm_s, "native_720p": False}) == 8.0
+    assert resolve_flow_shift({**ttm_s, "native_720p": False}) == 3.5
     assert validate_shots([ttm_s]) == []
     assert any("guide_video_mp4" in e for e in validate_shots([{"key": "b2", "mode": "i2v_ttm", "hero_image": "a.png", "prompt": "x"}]))
     assert any("tweak_index" in e for e in validate_shots([{**ttm_s, "tweak_index": 8, "tstrong_index": 3}]))
 
     i2v_s = {"key": "b1", "mode": "i2v_a14b", "hero_image": "a.png", "prompt": "amber bead"}
     assert resolve_lora_preset(i2v_s) == "slowmo_fix"
-    assert resolve_steps(i2v_s) == 4
+    assert resolve_steps(i2v_s) == 6
+    assert resolve_flow_shift({**i2v_s, "native_720p": False}) == 8.0
     assert resolve_motion_amplitude(i2v_s) == 1.08
     assert resolve_motion_amplitude({**i2v_s, "lora_preset": "base_hq"}) == 1.0
     assert shot_sha256(i2v_s, ["h1"]) != shot_sha256({**i2v_s, "lora_preset": "base_hq"}, ["h1"])
@@ -875,7 +878,9 @@ def test_v70_host_agnostic_optical_cc0_and_spdx(tmp_path: Path, monkeypatch) -> 
     ti2v_shot = {"key": "t5b", "mode": "i2v_ti2v_5b", "role": "hero_full", "hero_image": "a.png", "prompt": "translucent lotus bowl"}
     assert cw.validate_shots([ti2v_shot]) == []
     assert cw.resolve_native_720p(ti2v_shot) is True
-    assert cw.resolve_steps(ti2v_shot) == 20
+    assert cw.resolve_steps(ti2v_shot) == 32
+    assert cw.resolve_out_fps(ti2v_shot) == 24
+    assert cw.resolve_flow_shift({**ti2v_shot, "native_720p": False}) == 3.0
     assert cw.resolve_nag_scale(ti2v_shot) == 0.0
     assert any("hero_image" in e for e in cw.validate_shots([{"key": "bad5b", "mode": "i2v_ti2v_5b", "prompt": "x"}]))
 
@@ -987,6 +992,121 @@ def test_v70_host_agnostic_optical_cc0_and_spdx(tmp_path: Path, monkeypatch) -> 
         backend="colab",
     )
     assert seen_backends == ["local"]
+
+
+def test_v71_rife_schedule_and_wan_motion_resolvers() -> None:
+    import scripts.cinema_worker as cw
+
+    # 1. Native 24 -> 24 bypass has zero fractional warps
+    s24 = cw.plan_rife_schedule(49, 24.0, 24)
+    assert len(s24) == 49
+    assert all(i0 == i1 and frac == 0.0 for i0, i1, frac in s24)
+
+    # 2. 16 -> 30 uses strictly symmetric 2x midpoints (0.0 and 0.5 only -> zero 5-frame pulldown)
+    s30 = cw.plan_rife_schedule(33, 16.0, 30)
+    assert len(s30) == 65
+    assert {round(frac, 4) for _, _, frac in s30} == {0.0, 0.5}
+
+    # 3. 16 -> 60 uses strictly symmetric 4x quarters
+    s60 = cw.plan_rife_schedule(17, 16.0, 60)
+    assert len(s60) == 65
+    assert {round(frac, 4) for _, _, frac in s60} == {0.0, 0.25, 0.5, 0.75}
+
+    # 4. Scheduler, High-Noise LoRA weight (0.75 default), proportional TTM schedule, and TI2V-5B last_image rejection
+    a14_fast = {"key": "a", "mode": "i2v_a14b", "hero_image": "h.png", "prompt": "glass tide"}
+    assert cw.resolve_scheduler(a14_fast) == "euler"
+    assert cw.resolve_high_lora_weight(a14_fast) == 0.75
+    assert cw.resolve_scheduler({**a14_fast, "lora_preset": "base_hq"}) == "unipc"
+    assert cw.resolve_ttm_indices({"mode": "i2v_ttm", "steps": 18}) == (1, 3)
+    assert cw.resolve_ttm_indices({"mode": "i2v_ttm", "steps": 36}) == (2, 6)
+    assert cw.shot_sha256(a14_fast, ["h1"]) != cw.shot_sha256({**a14_fast, "high_lora_weight": 0.9}, ["h1"])
+    assert cw.shot_sha256(a14_fast, ["h1"]) != cw.shot_sha256({**a14_fast, "scheduler": "unipc"}, ["h1"])
+    assert any("last_image" in e for e in cw.validate_shots([
+        {"key": "b5", "mode": "i2v_ti2v_5b", "hero_image": "a.png", "last_image": "b.png", "prompt": "x"}
+    ]))
+
+
+def test_v71_director_fps24_and_static_camera_lint() -> None:
+    import scripts.hero_director as hd
+
+    seq = {
+        "title": "fps24_test",
+        "fps": 24,
+        "look": "optical_nocturne",
+        "beats": [
+            {
+                "key": "b1", "shot_size": "CU", "camera_angle": "eye_level", "camera_motion": "static",
+                "engine": "i2v_a14b", "duration_s": 2.0, "action": "Water drop falls",
+                "hero_image": "a.png", "prompt": "Amber petal over dark emerald pool as drop falls.",
+            },
+            {
+                "key": "b2", "shot_size": "WS", "camera_angle": "low_angle", "camera_motion": "dolly_out",
+                "engine": "i2v_ti2v_5b", "duration_s": 2.5, "action": "Camera glides back",
+                "hero_image": "b.png", "prompt": "Slow steady pull back across misty sanctuary.",
+            },
+        ],
+    }
+    assert hd.validate_hero_sequence(seq) == []
+    assert any("fps" in e for e in hd.validate_hero_sequence({**seq, "fps": 25}))
+    bad_last = {**seq, "beats": [seq["beats"][0], {**seq["beats"][1], "last_image": "c.png"}]}
+    assert any("last_image" in e for e in hd.validate_hero_sequence(bad_last))
+
+    # Universal static-camera prompt lint catches missing camera-lock wording, clears once present
+    warns = hd.lint_antislop_prompts(seq)
+    assert any("camera_motion='static'" in w for w in warns)
+    locked = {**seq, "beats": [{**seq["beats"][0], "prompt": "Locked-off static frame; amber drop falls."}, seq["beats"][1]]}
+    assert not any("camera_motion='static'" in w for w in hd.lint_antislop_prompts(locked))
+
+
+def test_v71_tempo_gate_detects_lurch_freeze_and_cadence(tmp_path: Path) -> None:
+    from scripts.tempo_gate import evaluate_hero_video
+
+    rng = np.random.default_rng(123)
+    h, w = 240, 144
+    # Textured synthetic canvas (high spatial frequency so 2D-FFT phase correlation & Laplacian sharpness are crisp)
+    base = rng.integers(35, 220, size=(h + 64, w + 64, 3), dtype=np.uint8)
+
+    # (a) Smooth continuous pan -> zero lurch, zero freeze-snaps, clean PASS
+    smooth_frames = [base[i : i + h, i : i + w].copy() for i in range(45)]
+    smooth_mp4 = _make_synthetic_mp4(tmp_path / "smooth.mp4", w=w, h=h, fps=30, frames=smooth_frames)
+    rep_ok = evaluate_hero_video(smooth_mp4, require_multibeat=False)
+    assert rep_ok["verdict"] == "PASS", rep_ok
+    assert rep_ok["shots"][0]["freeze_snaps"] == 0
+    assert rep_ok["shots"][0]["global_lurch_ratio"] < 2.0
+
+    # (b) Static hold + sudden 15% frame-width recoil jump -> WARN with lurch ratio & timestamp
+    recoil_frames = []
+    for i in range(45):
+        if i < 26:
+            ox = 8
+        elif i < 32:
+            ox = 8 + (i - 25) * 4  # sudden 24px (~16.7% width) snap in 0.20s
+        else:
+            ox = 32
+        f = base[12 : 12 + h, ox : ox + w].copy()
+        f[5:15, 5:15] = (i * 11) % 255  # small active element so dead_windows doesn't trip
+        recoil_frames.append(f)
+    recoil_mp4 = _make_synthetic_mp4(tmp_path / "recoil.mp4", w=w, h=h, fps=30, frames=recoil_frames)
+    rep_lurch = evaluate_hero_video(recoil_mp4, require_multibeat=False)
+    assert rep_lurch["shots"][0]["global_lurch_ratio"] >= 3.2
+    assert rep_lurch["shots"][0]["max_lurch_pct"] >= 3.5
+    assert any("lurch/recoil" in m for m in rep_lurch["warnings"])
+
+    # (c) Repeated 1-frame freeze-snaps & 5-frame pulldown cadence -> FAIL on freeze-snaps + WARN on mod-5 stutter
+    stutter_frames = []
+    pos = 0
+    for i in range(50):
+        # Every 5th frame holds still (0px step), then jumps +4px next frame
+        if i % 5 != 0:
+            pos = min(60, pos + 1)
+        stutter_frames.append(base[pos : pos + h, pos : pos + w].copy())
+    stutter_mp4 = _make_synthetic_mp4(tmp_path / "stutter.mp4", w=w, h=h, fps=30, frames=stutter_frames)
+    rep_st = evaluate_hero_video(stutter_mp4, require_multibeat=False)
+    assert rep_st["verdict"] == "FAIL"
+    assert rep_st["shots"][0]["freeze_snaps"] >= 4
+    assert rep_st["shots"][0]["cadence_mod5_ratio"] >= 2.2
+    assert any("freeze-snaps" in m for m in rep_st["failures"])
+    assert any("pulldown stutter" in m for m in rep_st["warnings"])
 
 
 
