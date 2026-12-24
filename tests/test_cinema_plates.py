@@ -1275,7 +1275,8 @@ def test_v81_wangp_t4_and_arclength_fpv_spline():
     assert job_t4["video_prompt_type"] == "VGI"
     assert job_t4["video_length"] == 65
     assert job_t4["resolution"] == "768x1344"
-    assert job_t4["image_refs"] == ["f0.jpg", "fmid.jpg"]
+    # WanGP v22 `ltx2_25_22B_layout_to_render` rejects >1 image_refs entry with [ERROR], so it caps to primary hero_frame
+    assert job_t4["image_refs"] == ["f0.jpg"]
     assert job_t4["prompt"].startswith("Match the appearance reference:")
 
     job_a100 = cw.build_wangp_ltx25_job(

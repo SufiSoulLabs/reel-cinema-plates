@@ -313,7 +313,9 @@ def build_wangp_ltx25_job(
     def_w, def_h = (768, 1344) if float(vram_gb) < 22.0 else (1088, 1920)
     w64 = max(512, (int(width or def_w) // 64) * 64)
     h64 = max(512, (int(height or def_h) // 64) * 64)
-    refs = [str(hero_frame)] + [str(p) for p in (extra_keyframes or []) if p][:2]
+    # WanGP v22 `ltx2_25_22B_layout_to_render` rejects >1 `image_refs` entry with `[ERROR] Only one Image Reference is supported`.
+    # Multi-keyframe (`f0` + `fmid`) conditioning stays active on native `ltx_pipelines.ic_lora`; WanGP uses the primary `hero_frame`.
+    refs = [str(hero_frame)]
     prompt_s = str(prompt).strip()
     if not prompt_s.lower().startswith("match the appearance reference"):
         prompt_s = f"Match the appearance reference: {prompt_s}"
@@ -1554,15 +1556,23 @@ def _run_batch_h100_impl(
                     if bool(j.get("warm_only")):
                         proc = subprocess.Popen(cmd, cwd=str(wangp_dir), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, bufsize=1)
                         assert proc.stdout is not None
+                        warmed = False
+                        saw_error = False
                         for line in proc.stdout:
                             print(line, end="", flush=True)
+                            if "[ERROR]" in line:
+                                saw_error = True
                             if any(tok in line for tok in ("Encoding Text Prompt:", "Starting generation", "Denoising", "  0%|")):
+                                warmed = True
                                 proc.terminate()
                                 try:
                                     proc.wait(timeout=15)
                                 except subprocess.TimeoutExpired:
                                     proc.kill()
                                 break
+                        rc = proc.wait()
+                        if saw_error or not warmed:
+                            raise RuntimeError(f"WanGP --warm-only aborted before model weights loaded (rc={rc}, saw_error={saw_error})")
                         print(f"[ltx25_layout:wangp] Warmed weights cleanly in {round(time.perf_counter() - tl, 1)}s", flush=True)
                         return {"clips": {}, "gpu_finished_keys": [], "gpu_tier": gpu_tier["tier"], "timings": timings, "elapsed_s": round(time.perf_counter() - t0, 2)}
                     subprocess.run(cmd, cwd=str(wangp_dir), check=True)

@@ -1947,12 +1947,16 @@ def _render_blender_chunk_impl(
             dst.parent.mkdir(parents=True, exist_ok=True)
             dst.write_bytes(blob)
 
-        # Fresh factory scene + execute user's scene builder script with RCP_BLENDER helpers
+        # Fresh factory scene + pre-seed true frame count before running scene script (never default 250!)
         bpy.ops.wm.read_factory_settings(use_empty=True)
+        total_frames = int(cfg.get("num_frames") or (max(frames) if frames else 73))
+        bpy.context.scene.frame_start = 1
+        bpy.context.scene.frame_end = total_frames
         ns: dict[str, Any] = {
             "__name__": "__main__",
             "ASSETS_DIR": str(assets_dir),
             "WORK_DIR": str(work),
+            "NUM_FRAMES": total_frames,
             "RENDER_CONFIG": cfg,
             "RCP_BLENDER": _make_rcp_blender_helpers(bpy, work_dir=work),
         }
@@ -2251,6 +2255,7 @@ def render_blender_beat(
     cfg = build_cycles_gpu_config(
         width=width, height=height, samples=samples, draft=draft, look=look, mode=mode, stylize=stylize,
     )
+    cfg["num_frames"] = int(num_frames)
 
     all_frames = list(frame_list) if frame_list else list(range(1, int(num_frames) + 1))
     out_dir = Path(out_dir)
