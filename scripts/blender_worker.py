@@ -85,10 +85,10 @@ def build_cycles_gpu_config(
     res_pct = 35 if draft else 100
     if draft:
         spp = max(8, int(samples // 3))
-    elif mode in ("ttm_guide", "clay_layout"):
+    elif mode == "ttm_guide":
         spp = min(16, max(8, int(samples)))
-    elif mode == "depth_canny":
-        spp = min(8, max(4, int(samples)))
+    elif mode in ("clay_layout", "depth_canny"):
+        spp = min(16 if mode == "clay_layout" else 8, max(4, int(samples)))
     else:
         spp = max(1, int(samples))
     adaptive_thr = 0.04 if (draft or mode in ("ttm_guide", "clay_layout", "depth_canny")) else 0.015

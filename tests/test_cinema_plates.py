@@ -1335,7 +1335,8 @@ def test_v82_best_practices_and_ponytail_audit_fixes(tmp_path: Path):
     assert cw.resolve_style_suffix({**base_ltx, "style_suffix": " custom"}) == " custom"
     assert "gouache" in (cw.resolve_style_suffix({"key": "w1", "mode": "i2v_a14b", "prompt": "x"}) or "").lower()
 
-    # 3. Multi-tone figure-ground clay helper (tag_clay_role -> pass_index 0/1/2/3)
+    # 3. Multi-tone figure-ground clay helper (tag_clay_role -> pass_index 0/1/2/3) & 4-spp fast clay_layout
+    assert bw.build_cycles_gpu_config(width=544, height=960, samples=4, mode="clay_layout")["samples"] == 4
     helpers = bw._make_rcp_blender_helpers(None)
     dummy = types.SimpleNamespace(pass_index=0)
     assert helpers["tag_clay_role"](dummy, "hero") == 1 and dummy.pass_index == 1

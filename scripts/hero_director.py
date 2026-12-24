@@ -851,9 +851,9 @@ def direct_hero_sequence(
                 ctrl_kw: dict[str, Any] = dict(
                     num_frames=int(sh["frames"]),
                     fps=24 if is_ltx else 16,
-                    width=1088 if is_ltx else (720 if sh.get("native_720p", False) else 480),
-                    height=1920 if is_ltx else (1280 if sh.get("native_720p", False) else 832),
-                    samples=int(b.get("layout_samples", 12 if is_ltx else 6)),
+                    width=int(b.get("layout_width", 544 if is_ltx else (720 if sh.get("native_720p", False) else 480))),
+                    height=int(b.get("layout_height", 960 if is_ltx else (1280 if sh.get("native_720p", False) else 832))),
+                    samples=int(b.get("layout_samples", 4 if is_ltx else 6)),
                     chunk_size=int(b.get("chunk_size", 25)),
                     look=look,
                     mode=bl_mode,

@@ -1551,6 +1551,20 @@ def _run_batch_h100_impl(
                         out_dir=wgp_out,
                         attention=os.environ.get("RCP_WANGP_ATTENTION", "sdpa"),
                     )
+                    if bool(j.get("warm_only")):
+                        proc = subprocess.Popen(cmd, cwd=str(wangp_dir), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, bufsize=1)
+                        assert proc.stdout is not None
+                        for line in proc.stdout:
+                            print(line, end="", flush=True)
+                            if any(tok in line for tok in ("Encoding Text Prompt:", "Starting generation", "Denoising", "  0%|")):
+                                proc.terminate()
+                                try:
+                                    proc.wait(timeout=15)
+                                except subprocess.TimeoutExpired:
+                                    proc.kill()
+                                break
+                        print(f"[ltx25_layout:wangp] Warmed weights cleanly in {round(time.perf_counter() - tl, 1)}s", flush=True)
+                        return {"clips": {}, "gpu_finished_keys": [], "gpu_tier": gpu_tier["tier"], "timings": timings, "elapsed_s": round(time.perf_counter() - t0, 2)}
                     subprocess.run(cmd, cwd=str(wangp_dir), check=True)
                     mp4s = sorted(wgp_out.glob("*.mp4"), key=lambda p: p.stat().st_mtime)
                     if not mp4s:
@@ -1799,6 +1813,7 @@ def generate_plates(
     out_dir: Path,
     *,
     warm_cache: bool = False,
+    warm_only: bool = False,
     backend: str = "modal",
 ) -> dict[str, Any]:
     """Generate/cache 1080x1920@30fps CFR BT.709 cinema plates from shots.json on Colab/local GPU (`backend='local'`) or Modal H100."""
@@ -1900,6 +1915,8 @@ def generate_plates(
                 ag = _resolve(s["audio_guide"])
                 if ag and ag.is_file():
                     job["audio_guide_bytes"] = ag.read_bytes()
+        if warm_only:
+            job["warm_only"] = True
         pending.append(job)
 
     if not pending:
@@ -1910,6 +1927,16 @@ def generate_plates(
         res = _run_batch_h100_impl(pending, use_modal_volume=False)
     else:
         res = _dispatch_modal_batch(pending, modes_needed=modes_needed, warm_cache=warm_cache)
+
+    if warm_only:
+        return {
+            "status": "WARMED",
+            "backend": "local" if (str(backend).strip().lower() == "local" or modal is None) else "modal",
+            "generated": [],
+            "cached": cached,
+            "elapsed_s": res["elapsed_s"],
+            "timings": res["timings"],
+        }
 
     generated: list[str] = []
     for key, mp4_bytes in res["clips"].items():
@@ -1929,15 +1956,22 @@ def generate_plates(
 
 
 def main() -> int:
-    ap = argparse.ArgumentParser(description="Render 1080p@30fps hero cinema plates on Colab/local GPU or Modal H100 (v7.0).")
+    ap = argparse.ArgumentParser(description="Render 1080p@24/30fps hero cinema plates on Colab/local GPU or Modal (v8.2).")
     ap.add_argument("shots", type=Path, help="Path to shots.json manifest")
     ap.add_argument("--out-dir", type=Path, default=Path("outputs/cinema"))
     ap.add_argument("--warm-cache", action="store_true", help="Pre-download missing HF weights on cheap CPU before H100")
+    ap.add_argument("--warm-only", action="store_true", help="Pre-install WanGP and cache LTX-2.5 weights without running inference (prevents 10-min Colab CLI timeouts)")
     ap.add_argument("--local", action="store_true", help="Run directly on local/Colab GPU (T4/L4/A100) without Modal")
     args = ap.parse_args()
     print(
         json.dumps(
-            generate_plates(args.shots, args.out_dir, warm_cache=args.warm_cache, backend="local" if args.local else "modal"),
+            generate_plates(
+                args.shots,
+                args.out_dir,
+                warm_cache=args.warm_cache,
+                warm_only=args.warm_only,
+                backend="local" if args.local else "modal",
+            ),
             indent=2,
         )
     )
