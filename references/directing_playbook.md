@@ -47,6 +47,9 @@ When choosing cut points across multi-beat reels and short films, prioritize in 
 ### 1.6 Conveying Speed & Scale Without Camera Chaos
 - **Speed comes from proximity:** Passing inches from sharp foreground geometry (pillars, neon signs, wet barriers, hanging lanterns) makes velocity visceral without whipping the camera wildly.
 - **Scale comes from contrast:** Pair a tiny recognizable anchor (lone boat, brass object, doorway, droplet) against towering geometry or open negative space, with mist/haze framing depth without hiding silhouettes.
+- **Dynamic trailing lag (never pin a hero to one screen corner):** Vary camera lag so a projectile or vehicle visibly surges into impact and rockets away downrange; locking a moving hero to a static corner makes fast motion feel flat.
+- **Bake speed ramps in 3D, not post-hoc:** For fast → bullet-time slow-mo → fast arcs, keyframe the velocity curve directly inside Blender so kinetic contrast stays crisp without post-interpolation stutter.
+- **Forward exit continuity across cuts:** Exit every chase/travel beat pointing along the incoming beat's forward travel axis (e.g., an unbroken `away_from_cam` chain) rather than turning back toward the launch point.
 
 ---
 
@@ -91,6 +94,7 @@ Whenever a shot breaks glass, shatters props, or drops rigid bodies in headless 
    - Zero shard movement above threshold before the impact frame.
    - Peak debris speed stays within momentum physics: `<= (1 + restitution) * impactor_speed + sqrt(2 * g * drop_height)`.
    - Zero bodies falling through `ground_z`.
+4. **Clear radial open-corridor shatters for lens fly-throughs:** For through-glass shots, use transparent crystal splinters arranged in tight local radial frames (`w_max = r_inner * sin(half_angle) * 0.85`) around an open center corridor — never opaque stained blocks that fill the lens and smear. Keep fractured shards hidden behind an intact pane on frames `1..IMPACT-1`, apply scale (`location=False, rotation=True, scale=True`) on every passive floor/wall collider, and use `collision_shape="BOX"` with slow-mo `rbw.time_scale` (`~0.15–0.20`) so thin shards float cleanly without floor tunneling.
 
 ### 3.4 Motion-Driven Audio Sync (`export_motion_telemetry()`)
 For any moving 3D hero (fly-bys, chases, impacts, orbits), export per-frame camera-to-subject distance, radial Doppler velocity, lateral stereo pan, and **closest-approach frame/timestamp** via `export_motion_telemetry()` / `compute_motion_telemetry()`. Feed exact impact and pass-by timestamps into `soundstage.py` (`at_beat` + `offset_s`) or LTX-2.5 soundscape timing.
