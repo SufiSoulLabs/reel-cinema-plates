@@ -33,7 +33,7 @@ ALLOWED_SHOT_SIZES = frozenset({"ECU", "CU", "MCU", "MS", "WS", "EWS"})
 ALLOWED_CAMERA_ANGLES = frozenset({"eye_level", "low_angle", "high_angle", "overhead", "dutch"})
 ALLOWED_CAMERA_MOTIONS = frozenset({
     "static", "dolly_in", "dolly_out", "truck", "pan", "tilt", "orbit", "crane",
-    "flythrough", "whip", "dolly_zoom", "whip_pan", "bullet_orbit",
+    "flythrough", "chase_follow", "whip", "dolly_zoom", "whip_pan", "bullet_orbit",
 })
 ALLOWED_ENGINES = frozenset({
     "blender_native", "vace_depth_style", "ltx25_layout", "i2v_a14b", "i2v_ttm", "i2v_ti2v_5b", "vace_matchcut", "prebuilt_mp4"
@@ -44,9 +44,13 @@ OPTICAL_BRIDGE_TRANSITIONS = frozenset({"whip_pan_left", "whip_pan_right", "zoom
 ALLOWED_SPEED_RAMPS = frozenset({"linear", "bullet_freeze", "whip_accel", "impact_slowmo", "snap_ramp"})
 SLOWMO_SPEED_RAMPS = frozenset({"bullet_freeze", "impact_slowmo"})
 ALLOWED_CADENCES = frozenset({"smooth_30", "on_twos_15"})
+ALLOWED_BEAT_JOBS = frozenset({"emotion", "action", "pressure", "reveal", "aftermath"})
+ALLOWED_SCREEN_DIRS = frozenset({
+    "left_to_right", "right_to_left", "toward_cam", "away_from_cam", "vertical_up", "vertical_down", "orbit",
+})
 TRUE_3D_ENGINES = frozenset({"blender_native", "i2v_ttm", "vace_depth_style", "ltx25_layout"})
-TRUE_3D_ONLY_MOTIONS = frozenset({"bullet_orbit", "orbit", "flythrough", "dolly_zoom"})
-HERO_SPECTACLE_MOTIONS = frozenset({"bullet_orbit", "orbit", "flythrough", "dolly_zoom", "whip", "whip_pan", "crane"})
+TRUE_3D_ONLY_MOTIONS = frozenset({"bullet_orbit", "orbit", "flythrough", "chase_follow", "dolly_zoom"})
+HERO_SPECTACLE_MOTIONS = frozenset({"bullet_orbit", "orbit", "flythrough", "chase_follow", "dolly_zoom", "whip", "whip_pan", "crane"})
 
 
 def _is_true_3d_beat(beat: dict[str, Any]) -> bool:
@@ -58,7 +62,7 @@ def _is_true_3d_beat(beat: dict[str, Any]) -> bool:
         return True
     return False
 
-# Hollow buzzwords that cameras, light meters, microphones, and stopwatches cannot measure (trigger AI statistical-average slop).
+# Hollow buzzwords & lazy direction phrases that cameras, light meters, and microphones cannot measure.
 SLOP_BUZZWORDS = (
     "cinematic",
     "masterpiece",
@@ -71,7 +75,15 @@ SLOP_BUZZWORDS = (
     "epic",
     "8k",
     "4k",
+    "beautiful lighting",
+    "dynamic camera",
+    "intense moment",
+    "powerful scene",
 )
+
+# Literal rig homonyms inside video-generation prompts trigger metal cranes, dolls, or frying pans (HANDBOOK Rule 7).
+CAMERA_RIG_HOMONYMS = ("crane", "dolly", "pan")
+AI_VIDEO_ENGINES = frozenset({"i2v_a14b", "i2v_ttm", "i2v_ti2v_5b", "vace_depth_style", "vace_matchcut", "ltx25_layout"})
 
 
 def load_cinematography_patterns() -> dict[str, Any]:
@@ -99,12 +111,15 @@ LTX_AUDIO_CUES = (
     "sound", "audio", "ambience", "ambient", "fountain", "water", "rain", "wind", "birds", "birdsong",
     "chime", "bell", "hum", "whisper", "footsteps", "splash", "crackle", "music", "cello", "piano",
     "echo", "silence", "quiet", "hush", "rustl", "drip", "thunder", "waves", "ocean", "voice", "dialogue",
+    "shatter", "crack", "roar", "whoosh", "thump",
 )
 
 
 def lint_antislop_prompts(spec: dict[str, Any]) -> list[str]:
-    """Flag hollow buzzword prompts, static AI beats missing camera-lock, and LTX-2.5 tag-soup / missing soundscape cues."""
+    """Flag hollow buzzwords, homonym rig words, static beats missing camera-lock, LTX-2.5 tag soup, and 180-deg screen flips."""
     warnings: list[str] = []
+    prev_dir: str | None = None
+    prev_job_action: tuple[str, str] | None = None
     for i, b in enumerate(spec.get("beats") or []):
         if not isinstance(b, dict):
             continue
@@ -120,6 +135,13 @@ def lint_antislop_prompts(spec: dict[str, Any]) -> list[str]:
             )
         eng = str(b.get("engine") or "").strip()
         mot = str(b.get("camera_motion") or "").strip()
+        if eng in AI_VIDEO_ENGINES and prompt_l:
+            hom_hits = [w for w in CAMERA_RIG_HOMONYMS if re.search(rf"\b{w}\b", prompt_l)]
+            if hom_hits:
+                warnings.append(
+                    f"beats[{i}] ({key}): literal homonym camera-rig word(s) {hom_hits} in video prompt "
+                    "(can trigger literal cranes/dolls/frying pans); keep rig terms in JSON 'camera_motion' and describe visual movement instead."
+                )
         if mot == "static" and eng in ("i2v_a14b", "i2v_ttm", "i2v_ti2v_5b") and prompt_l:
             if not any(cue in prompt_l for cue in STATIC_CAMERA_CUES):
                 warnings.append(
@@ -145,6 +167,26 @@ def lint_antislop_prompts(spec: dict[str, Any]) -> list[str]:
                 msg = check_blender_primitive_slop(sp.read_text(encoding="utf-8", errors="ignore"))
                 if msg:
                     warnings.append(f"beats[{i}] ({key}): {msg}")
+        sdir = str(b.get("screen_dir") or "").strip()
+        tr = str(b.get("transition_in") or "hard_cut").strip()
+        if sdir and prev_dir and {sdir, prev_dir} == {"left_to_right", "right_to_left"} and tr == "hard_cut" and mot != "orbit":
+            warnings.append(
+                f"beats[{i}] ({key}): 180-deg screen_dir flip ({prev_dir} -> {sdir}) on a hard_cut; "
+                "preserve travel direction for clean eye-trace or bridge with an orbit/match_cut/neutral shot."
+            )
+        prev_dir = sdir or None
+        bjob = str(b.get("beat_job") or "").strip().lower()
+        act_norm = re.sub(r"\s+", " ", str(b.get("action") or "").strip().lower())
+        if bjob and act_norm:
+            cur_ja = (bjob, act_norm)
+            if prev_job_action == cur_ja:
+                warnings.append(
+                    f"beats[{i}] ({key}): non-progressive duplicate (beat_job={bjob!r}, action) across consecutive beats; "
+                    "each beat should advance action, raise pressure, or shift emotion."
+                )
+            prev_job_action = cur_ja
+        else:
+            prev_job_action = None
     return warnings
 
 
@@ -277,6 +319,10 @@ def validate_hero_sequence(spec: dict[str, Any], *, strict_antislop: bool = Fals
             errors.append(f"beats[{i}] ({key}): invalid speed_ramp {sr!r}; allowed={sorted(ALLOWED_SPEED_RAMPS)}")
         if cad not in ALLOWED_CADENCES:
             errors.append(f"beats[{i}] ({key}): invalid cadence {cad!r}; allowed={sorted(ALLOWED_CADENCES)}")
+        if b.get("beat_job") is not None and str(b["beat_job"]).strip() not in ALLOWED_BEAT_JOBS:
+            errors.append(f"beats[{i}] ({key}): invalid beat_job {b['beat_job']!r}; allowed={sorted(ALLOWED_BEAT_JOBS)}")
+        if b.get("screen_dir") is not None and str(b["screen_dir"]).strip() not in ALLOWED_SCREEN_DIRS:
+            errors.append(f"beats[{i}] ({key}): invalid screen_dir {b['screen_dir']!r}; allowed={sorted(ALLOWED_SCREEN_DIRS)}")
         if not (0.6 <= dur <= 6.0):
             errors.append(f"beats[{i}] ({key}): duration_s must be in [0.6, 6.0], got {dur}")
         if not str(b.get("action") or "").strip():

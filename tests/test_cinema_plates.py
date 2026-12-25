@@ -627,7 +627,7 @@ def test_v64_true_3d_rigs_gouache_npr_speed_ramps_and_6f_review_gate(tmp_path: P
     ):
         assert req_h in helpers and callable(helpers[req_h])
 
-    assert ALLOWED_CAMERA_RIGS == frozenset({"keyhole_portal", "pano_360_pan", "bullet_time_orbit", "dolly_zoom", "fpv_spline"})
+    assert ALLOWED_CAMERA_RIGS == frozenset({"keyhole_portal", "pano_360_pan", "bullet_time_orbit", "dolly_zoom", "fpv_spline", "chase_follow"})
 
     # 1a. Vertigo Dolly-Zoom preserves exact lens / dist == const invariant across every frame
     dz = compute_camera_rig_keyframes("dolly_zoom", 25, target=(0.0, 0.0, 1.0), dist_start=2.2, dist_end=6.6, lens_start_mm=24.0)
@@ -1406,6 +1406,103 @@ def test_v82_best_practices_and_ponytail_audit_fixes(tmp_path: Path):
     assert not math.isnan(rep["visual"]["symmetry_diff_mean"])
     assert rep["visual"]["symmetry_diff_mean"] == 0.0
     assert rep["verdict"] == "FAIL"
+
+
+def test_v83_directing_playbook_chase_rig_and_physics_guards() -> None:
+    import math
+    import scripts.blender_worker as bw
+    import scripts.hero_director as hd
+
+    # 1. Playbook exists and is non-empty
+    pb = ROOT / "references" / "directing_playbook.md"
+    assert pb.is_file() and "Walter Murch" in pb.read_text(encoding="utf-8")
+
+    # 2. 15-axis SAT OBB overlap check (clean aligned stack vs planted 4 cm overlap)
+    axes_id = ((1.0, 0.0, 0.0), (0.0, 1.0, 0.0), (0.0, 0.0, 1.0))
+    clean_boxes = [
+        {"name": "shard_a", "center": (0.0, 0.0, 0.0), "axes": axes_id, "extents": (0.5, 0.5, 0.5)},
+        {"name": "shard_b", "center": (1.001, 0.0, 0.0), "axes": axes_id, "extents": (0.5, 0.5, 0.5)},
+    ]
+    assert bw.check_obb_overlaps(clean_boxes) == []
+    planted_boxes = [
+        {"name": "shard_a", "center": (0.0, 0.0, 0.0), "axes": axes_id, "extents": (0.5, 0.5, 0.5)},
+        {"name": "shard_b", "center": (0.96, 0.0, 0.0), "axes": axes_id, "extents": (0.5, 0.5, 0.5)},
+    ]
+    hits = bw.check_obb_overlaps(planted_boxes)
+    assert len(hits) == 1 and abs(hits[0]["depth_m"] - 0.04) < 1e-4
+
+    # 3. Rigid-body "natural, not popcorn" trajectory validator
+    clean_rb = {
+        "pane_1": [(f, (0.0, 0.0, 1.0)) for f in range(1, 17)]
+        + [(f, (0.0, (f - 16) * 0.15, max(0.05, 1.0 - 0.02 * (f - 16)))) for f in range(17, 25)],
+    }
+    ok_rb = bw.validate_rigidbody_trajectory(
+        clean_rb, impact_frame=17, impactor_speed=5.0, restitution=0.3, drop_height=1.0, ground_z=0.0, fps=24.0
+    )
+    assert ok_rb["ok"] is True and ok_rb["first_motion_frame"] == 17
+
+    # Planted pre-impact explosion + popcorn speed
+    popcorn_rb = {
+        "pane_1": [(1, (0.0, 0.0, 1.0)), (2, (0.0, 1.2, 1.0)), (3, (0.0, 2.4, -0.5))],
+    }
+    bad_rb = bw.validate_rigidbody_trajectory(
+        popcorn_rb, impact_frame=10, impactor_speed=5.0, restitution=0.3, drop_height=1.0, ground_z=0.0, fps=24.0
+    )
+    assert bad_rb["ok"] is False
+    assert any("before impact_frame" in e for e in bad_rb["errors"])
+    assert any("Popcorn speed" in e for e in bad_rb["errors"])
+
+    # 4. 6th camera rig: chase_follow tracks moving curved subject with banking & lead look-ahead
+    subj_curve = [(math.sin(i * 0.12) * 2.5, i * 0.8, 1.2) for i in range(25)]
+    chase_kfs = bw.compute_camera_rig_keyframes(
+        "chase_follow", 25, subject_positions=subj_curve, offset_local=(0.4, -1.8, 0.25), bank_strength=0.4
+    )
+    assert len(chase_kfs) == 25
+    assert chase_kfs[-1]["loc"][1] > chase_kfs[0]["loc"][1] + 15.0
+    assert any(abs(kf["roll_rad"]) > 0.01 for kf in chase_kfs)
+
+    # 5. 3D Motion Telemetry for Doppler / closest-approach audio sync
+    static_cam = [{"frame": i + 1, "loc": (0.0, 0.0, 1.0), "target": (0.0, 1.0, 1.0)} for i in range(21)]
+    passby = [((i - 10) * 1.0, 2.0, 1.0) for i in range(21)]
+    tel = bw.compute_motion_telemetry(static_cam, passby, fps=24.0)
+    assert tel["closest_frame"] == 11 and abs(tel["closest_distance_m"] - 2.0) < 1e-4
+    assert tel["frames"][2]["radial_speed_mps"] < 0.0  # approaching
+    assert tel["frames"][18]["radial_speed_mps"] > 0.0  # receding
+    assert tel["frames"][0]["pan"] < 0.0 and tel["frames"][-1]["pan"] > 0.0
+
+    # 6. hero_director v8.3: chase_follow True-3D gate, optional beat_job/screen_dir, homonym & 180-deg flip lint
+    seq = {
+        "look": "optical_nocturne",
+        "beats": [
+            {
+                "key": "b1", "shot_size": "MS", "camera_angle": "low_angle", "camera_motion": "chase_follow",
+                "engine": "ltx25_layout", "hero_image": "a.png", "blender_script": "bullet.py",
+                "duration_s": 2.4, "beat_job": "action", "screen_dir": "left_to_right",
+                "action": "Brass round threads wet neon alley",
+                "prompt": "Low-angle tracking shot with a smooth crane move and beautiful lighting. Rain hisses on wet glass.",
+            },
+            {
+                "key": "b2", "shot_size": "CU", "camera_angle": "eye_level", "camera_motion": "tilt",
+                "engine": "i2v_a14b", "hero_image": "b.png", "duration_s": 2.0,
+                "beat_job": "pressure", "screen_dir": "right_to_left",
+                "action": "Glass lantern cracks open",
+                "prompt": "Warm amber bulb flickers inside rain-beaded lantern glass.",
+            },
+        ],
+    }
+    assert hd.validate_hero_sequence(seq) == []
+    warns = hd.lint_antislop_prompts(seq)
+    assert any("beautiful lighting" in w for w in warns)
+    assert any("homonym camera-rig" in w and "crane" in w for w in warns)
+    assert any("180-deg screen_dir flip" in w for w in warns)
+
+    # Flat 2D AI claiming chase_follow MUST be rejected; invalid beat_job/screen_dir MUST be rejected
+    bad_flat = {**seq, "beats": [{**seq["beats"][0], "engine": "i2v_a14b", "beat_job": "vibes", "screen_dir": "sideways"}, seq["beats"][1]]}
+    errs = hd.validate_hero_sequence(bad_flat)
+    assert any("chase_follow" in e and "requires real 3D" in e for e in errs)
+    assert any("invalid beat_job" in e for e in errs)
+    assert any("invalid screen_dir" in e for e in errs)
+
 
 
 

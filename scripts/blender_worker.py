@@ -663,6 +663,29 @@ def _make_rcp_blender_helpers(bpy_mod: Any, *, work_dir: Path | None = None) -> 
         _apply_rig_keyframes(cam_obj, kfs)
         return kfs
 
+    def rig_chase_follow(
+        cam_obj: Any,
+        subject_positions: list[tuple[float, float, float]],
+        *,
+        num_frames: int | None = None,
+        offset_local: tuple[float, float, float] = (0.45, -1.8, 0.28),
+        lead_frames: float = 2.0,
+        bank_strength: float = 0.35,
+        lens_mm: float = 35.0,
+        shake_amp: float = 0.0,
+        shake_seed: int = 42,
+    ) -> list[dict[str, Any]]:
+        """Track a moving 3D hero with local trailing/side offset, turn-driven banking, and lead look-ahead."""
+        nf = int(num_frames or len(subject_positions) or bpy_mod.context.scene.frame_end or 49)
+        kfs = compute_camera_rig_keyframes(
+            "chase_follow", nf,
+            subject_positions=subject_positions, offset_local=offset_local,
+            lead_frames=lead_frames, bank_strength=bank_strength,
+            lens_mm=lens_mm, shake_amp=shake_amp, shake_seed=shake_seed,
+        )
+        _apply_rig_keyframes(cam_obj, kfs)
+        return kfs
+
     _brush_cache: dict[str, Any] = {}
 
     def _get_brush_images() -> tuple[Any, Any]:
@@ -1498,11 +1521,131 @@ def _make_rcp_blender_helpers(bpy_mod: Any, *, work_dir: Path | None = None) -> 
             obj.pass_index = idx
         return idx
 
+    def check_scene_obb_overlaps(objs: list[Any], *, tol: float = 1e-4) -> list[dict[str, Any]]:
+        """Run exact 15-axis SAT OBB overlap checks on Blender mesh objects (catches aligned overlaps BVHTree misses)."""
+        from mathutils import Vector
+
+        bpy_mod.context.view_layer.update()
+        boxes: list[dict[str, Any]] = []
+        for o in objs:
+            if o is None or getattr(o, "type", None) != "MESH":
+                continue
+            mw = o.matrix_world
+            # Local OBB axes from world matrix columns, extents from local bound_box half-sizes * column lengths
+            loc_xs = [c[0] for c in o.bound_box]
+            loc_ys = [c[1] for c in o.bound_box]
+            loc_zs = [c[2] for c in o.bound_box]
+            half_l = (
+                0.5 * (max(loc_xs) - min(loc_xs)),
+                0.5 * (max(loc_ys) - min(loc_ys)),
+                0.5 * (max(loc_zs) - min(loc_zs)),
+            )
+            center_local = Vector((
+                0.5 * (min(loc_xs) + max(loc_xs)),
+                0.5 * (min(loc_ys) + max(loc_ys)),
+                0.5 * (min(loc_zs) + max(loc_zs)),
+            ))
+            wc = mw @ center_local
+            axes = []
+            extents = []
+            for ci in range(3):
+                col = Vector((mw[0][ci], mw[1][ci], mw[2][ci]))
+                clen = max(1e-9, col.length)
+                axes.append((col.x / clen, col.y / clen, col.z / clen))
+                extents.append(half_l[ci] * clen)
+            boxes.append({
+                "name": o.name,
+                "center": (float(wc.x), float(wc.y), float(wc.z)),
+                "axes": tuple(axes),
+                "extents": tuple(extents),
+            })
+        return check_obb_overlaps(boxes, tol=tol)
+
+    def validate_baked_rigidbodies(
+        objs: list[Any],
+        *,
+        frame_start: int | None = None,
+        frame_end: int | None = None,
+        impact_frame: int = 1,
+        impactor_speed: float = 0.0,
+        restitution: float = 0.3,
+        drop_height: float = 0.0,
+        ground_z: float | None = None,
+        pre_impact_speed_tol: float = 0.5,
+        bake: bool = True,
+    ) -> dict[str, Any]:
+        """Bake rigid bodies headless and step sequentially to verify zero frame-1 explosions or popcorn speeds."""
+        sc = bpy_mod.context.scene
+        f0 = int(frame_start if frame_start is not None else sc.frame_start)
+        f1 = int(frame_end if frame_end is not None else sc.frame_end)
+        if bake:
+            bpy_mod.ops.ptcache.bake_all(bake=True)
+        fps = float(getattr(sc.render, "fps", 24) or 24.0)
+        traces: dict[str, list[tuple[int, tuple[float, float, float]]]] = {
+            o.name: [] for o in objs if o is not None
+        }
+        for f in range(f0, f1 + 1):
+            sc.frame_set(f)
+            bpy_mod.context.view_layer.update()
+            for o in objs:
+                if o is None:
+                    continue
+                loc = o.matrix_world.translation
+                traces[o.name].append((f, (float(loc.x), float(loc.y), float(loc.z))))
+        return validate_rigidbody_trajectory(
+            traces,
+            impact_frame=impact_frame,
+            impactor_speed=impactor_speed,
+            restitution=restitution,
+            drop_height=drop_height,
+            ground_z=ground_z,
+            pre_impact_speed_tol=pre_impact_speed_tol,
+            fps=fps,
+        )
+
+    def export_motion_telemetry(
+        cam_obj: Any,
+        subject_obj: Any,
+        out_json: str | Path | None = None,
+        *,
+        frame_start: int | None = None,
+        frame_end: int | None = None,
+    ) -> dict[str, Any]:
+        """Sample per-frame camera-to-subject distance, Doppler radial speed, pan, and closest-approach time for audio sync."""
+        sc = bpy_mod.context.scene
+        f0 = int(frame_start if frame_start is not None else sc.frame_start)
+        f1 = int(frame_end if frame_end is not None else sc.frame_end)
+        fps = float(getattr(sc.render, "fps", 24) or 24.0)
+        cam_kfs: list[dict[str, Any]] = []
+        subj_pts: list[tuple[float, float, float]] = []
+        for f in range(f0, f1 + 1):
+            sc.frame_set(f)
+            bpy_mod.context.view_layer.update()
+            cl = cam_obj.matrix_world.translation
+            sl = subject_obj.matrix_world.translation
+            # Camera forward (-Z in Blender camera space)
+            fwd = cam_obj.matrix_world.to_3x3() @ bpy_mod.mathutils.Vector((0.0, 0.0, -1.0)) if hasattr(bpy_mod, "mathutils") else None
+            if fwd is None:
+                from mathutils import Vector
+                fwd = cam_obj.matrix_world.to_3x3() @ Vector((0.0, 0.0, -1.0))
+            tgt = (float(cl.x + fwd.x), float(cl.y + fwd.y), float(cl.z + fwd.z))
+            cam_kfs.append({"frame": f, "loc": (float(cl.x), float(cl.y), float(cl.z)), "target": tgt})
+            subj_pts.append((float(sl.x), float(sl.y), float(sl.z)))
+        res = compute_motion_telemetry(cam_kfs, subj_pts, fps=fps)
+        if out_json is not None:
+            p = Path(out_json)
+            p.parent.mkdir(parents=True, exist_ok=True)
+            p.write_text(json.dumps(res, indent=2), encoding="utf-8")
+        return res
+
     return {
         "link_light": link_light,
         "enable_caustics": enable_caustics,
         "mark_ttm_mask": mark_ttm_mask,
         "tag_clay_role": tag_clay_role,
+        "check_scene_obb_overlaps": check_scene_obb_overlaps,
+        "validate_baked_rigidbodies": validate_baked_rigidbodies,
+        "export_motion_telemetry": export_motion_telemetry,
         "make_gouache_material": make_gouache_material,
         "make_translucent_liquid_material": make_translucent_liquid_material,
         "make_thin_film_glass_material": make_thin_film_glass_material,
@@ -1522,11 +1665,12 @@ def _make_rcp_blender_helpers(bpy_mod: Any, *, work_dir: Path | None = None) -> 
         "rig_bullet_time_orbit": rig_bullet_time_orbit,
         "rig_dolly_zoom": rig_dolly_zoom,
         "rig_fpv_spline": rig_fpv_spline,
+        "rig_chase_follow": rig_chase_follow,
     }
 
 
 ALLOWED_CAMERA_RIGS = frozenset({
-    "keyhole_portal", "pano_360_pan", "bullet_time_orbit", "dolly_zoom", "fpv_spline",
+    "keyhole_portal", "pano_360_pan", "bullet_time_orbit", "dolly_zoom", "fpv_spline", "chase_follow",
 })
 
 
@@ -1626,6 +1770,83 @@ def compute_camera_rig_keyframes(rig_type: str, num_frames: int, **params: Any) 
                 "target": (tx, ty, tz),
                 "roll_rad": 0.0,
                 "lens_mm": round(lens, 5),
+            })
+        return kfs
+
+    if rig_type == "chase_follow":
+        raw_pts = params.get("subject_positions") or [(0.0, 0.0, 1.0), (0.0, 10.0, 1.0)]
+        s_pts = [tuple(float(c) for c in p[:3]) for p in raw_pts]
+        if len(s_pts) < 2:
+            raise ValueError("chase_follow requires at least 2 subject_positions")
+        off_r, off_f, off_u = (float(v) for v in params.get("offset_local", (0.45, -1.8, 0.28))[:3])
+        lead_f = max(0.0, float(params.get("lead_frames", 2.0)))
+        bank_s = float(params.get("bank_strength", 0.35))
+        lens = float(params.get("lens_mm", 35.0))
+        shake_amp = max(0.0, float(params.get("shake_amp", 0.0)))
+        shake_seed = float(params.get("shake_seed", 42))
+
+        def _sample_subj(idx_f: float) -> tuple[float, float, float]:
+            n_s = len(s_pts)
+            cl = max(0.0, min(float(n_s - 1), idx_f))
+            i0 = int(math.floor(cl))
+            i1 = min(n_s - 1, i0 + 1)
+            w = cl - i0
+            a, b = s_pts[i0], s_pts[i1]
+            return (a[0] + (b[0] - a[0]) * w, a[1] + (b[1] - a[1]) * w, a[2] + (b[2] - a[2]) * w)
+
+        n_s = len(s_pts)
+        sampled = [_sample_subj((i / denom) * (n_s - 1)) for i in range(nf)]
+        raw_rolls: list[float] = []
+        tangents: list[tuple[float, float, float]] = []
+        for i in range(nf):
+            p_prev = sampled[max(0, i - 1)]
+            p_cur = sampled[i]
+            p_next = sampled[min(nf - 1, i + 1)]
+            tx, ty, tz = p_next[0] - p_prev[0], p_next[1] - p_prev[1], p_next[2] - p_prev[2]
+            tlen = math.sqrt(tx * tx + ty * ty + tz * tz)
+            fwd = (tx / tlen, ty / tlen, tz / tlen) if tlen > 1e-6 else (0.0, 1.0, 0.0)
+            tangents.append(fwd)
+            v1 = (p_cur[0] - p_prev[0], p_cur[1] - p_prev[1])
+            v2 = (p_next[0] - p_cur[0], p_next[1] - p_cur[1])
+            cross_z = v1[0] * v2[1] - v1[1] * v2[0]
+            mag = max(1e-6, math.hypot(*v1) * math.hypot(*v2))
+            raw_rolls.append(max(-0.55, min(0.55, -bank_s * (cross_z / mag) * 2.5)))
+
+        weights = (0.1, 0.2, 0.4, 0.2, 0.1)
+        rolls = [
+            sum(w * raw_rolls[max(0, min(nf - 1, i + off))] for off, w in zip((-2, -1, 0, 1, 2), weights))
+            for i in range(nf)
+        ]
+
+        for i in range(nf):
+            pos = sampled[i]
+            fx, fy, fz = tangents[i]
+            # Right vector = normalize(fwd x world_up)
+            rx, ry = fy, -fx
+            rlen = math.hypot(rx, ry)
+            if rlen > 1e-6:
+                rx, ry, rz = rx / rlen, ry / rlen, 0.0
+            else:
+                rx, ry, rz = 1.0, 0.0, 0.0
+            # Local up = right x fwd
+            ux = ry * fz - rz * fy
+            uy = rz * fx - rx * fz
+            uz = rx * fy - ry * fx
+            cx = pos[0] + rx * off_r + fx * off_f + ux * off_u
+            cy = pos[1] + ry * off_r + fy * off_f + uy * off_u
+            cz = pos[2] + rz * off_r + fz * off_f + uz * off_u
+            if shake_amp > 1e-6:
+                t = i * 0.23 + shake_seed * 0.37
+                cx += shake_amp * (0.65 * math.sin(t * 1.7) + 0.35 * math.cos(t * 3.1))
+                cz += shake_amp * (0.65 * math.cos(t * 1.3) + 0.35 * math.sin(t * 2.9))
+            lead_idx = min(float(n_s - 1), (i / denom) * (n_s - 1) + lead_f * ((n_s - 1) / max(1.0, denom)))
+            tgt = _sample_subj(lead_idx)
+            kfs.append({
+                "frame": i + 1,
+                "loc": (round(cx, 5), round(cy, 5), round(cz, 5)),
+                "target": (round(tgt[0], 5), round(tgt[1], 5), round(tgt[2], 5)),
+                "roll_rad": round(rolls[i], 5),
+                "lens_mm": round(lens, 4),
             })
         return kfs
 
@@ -1731,6 +1952,218 @@ def compute_camera_rig_keyframes(rig_type: str, num_frames: int, **params: Any) 
             "lens_mm": round(lens, 4),
         })
     return kfs
+
+
+def _vdot(a: tuple[float, float, float], b: tuple[float, float, float]) -> float:
+    return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+
+
+def _vcross(a: tuple[float, float, float], b: tuple[float, float, float]) -> tuple[float, float, float]:
+    return (
+        a[1] * b[2] - a[2] * b[1],
+        a[2] * b[0] - a[0] * b[2],
+        a[0] * b[1] - a[1] * b[0],
+    )
+
+
+def obb_penetration_depth(box_a: dict[str, Any], box_b: dict[str, Any]) -> float:
+    """Exact 15-axis SAT penetration depth between two oriented bounding boxes (>0 overlap, <=0 separated).
+
+    Each box dict holds `center=(x,y,z)`, `axes=(u0,u1,u2)` unit 3-tuples, and `extents=(e0,e1,e2)` half-sizes.
+    Catches aligned/coplanar overlaps in stacked or pre-fractured geometry that BVHTree.overlap misses.
+    """
+    import math
+
+    ca = tuple(float(v) for v in box_a["center"][:3])
+    cb = tuple(float(v) for v in box_b["center"][:3])
+    ua = [tuple(float(v) for v in ax[:3]) for ax in box_a["axes"][:3]]
+    ub = [tuple(float(v) for v in ax[:3]) for ax in box_b["axes"][:3]]
+    ea = [abs(float(v)) for v in box_a["extents"][:3]]
+    eb = [abs(float(v)) for v in box_b["extents"][:3]]
+    delta = (cb[0] - ca[0], cb[1] - ca[1], cb[2] - ca[2])
+
+    axes: list[tuple[float, float, float]] = list(ua) + list(ub)
+    for ax in ua:
+        for bx in ub:
+            axes.append(_vcross(ax, bx))
+
+    best = math.inf
+    for axis in axes:
+        alen = math.sqrt(_vdot(axis, axis))
+        if alen < 1e-9:
+            continue
+        L = (axis[0] / alen, axis[1] / alen, axis[2] / alen)
+        proj_a = sum(e * abs(_vdot(u, L)) for u, e in zip(ua, ea))
+        proj_b = sum(e * abs(_vdot(u, L)) for u, e in zip(ub, eb))
+        depth = proj_a + proj_b - abs(_vdot(delta, L))
+        if depth < best:
+            best = depth
+            if best <= 0.0:
+                return float(best)
+    return float(best)
+
+
+def check_obb_overlaps(boxes: list[dict[str, Any]], *, tol: float = 1e-4) -> list[dict[str, Any]]:
+    """Return all box pairs with SAT penetration depth > `tol` (fast bounding-sphere broadphase + exact SAT)."""
+    import math
+
+    out: list[dict[str, Any]] = []
+    radii = [math.sqrt(sum(float(e) ** 2 for e in b["extents"][:3])) for b in boxes]
+    n = len(boxes)
+    for i in range(n):
+        ci = boxes[i]["center"]
+        ri = radii[i]
+        for j in range(i + 1, n):
+            cj = boxes[j]["center"]
+            d2 = (cj[0] - ci[0]) ** 2 + (cj[1] - ci[1]) ** 2 + (cj[2] - ci[2]) ** 2
+            if d2 > (ri + radii[j] + tol) ** 2:
+                continue
+            depth = obb_penetration_depth(boxes[i], boxes[j])
+            if depth > tol:
+                out.append({
+                    "a": str(boxes[i].get("name", f"box_{i}")),
+                    "b": str(boxes[j].get("name", f"box_{j}")),
+                    "depth_m": round(depth, 6),
+                })
+    return out
+
+
+def validate_rigidbody_trajectory(
+    frames_pos: dict[str, list[tuple[int, tuple[float, float, float]]]],
+    *,
+    impact_frame: int = 1,
+    impactor_speed: float = 0.0,
+    restitution: float = 0.3,
+    drop_height: float = 0.0,
+    ground_z: float | None = None,
+    pre_impact_speed_tol: float = 0.5,
+    fps: float = 24.0,
+    ground_tol: float = 0.05,
+    speed_margin: float = 0.5,
+) -> dict[str, Any]:
+    """Verify baked rigid-body trajectories look natural (not popcorn): zero pre-impact motion, bounded speed, no floor drop."""
+    import math
+
+    dt = 1.0 / max(1.0, float(fps))
+    g = 9.81
+    speed_bound = (1.0 + max(0.0, float(restitution))) * max(0.0, float(impactor_speed)) + math.sqrt(
+        2.0 * g * max(0.0, float(drop_height))
+    ) + max(0.0, float(speed_margin))
+
+    errors: list[str] = []
+    first_motion_frame: int | None = None
+    max_speed = 0.0
+    max_speed_body = ""
+    min_z_seen = math.inf
+
+    for name, trace in frames_pos.items():
+        if len(trace) < 2:
+            continue
+        ordered = sorted(trace, key=lambda item: int(item[0]))
+        for idx, (f, pos) in enumerate(ordered):
+            if pos[2] < min_z_seen:
+                min_z_seen = float(pos[2])
+            if ground_z is not None and pos[2] < float(ground_z) - float(ground_tol):
+                errors.append(f"{name} fell below ground_z ({pos[2]:.3f} < {ground_z - ground_tol:.3f}) at frame {f}")
+                break
+            if idx == 0:
+                continue
+            f_prev, p_prev = ordered[idx - 1]
+            df = max(1, int(f) - int(f_prev))
+            dist = math.sqrt(
+                (pos[0] - p_prev[0]) ** 2 + (pos[1] - p_prev[1]) ** 2 + (pos[2] - p_prev[2]) ** 2
+            )
+            spd = dist / (df * dt)
+            if spd > max_speed:
+                max_speed = spd
+                max_speed_body = name
+            if int(f) < int(impact_frame) and spd > float(pre_impact_speed_tol):
+                if first_motion_frame is None or int(f) < first_motion_frame:
+                    first_motion_frame = int(f)
+                errors.append(
+                    f"{name} moved before impact_frame {impact_frame} (frame {f}, speed={spd:.2f} m/s > {pre_impact_speed_tol})"
+                )
+                break
+            if spd > float(pre_impact_speed_tol) and (first_motion_frame is None or int(f) < first_motion_frame):
+                first_motion_frame = int(f)
+
+    if max_speed > speed_bound:
+        errors.append(
+            f"Popcorn speed violation on {max_speed_body}: max_speed={max_speed:.2f} m/s exceeds physics bound {speed_bound:.2f} m/s"
+        )
+
+    return {
+        "ok": len(errors) == 0,
+        "errors": errors,
+        "first_motion_frame": first_motion_frame,
+        "max_speed_mps": round(max_speed, 4),
+        "speed_bound_mps": round(speed_bound, 4),
+        "min_z_m": round(min_z_seen, 4) if math.isfinite(min_z_seen) else None,
+    }
+
+
+def compute_motion_telemetry(
+    cam_kfs: list[dict[str, Any]],
+    subject_positions: list[tuple[float, float, float]],
+    *,
+    fps: float = 24.0,
+) -> dict[str, Any]:
+    """Compute per-frame distance, Doppler radial velocity (<0 approaching, >0 receding), lateral pan [-1,1], and closest-approach time."""
+    import math
+
+    n = min(len(cam_kfs), len(subject_positions))
+    if n == 0:
+        return {"fps": float(fps), "closest_frame": None, "closest_time_s": None, "closest_distance_m": None, "frames": []}
+
+    dt = 1.0 / max(1.0, float(fps))
+    rows: list[dict[str, Any]] = []
+    dists: list[float] = []
+    for i in range(n):
+        kf = cam_kfs[i]
+        cl = tuple(float(v) for v in kf["loc"][:3])
+        ct = tuple(float(v) for v in kf["target"][:3])
+        sl = tuple(float(v) for v in subject_positions[i][:3])
+        rel = (sl[0] - cl[0], sl[1] - cl[1], sl[2] - cl[2])
+        dist = math.sqrt(_vdot(rel, rel))
+        dists.append(dist)
+        fwd = (ct[0] - cl[0], ct[1] - cl[1], ct[2] - cl[2])
+        flen = math.sqrt(_vdot(fwd, fwd))
+        if flen > 1e-6:
+            fwd = (fwd[0] / flen, fwd[1] / flen, fwd[2] / flen)
+        else:
+            fwd = (0.0, 1.0, 0.0)
+        # Camera right = normalize(fwd x world_up)
+        rx, ry = fwd[1], -fwd[0]
+        rlen = math.hypot(rx, ry)
+        right = (rx / rlen, ry / rlen, 0.0) if rlen > 1e-6 else (1.0, 0.0, 0.0)
+        pan = max(-1.0, min(1.0, _vdot(rel, right) / max(1e-6, dist)))
+        rows.append({
+            "frame": int(kf.get("frame", i + 1)),
+            "time_s": round(i * dt, 4),
+            "distance_m": round(dist, 5),
+            "radial_speed_mps": 0.0,
+            "pan": round(pan, 4),
+        })
+
+    for i in range(n):
+        if n == 1:
+            vr = 0.0
+        elif i == 0:
+            vr = (dists[1] - dists[0]) / dt
+        elif i == n - 1:
+            vr = (dists[-1] - dists[-2]) / dt
+        else:
+            vr = (dists[i + 1] - dists[i - 1]) / (2.0 * dt)
+        rows[i]["radial_speed_mps"] = round(vr, 4)
+
+    best_idx = min(range(n), key=lambda k: dists[k])
+    return {
+        "fps": float(fps),
+        "closest_frame": rows[best_idx]["frame"],
+        "closest_time_s": rows[best_idx]["time_s"],
+        "closest_distance_m": rows[best_idx]["distance_m"],
+        "frames": rows,
+    }
 
 
 def _configure_kuwahara_node(kuw: Any, *, size: float, uniformity: int = 4, sharpness: float = 0.7, eccentricity: float = 1.5) -> None:
