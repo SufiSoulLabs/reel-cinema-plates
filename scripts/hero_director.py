@@ -39,7 +39,7 @@ ALLOWED_ENGINES = frozenset({
     "blender_native", "vace_depth_style", "ltx25_layout", "i2v_a14b", "i2v_ttm", "i2v_ti2v_5b", "vace_matchcut", "prebuilt_mp4"
 })
 ALLOWED_COMPUTE_BACKENDS = frozenset({"modal", "local", "colab"})
-ALLOWED_TRANSITIONS = frozenset({"hard_cut", "match_cut", "whip_pan_left", "whip_pan_right", "zoom_punch"})
+ALLOWED_TRANSITIONS = frozenset({"hard_cut", "match_cut", "seamless_chain", "whip_pan_left", "whip_pan_right", "zoom_punch"})
 OPTICAL_BRIDGE_TRANSITIONS = frozenset({"whip_pan_left", "whip_pan_right", "zoom_punch"})
 ALLOWED_SPEED_RAMPS = frozenset({"linear", "bullet_freeze", "whip_accel", "impact_slowmo", "snap_ramp"})
 SLOWMO_SPEED_RAMPS = frozenset({"bullet_freeze", "impact_slowmo"})
@@ -323,13 +323,14 @@ def validate_hero_sequence(spec: dict[str, Any], *, strict_antislop: bool = Fals
             errors.append(f"beats[{i}] ({key}): invalid beat_job {b['beat_job']!r}; allowed={sorted(ALLOWED_BEAT_JOBS)}")
         if b.get("screen_dir") is not None and str(b["screen_dir"]).strip() not in ALLOWED_SCREEN_DIRS:
             errors.append(f"beats[{i}] ({key}): invalid screen_dir {b['screen_dir']!r}; allowed={sorted(ALLOWED_SCREEN_DIRS)}")
-        if not (0.6 <= dur <= 6.0):
-            errors.append(f"beats[{i}] ({key}): duration_s must be in [0.6, 6.0], got {dur}")
+        max_dur = 16.0 if (single_override and len(beats) == 1) else 6.0
+        if not (0.6 <= dur <= max_dur):
+            errors.append(f"beats[{i}] ({key}): duration_s must be in [0.6, {max_dur}], got {dur}")
         if not str(b.get("action") or "").strip():
             errors.append(f"beats[{i}] ({key}): non-empty 'action' describing what changes on screen is required")
 
         pair = (sz, mot)
-        if prev_pair is not None and pair == prev_pair:
+        if prev_pair is not None and pair == prev_pair and tr != "seamless_chain":
             errors.append(f"beats[{i}] ({key}): consecutive identical (shot_size, camera_motion)={pair}; vary framing or move")
         prev_pair = pair
 
@@ -350,12 +351,15 @@ def validate_hero_sequence(spec: dict[str, Any], *, strict_antislop: bool = Fals
             errors.append(
                 f"beats[{i}] ({key}): engine='i2v_ttm' requires 'hero_image' and a real 3D 'guide_video_mp4' or 'blender_script'"
             )
-        if eng in ("ltx25_layout", "vace_depth_style") and not (
-            b.get("hero_image") and (b.get("control_video_mp4") or b.get("blender_script"))
-        ):
-            errors.append(
-                f"beats[{i}] ({key}): engine={eng!r} requires 'hero_image' and a real 3D 'control_video_mp4' or 'blender_script'"
-            )
+        if eng in ("ltx25_layout", "vace_depth_style"):
+            if not (b.get("hero_image") and (b.get("control_video_mp4") or b.get("blender_script"))):
+                errors.append(
+                    f"beats[{i}] ({key}): engine={eng!r} requires 'hero_image' and a real 3D 'control_video_mp4' or 'blender_script'"
+                )
+            elif str(b.get("hero_image")).strip() == "chain_prev_last" and i == 0:
+                errors.append(
+                    f"beats[{i}] ({key}): hero_image='chain_prev_last' requires a previous beat (cannot be used on beats[0])"
+                )
         if eng == "prebuilt_mp4" and not b.get("mp4"):
             errors.append(f"beats[{i}] ({key}): engine='prebuilt_mp4' requires 'mp4'")
         if mot in TRUE_3D_ONLY_MOTIONS and eng != "prebuilt_mp4" and not _is_true_3d_beat(b):
@@ -585,6 +589,8 @@ def assemble_edl(
             speed_ramp = str(item.get("speed_ramp") or "linear").strip()
             cadence = str(item.get("cadence") or "smooth_30").strip()
             in_tr = str(item.get("transition_in") or "hard_cut").strip() if idx > 0 else "hard_cut"
+            if in_tr == "seamless_chain" and t_start < (0.5 / max(1.0, float(fps))):
+                t_start = round(1.0 / max(1.0, float(fps)), 6)  # Drop 1 duplicate overlap frame cleanly
             next_tr = str(edl[idx + 1].get("transition_in") or "hard_cut").strip() if idx + 1 < len(edl) else "hard_cut"
             in_bridge = in_tr if in_tr in OPTICAL_BRIDGE_TRANSITIONS else None
             out_bridge = next_tr if next_tr in OPTICAL_BRIDGE_TRANSITIONS else None
@@ -727,17 +733,38 @@ def assemble_edl(
         concat_txt = tmp / "concat.txt"
         concat_lines = [f"file '{str(p.resolve()).replace(chr(39), chr(39) + chr(92) + chr(39) + chr(39))}'" for p in seg_files]
         concat_txt.write_text("\n".join(concat_lines) + "\n", encoding="utf-8")
-        silent_mp4 = tmp / "assembled_silent.mp4" if effective_wav is not None else out_mp4
+        has_seamless_audio = preserve_native_audio and len(seg_files) > 1 and any(
+            str(edl[i].get("transition_in") or "").strip() == "seamless_chain" for i in range(1, len(edl))
+        )
+        silent_mp4 = tmp / "assembled_silent.mp4" if (effective_wav is not None or has_seamless_audio) else out_mp4
         # Lossless stream-copy concat (all segments share exact H.264 / timescale / bt709 & optional 48kHz AAC params)
         concat_cmd = [
             "ffmpeg", "-y", "-v", "error",
             "-f", "concat", "-safe", "0", "-i", str(concat_txt),
             "-c:v", "copy",
         ]
-        if preserve_native_audio:
+        if preserve_native_audio and not has_seamless_audio:
             concat_cmd.extend(["-c:a", "copy"])
+        else:
+            concat_cmd.append("-an")
         concat_cmd.extend(["-movflags", "+faststart", str(silent_mp4)])
         subprocess.run(concat_cmd, check=True)
+
+        if has_seamless_audio and effective_wav is None:
+            # Smooth 80ms triangular audio crossfade across seamless_chain joins (matches LTX-2.5 audio_overlap_repair_ms)
+            xf_wav = tmp / "seamless_audio.wav"
+            xf_cmd = ["ffmpeg", "-y", "-v", "error"]
+            for sf in seg_files:
+                xf_cmd.extend(["-i", str(sf)])
+            fc_parts: list[str] = []
+            prev_lbl = "[0:a]"
+            for si in range(1, len(seg_files)):
+                out_lbl = f"[ax{si}]" if si + 1 < len(seg_files) else "[aout]"
+                fc_parts.append(f"{prev_lbl}[{si}:a]acrossfade=d=0.08:c1=tri:c2=tri{out_lbl}")
+                prev_lbl = out_lbl
+            xf_cmd.extend(["-filter_complex", ";".join(fc_parts), "-map", "[aout]", "-ar", "48000", "-ac", "2", str(xf_wav)])
+            subprocess.run(xf_cmd, check=True)
+            effective_wav = xf_wav
 
         if effective_wav is not None and Path(effective_wav).is_file():
             mux_video_audio(silent_mp4, Path(effective_wav), out_mp4)
@@ -906,12 +933,18 @@ def direct_hero_sequence(
                     assets_paths={k: v for k, v in assets_p.items() if v is not None},
                     out_mp4=ctrl_mp4,
                 )
+                if b.get("blender_frame_start") is not None:
+                    ctrl_kw["frame_start"] = int(b["blender_frame_start"])
+                if b.get("blender_frame_end") is not None:
+                    ctrl_kw["frame_end"] = int(b["blender_frame_end"])
                 if use_local:
                     ctrl_kw["backend"] = "local"
                 render_blender_beat(script_p, ctrl_dir, **ctrl_kw)
                 sh["control_video_mp4"] = str(ctrl_mp4)
-            for pf in ("hero_image", "last_image", "frame_start", "frame_end", "control_video_mp4", "guide_video_mp4", "mask_video_mp4", "audio_guide"):
+            for pf in ("hero_image", "last_image", "end_frame", "frame_start", "frame_end", "control_video_mp4", "guide_video_mp4", "mask_video_mp4", "audio_guide"):
                 if sh.get(pf):
+                    if pf == "hero_image" and str(sh[pf]).strip() == "chain_prev_last":
+                        continue
                     sh[pf] = str(_res(sh[pf]))
             if sh.get("ref_images"):
                 sh["ref_images"] = [str(_res(rp)) for rp in sh["ref_images"] if rp]

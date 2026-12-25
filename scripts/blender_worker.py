@@ -2623,12 +2623,20 @@ def _blender_beat_sha256(
     return hashlib.sha256(json.dumps(payload, sort_keys=True).encode("utf-8")).hexdigest()
 
 
-def _encode_png_seq_to_mp4(frames_dir: Path, pattern: str, out_mp4: Path, fps: int) -> None:
+def _encode_png_seq_to_mp4(
+    frames_dir: Path,
+    pattern: str,
+    out_mp4: Path,
+    fps: int,
+    *,
+    start_number: int = 1,
+) -> None:
     out_mp4.parent.mkdir(parents=True, exist_ok=True)
     subprocess.run(
         [
             "ffmpeg", "-y", "-v", "error",
             "-framerate", str(int(fps)),
+            "-start_number", str(max(1, int(start_number))),
             "-i", str(frames_dir / pattern),
             "-an", "-c:v", "libx264", "-preset", "medium", "-crf", "16",
             "-pix_fmt", "yuv420p", "-r", str(int(fps)), "-vsync", "cfr",
@@ -2661,6 +2669,8 @@ def render_blender_beat(
     out_dir: Path,
     *,
     num_frames: int = 75,
+    frame_start: int = 1,
+    frame_end: int | None = None,
     fps: int = 30,
     width: int = 1080,
     height: int = 1920,
@@ -2688,9 +2698,16 @@ def render_blender_beat(
     cfg = build_cycles_gpu_config(
         width=width, height=height, samples=samples, draft=draft, look=look, mode=mode, stylize=stylize,
     )
-    cfg["num_frames"] = int(num_frames)
-
-    all_frames = list(frame_list) if frame_list else list(range(1, int(num_frames) + 1))
+    if frame_list:
+        all_frames = list(frame_list)
+    elif frame_end is not None:
+        fs = max(1, int(frame_start))
+        fe = max(fs, int(frame_end))
+        all_frames = list(range(fs, fe + 1))
+    else:
+        fs = max(1, int(frame_start))
+        all_frames = list(range(fs, fs + max(1, int(num_frames))))
+    cfg["num_frames"] = max(int(num_frames), max(all_frames))
     out_dir = Path(out_dir)
     frames_dir = out_dir / ("draft_frames" if draft else "frames")
     frames_dir.mkdir(parents=True, exist_ok=True)
@@ -2750,11 +2767,12 @@ def render_blender_beat(
 
     mp4_str: str | None = None
     mask_mp4_str: str | None = None
+    seq_start = int(all_frames[0]) if all_frames else 1
     if out_mp4 is not None and not frame_list:
-        _encode_png_seq_to_mp4(frames_dir, "frame_%04d.png", Path(out_mp4), fps)
+        _encode_png_seq_to_mp4(frames_dir, "frame_%04d.png", Path(out_mp4), fps, start_number=seq_start)
         mp4_str = str(out_mp4)
     if mode == "ttm_guide" and out_mask_mp4 is not None and not frame_list and saved_masks:
-        _encode_png_seq_to_mp4(masks_dir, "mask_%04d.png", Path(out_mask_mp4), fps)
+        _encode_png_seq_to_mp4(masks_dir, "mask_%04d.png", Path(out_mask_mp4), fps, start_number=seq_start)
         mask_mp4_str = str(out_mask_mp4)
     kfs = _export_layout_keyframes(frames_dir, all_frames, out_dir, "clay" if mode == "clay_layout" else mode) if mode in ("clay_layout", "depth_canny") else {}
 
@@ -2779,12 +2797,14 @@ def render_blender_beat(
 
 
 def main() -> int:
-    ap = argparse.ArgumentParser(description="Render a Blender 4.5 beat on Modal L4 or local/Colab GPU (v8.0).")
+    ap = argparse.ArgumentParser(description="Render a Blender 4.5 beat on Modal L4 or local/Colab GPU (v8.4).")
     ap.add_argument("script", type=Path)
     ap.add_argument("--out-dir", type=Path, required=True)
     ap.add_argument("--out-mp4", type=Path, default=None)
     ap.add_argument("--out-mask-mp4", type=Path, default=None)
     ap.add_argument("--frames", type=int, default=75)
+    ap.add_argument("--frame-start", type=int, default=1, help="1-based start frame for shared-world slice rendering")
+    ap.add_argument("--frame-end", type=int, default=None, help="1-based inclusive end frame (overrides --frames when set)")
     ap.add_argument("--fps", type=int, default=30)
     ap.add_argument("--width", type=int, default=1080)
     ap.add_argument("--height", type=int, default=1920)
@@ -2808,6 +2828,8 @@ def main() -> int:
         args.script,
         args.out_dir,
         num_frames=args.frames,
+        frame_start=args.frame_start,
+        frame_end=args.frame_end,
         fps=args.fps,
         width=args.width,
         height=args.height,

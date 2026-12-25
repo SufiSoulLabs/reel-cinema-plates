@@ -415,6 +415,7 @@ def evaluate_hero_video(
 
     verdict = "FAIL" if failures else ("WARN" if warnings else "PASS")
     sheet_path: str | None = None
+    seam_audit_path: str | None = None
     proxy_path: str | None = None
     if out_dir is not None:
         out_dir = Path(out_dir)
@@ -426,6 +427,10 @@ def evaluate_hero_video(
         sp = out_dir / "sheet_beats.png"
         _write_beat_sheet(thumbs, spans, fps, sp)
         sheet_path = str(sp)
+        if len(spans) > 1 and thumbs:
+            sa_p = out_dir / "seams_audit.png"
+            if make_seam_audit_strip(thumbs, spans, sa_p):
+                seam_audit_path = str(sa_p)
         pp = out_dir / "review_proxy.mp4"
         pw = min(w, 540)
         ph = max(64, (int(round(pw * h / max(1, w))) // 2) * 2)
@@ -470,6 +475,7 @@ def evaluate_hero_video(
             "black_frames": black_frames,
         },
         "sheet_beats": sheet_path,
+        "seam_audit_png": seam_audit_path,
         "review_proxy": proxy_path,
         "failures": failures,
         "warnings": warnings,
@@ -477,6 +483,42 @@ def evaluate_hero_video(
     if out_dir is not None:
         (Path(out_dir) / "metrics.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
     return report
+
+
+def make_seam_audit_strip(
+    thumbs: list[Any],
+    spans: list[tuple[str, int, int]],
+    out_png: Path,
+) -> Path | None:
+    """Render a side-by-side cut-seam inspection strip (3 outgoing frames | red cut | 3 incoming frames) per cut."""
+    from PIL import Image, ImageDraw
+
+    if not thumbs or len(spans) < 2:
+        return None
+    n_tot = len(thumbs)
+    th, tw = thumbs[0].shape[:2]
+    pad, gap, header = 6, 18, 22
+    rows = len(spans) - 1
+    canvas = Image.new("RGB", (6 * tw + 5 * pad + gap + 12, rows * (th + header + 10) + 10), (16, 16, 20))
+    draw = ImageDraw.Draw(canvas)
+    for r in range(rows):
+        name_a, _fa0, fa1 = spans[r]
+        name_b, fb0, _fb1 = spans[r + 1]
+        y0 = 10 + r * (th + header + 10)
+        draw.text((8, y0), f"CUT {r + 1}: {name_a} -> {name_b}", fill=(255, 220, 120))
+        y_img = y0 + header
+        out_idxs = [max(0, min(n_tot - 1, fa1 - 2)), max(0, min(n_tot - 1, fa1 - 1)), max(0, min(n_tot - 1, fa1))]
+        in_idxs = [max(0, min(n_tot - 1, fb0)), max(0, min(n_tot - 1, fb0 + 1)), max(0, min(n_tot - 1, fb0 + 2))]
+        for ci, fi in enumerate(out_idxs + in_idxs):
+            x = 6 + ci * (tw + pad) + (gap if ci >= 3 else 0)
+            canvas.paste(Image.fromarray(thumbs[fi]), (x, y_img))
+            draw.text((x + 4, y_img + 4), f"f{fi}", fill=(255, 255, 0))
+        cx = 6 + 3 * tw + 2 * pad + (pad + gap) // 2
+        draw.line([(cx, y_img), (cx, y_img + th)], fill=(255, 55, 55), width=3)
+    out_png = Path(out_png)
+    out_png.parent.mkdir(parents=True, exist_ok=True)
+    canvas.save(out_png)
+    return out_png
 
 
 def main() -> int:

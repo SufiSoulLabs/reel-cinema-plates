@@ -244,6 +244,8 @@ def build_ltx25_ic_lora_cmd(
     model_dir: Path | str,
     lora_path: Path | str,
     extra_keyframes: list[Path | str] | None = None,
+    end_frame: Path | str | None = None,
+    chunked: bool | None = None,
     num_frames: int = 65,
     width: int = 1088,
     height: int = 1920,
@@ -273,9 +275,13 @@ def build_ltx25_ic_lora_cmd(
     extras = [str(p) for p in (extra_keyframes or []) if p]
     if len(extras) == 1:
         cmd.extend(["--image", extras[0], str(n_f // 2), "1.0"])
+        if end_frame:
+            cmd.extend(["--image", str(end_frame), str(n_f - 1), "1.0"])
     elif len(extras) >= 2:
         cmd.extend(["--image", extras[0], str(n_f // 2), "1.0"])
-        cmd.extend(["--image", extras[1], str(n_f - 1), "1.0"])
+        cmd.extend(["--image", str(end_frame or extras[1]), str(n_f - 1), "1.0"])
+    elif end_frame:
+        cmd.extend(["--image", str(end_frame), str(n_f - 1), "1.0"])
     cmd.extend([
         "--prompt", str(prompt),
         "--height", str(h64),
@@ -285,6 +291,14 @@ def build_ltx25_ic_lora_cmd(
         "--seed", str(int(seed)),
         "--output-path", str(out_mp4),
     ])
+    use_chunked = (n_f > 121) if chunked is None else bool(chunked)
+    if use_chunked:
+        cmd.extend([
+            "--chunked",
+            "--chunk-pixel-frames", "97",
+            "--chunk-carry-frames", "25",
+            "--chunk-blend-frames", "25",
+        ])
     if float(vram_gb) < 70.0:
         offload_mode = "disk" if float(host_ram_gb) < 72.0 else "cpu"
         cmd.extend(["--quantization", "fp8-cast", "--offload", offload_mode])
@@ -299,8 +313,10 @@ def build_wangp_ltx25_job(
     clay_video: Path | str,
     hero_frame: Path | str,
     extra_keyframes: list[Path | str] | None = None,
+    end_frame: Path | str | None = None,
     audio_guide: Path | str | None = None,
     guidance_phases: int = 2,
+    tiled_phase2: bool | None = None,
     num_frames: int = 73,
     width: int | None = None,
     height: int | None = None,
@@ -314,15 +330,17 @@ def build_wangp_ltx25_job(
     w64 = max(512, (int(width or def_w) // 64) * 64)
     h64 = max(512, (int(height or def_h) // 64) * 64)
     # WanGP v22 `ltx2_25_22B_layout_to_render` rejects >1 `image_refs` entry with `[ERROR] Only one Image Reference is supported`.
-    # Multi-keyframe (`f0` + `fmid`) conditioning stays active on native `ltx_pipelines.ic_lora`; WanGP uses the primary `hero_frame`.
+    # Multi-keyframe (`f0` + `fmid`) conditioning stays active on native `ltx_pipelines.ic_lora`; WanGP uses `hero_frame` + optional `end_frame` (TE).
     refs = [str(hero_frame)]
     prompt_s = str(prompt).strip()
     if not prompt_s.lower().startswith("match the appearance reference"):
         prompt_s = f"Match the appearance reference: {prompt_s}"
     phases = max(1, min(3, int(guidance_phases)))
+    use_tiled = (float(vram_gb) < 22.0 and n_f >= 145 and phases >= 2) if tiled_phase2 is None else bool(tiled_phase2)
+    vpt = ("VGIA" if audio_guide else "VGI") + ("~" if (use_tiled and phases >= 2) else "")
     job: dict[str, Any] = {
         "model_type": "ltx2_25_22B_layout_to_render",
-        "video_prompt_type": "VGIA" if audio_guide else "VGI",
+        "video_prompt_type": vpt,
         "video_guide": str(clay_video),
         "image_refs": refs,
         "prompt": prompt_s,
@@ -338,6 +356,9 @@ def build_wangp_ltx25_job(
         "force_fps": "control",
         "seed": int(seed),
     }
+    if end_frame:
+        job["image_prompt_type"] = "TE"
+        job["image_end"] = str(end_frame)
     if audio_guide:
         job["audio_guide"] = str(audio_guide)
     return job
@@ -750,8 +771,11 @@ def validate_shots(shots: list[dict[str, Any]]) -> list[str]:
             errors.append(f"shots[{i}] ({key}): non-empty prompt required")
         if mode == "vace_depth_style" and not (s.get("control_video_mp4") and s.get("hero_image")):
             errors.append(f"shots[{i}] ({key}): mode='vace_depth_style' requires 'control_video_mp4' and 'hero_image'")
-        if mode == "ltx25_layout" and not (s.get("control_video_mp4") and s.get("hero_image")):
-            errors.append(f"shots[{i}] ({key}): mode='ltx25_layout' requires 'control_video_mp4' (clay layout) and 'hero_image'")
+        if mode == "ltx25_layout":
+            if not (s.get("control_video_mp4") and s.get("hero_image")):
+                errors.append(f"shots[{i}] ({key}): mode='ltx25_layout' requires 'control_video_mp4' (clay layout) and 'hero_image'")
+            elif str(s.get("hero_image")).strip() == "chain_prev_last" and i == 0:
+                errors.append(f"shots[{i}] ({key}): hero_image='chain_prev_last' requires a previous shot (cannot be used on shots[0])")
         if mode == "vace_matchcut" and not (s.get("frame_start") and s.get("frame_end")):
             errors.append(f"shots[{i}] ({key}): mode='vace_matchcut' requires 'frame_start' and 'frame_end'")
         if mode in ("i2v_a14b", "i2v_ti2v_5b") and not s.get("hero_image"):
@@ -789,6 +813,7 @@ def shot_sha256(shot: dict[str, Any], asset_hashes: list[str]) -> str:
         "ttm_union_frame0": bool(shot.get("ttm_union_frame0", True)) if has_ttm else None,
         "ttm_mask_dilate": int(shot.get("ttm_mask_dilate", 1)) if has_ttm else None,
         "guidance_phases": int(shot.get("guidance_phases", 2)) if mode == "ltx25_layout" else None,
+        "tiled_phase2": shot.get("tiled_phase2") if mode == "ltx25_layout" else None,
         "look": look,
         "look_preset": _get_look_preset(look),
         "exhibit_b_safe": resolve_exhibit_b_safe(shot),
@@ -1518,8 +1543,22 @@ def _run_batch_h100_impl(
                     tg = time.perf_counter()
                     cp = tmp / f"{j['key']}_clay.mp4"
                     cp.write_bytes(j["control_bytes"])
-                    hp = tmp / f"{j['key']}_f0.jpg"
-                    ImageOps.fit(Image.open(io.BytesIO(j["hero_bytes"])).convert("RGB"), fit_wh, method=Image.Resampling.LANCZOS).save(hp, quality=95)
+                    hp = tmp / f"{j['key']}_f0.png"
+                    if j.get("chain_from"):
+                        prev_k = str(j["chain_from"])
+                        if prev_k in raw_clips and len(raw_clips[prev_k][0]) > 0:
+                            prev_im = Image.fromarray(raw_clips[prev_k][0][-1]).convert("RGB")
+                        elif j.get("hero_bytes"):
+                            prev_im = Image.open(io.BytesIO(j["hero_bytes"])).convert("RGB")
+                        else:
+                            raise RuntimeError(f"Shot {j['key']!r} chain_from={prev_k!r} not found in raw_clips")
+                        ImageOps.fit(prev_im, fit_wh, method=Image.Resampling.LANCZOS).save(hp)
+                    else:
+                        ImageOps.fit(Image.open(io.BytesIO(j["hero_bytes"])).convert("RGB"), fit_wh, method=Image.Resampling.LANCZOS).save(hp)
+                    ep: Path | None = None
+                    if j.get("end_frame_bytes"):
+                        ep = tmp / f"{j['key']}_fend.png"
+                        ImageOps.fit(Image.open(io.BytesIO(j["end_frame_bytes"])).convert("RGB"), fit_wh, method=Image.Resampling.LANCZOS).save(ep)
                     extra_kfs: list[Path] = []
                     for ri, rb in enumerate((j.get("ref_bytes") or [])[:2]):
                         rp = tmp / f"{j['key']}_ref{ri}.jpg"
@@ -1537,8 +1576,10 @@ def _run_batch_h100_impl(
                         clay_video=cp,
                         hero_frame=hp,
                         extra_keyframes=extra_kfs,
+                        end_frame=ep,
                         audio_guide=ag_path,
                         guidance_phases=int(j.get("guidance_phases", 2)),
+                        tiled_phase2=j.get("tiled_phase2"),
                         num_frames=int(j["frames"]),
                         width=fit_wh[0],
                         height=fit_wh[1],
@@ -1585,7 +1626,7 @@ def _run_batch_h100_impl(
                     dt = round(time.perf_counter() - tg, 1)
                     timings[f"gen_{j['key']}_s"] = dt
                     print(
-                        f"[ltx25_layout:wangp] {j['key']} ({len(dec)}f@24fps {job_cfg['resolution']} refs={1 + len(extra_kfs)}) generated in {dt}s",
+                        f"[ltx25_layout:wangp] {j['key']} ({len(dec)}f@24fps {job_cfg['resolution']} vpt={job_cfg['video_prompt_type']} end={'yes' if ep else 'no'}) generated in {dt}s",
                         flush=True,
                     )
                     raw_clips[j["key"]] = (_to_u8(dec), 24.0, j.get("out_frames"), False)
@@ -1624,7 +1665,21 @@ def _run_batch_h100_impl(
                     cp = tmp / f"{j['key']}_clay.mp4"
                     cp.write_bytes(j["control_bytes"])
                     hp = tmp / f"{j['key']}_f0.png"
-                    ImageOps.fit(Image.open(io.BytesIO(j["hero_bytes"])).convert("RGB"), (1088, 1920), method=Image.Resampling.LANCZOS).save(hp)
+                    if j.get("chain_from"):
+                        prev_k = str(j["chain_from"])
+                        if prev_k in raw_clips and len(raw_clips[prev_k][0]) > 0:
+                            prev_im = Image.fromarray(raw_clips[prev_k][0][-1]).convert("RGB")
+                        elif j.get("hero_bytes"):
+                            prev_im = Image.open(io.BytesIO(j["hero_bytes"])).convert("RGB")
+                        else:
+                            raise RuntimeError(f"Shot {j['key']!r} chain_from={prev_k!r} not found in raw_clips")
+                        ImageOps.fit(prev_im, (1088, 1920), method=Image.Resampling.LANCZOS).save(hp)
+                    else:
+                        ImageOps.fit(Image.open(io.BytesIO(j["hero_bytes"])).convert("RGB"), (1088, 1920), method=Image.Resampling.LANCZOS).save(hp)
+                    ep = None
+                    if j.get("end_frame_bytes"):
+                        ep = tmp / f"{j['key']}_fend.png"
+                        ImageOps.fit(Image.open(io.BytesIO(j["end_frame_bytes"])).convert("RGB"), (1088, 1920), method=Image.Resampling.LANCZOS).save(ep)
                     extra_kfs: list[Path] = []
                     for ri, rb in enumerate((j.get("ref_bytes") or [])[:2]):
                         rp = tmp / f"{j['key']}_ref{ri}.png"
@@ -1640,6 +1695,7 @@ def _run_batch_h100_impl(
                         model_dir=ltx_dir,
                         lora_path=lora_p,
                         extra_keyframes=extra_kfs,
+                        end_frame=ep,
                         num_frames=int(j["frames"]),
                         width=1088,
                         height=1920,
@@ -1654,7 +1710,7 @@ def _run_batch_h100_impl(
                         raise RuntimeError(f"LTX-2.5 produced empty video for {j['key']!r}")
                     dt = round(time.perf_counter() - tg, 1)
                     timings[f"gen_{j['key']}_s"] = dt
-                    print(f"[ltx25_layout] {j['key']} ({len(dec)}f@24fps 1088x1920 refs={1 + len(extra_kfs)}) generated in {dt}s", flush=True)
+                    print(f"[ltx25_layout] {j['key']} ({len(dec)}f@24fps 1088x1920 refs={1 + len(extra_kfs)} end={'yes' if ep else 'no'}) generated in {dt}s", flush=True)
                     raw_clips[j["key"]] = (_to_u8(dec), 24.0, j.get("out_frames"), False)
                     raw_audio_sources[j["key"]] = raw_out
 
@@ -1848,13 +1904,15 @@ def generate_plates(
     cached: list[str] = []
     hashes: dict[str, str] = {}
 
+    prev_shot_key: str | None = None
     for s in shots:
         key, mode = str(s["key"]), str(s.get("mode") or "i2v_a14b")
         look = resolve_look(s)
+        is_chain_prev = (mode == "ltx25_layout" and str(s.get("hero_image") or "").strip() == "chain_prev_last")
         named_paths = [
             (field, _resolve(s.get(field)))
-            for field in ("hero_image", "last_image", "frame_start", "frame_end", "control_video_mp4", "guide_video_mp4", "mask_video_mp4", "audio_guide")
-            if s.get(field)
+            for field in ("hero_image", "last_image", "end_frame", "frame_start", "frame_end", "control_video_mp4", "guide_video_mp4", "mask_video_mp4", "audio_guide")
+            if s.get(field) and not (field == "hero_image" and is_chain_prev)
         ]
         ref_named = [(f"ref_images[{i}]", _resolve(r)) for i, r in enumerate(s.get("ref_images") or [])]
         for field, p in named_paths + ref_named:
@@ -1863,10 +1921,13 @@ def generate_plates(
         paths = [p for _, p in named_paths if p is not None]
         ref_paths = [p for _, p in ref_named if p is not None]
         asset_hashes = [hashlib.sha256(p.read_bytes()).hexdigest()[:16] for p in paths + ref_paths]
+        if is_chain_prev and prev_shot_key:
+            asset_hashes.append(f"chain:{prev_shot_key}:{hashes.get(prev_shot_key, '')[:16]}")
         h = shot_sha256(s, asset_hashes)
         hashes[key] = h
         if cache.get(key) == h and (out_dir / f"{key}.mp4").is_file():
             cached.append(key)
+            prev_shot_key = key
             continue
 
         tw_idx, ts_idx = resolve_ttm_indices(s) if (mode == "i2v_ttm" or (mode == "i2v_ti2v_5b" and s.get("guide_video_mp4"))) else (2, 6)
@@ -1882,6 +1943,7 @@ def generate_plates(
             "ttm_union_frame0": bool(s.get("ttm_union_frame0", True)),
             "ttm_mask_dilate": int(s.get("ttm_mask_dilate", 1)),
             "guidance_phases": int(s.get("guidance_phases", 2)),
+            "tiled_phase2": s.get("tiled_phase2"),
             "look": look,
             "look_preset": _get_look_preset(look),
             "role": str(s.get("role") or "framed_plate").strip(),
@@ -1915,19 +1977,42 @@ def generate_plates(
             if ref_paths:
                 job["ref_bytes"] = [p.read_bytes() for p in ref_paths if p.is_file()][:2]
         else:  # vace_depth_style / ltx25_layout
-            cp, hp = _resolve(s["control_video_mp4"]), _resolve(s["hero_image"])
-            assert cp and cp.is_file() and hp and hp.is_file()
+            cp = _resolve(s["control_video_mp4"])
+            assert cp and cp.is_file()
             job["control_bytes"] = cp.read_bytes()
-            job["hero_bytes"] = hp.read_bytes()
+            if is_chain_prev:
+                assert prev_shot_key is not None
+                job["chain_from"] = prev_shot_key
+                prev_mp4 = out_dir / f"{prev_shot_key}.mp4"
+                if prev_shot_key in cached and prev_mp4.is_file():
+                    import imageio.v3 as iio
+                    from PIL import Image
+
+                    last_arr = None
+                    for fr in iio.imiter(str(prev_mp4), plugin="FFMPEG"):
+                        last_arr = fr
+                    if last_arr is not None:
+                        buf = io.BytesIO()
+                        Image.fromarray(last_arr).convert("RGB").save(buf, format="PNG")
+                        job["hero_bytes"] = buf.getvalue()
+            else:
+                hp = _resolve(s["hero_image"])
+                assert hp and hp.is_file()
+                job["hero_bytes"] = hp.read_bytes()
             if ref_paths:
                 job["ref_bytes"] = [p.read_bytes() for p in ref_paths if p.is_file()][:2]
-            if mode == "ltx25_layout" and s.get("audio_guide"):
-                ag = _resolve(s["audio_guide"])
-                if ag and ag.is_file():
-                    job["audio_guide_bytes"] = ag.read_bytes()
+            if mode == "ltx25_layout":
+                ef = _resolve(s.get("end_frame") or s.get("last_image"))
+                if ef and ef.is_file():
+                    job["end_frame_bytes"] = ef.read_bytes()
+                if s.get("audio_guide"):
+                    ag = _resolve(s["audio_guide"])
+                    if ag and ag.is_file():
+                        job["audio_guide_bytes"] = ag.read_bytes()
         if warm_only:
             job["warm_only"] = True
         pending.append(job)
+        prev_shot_key = key
 
     if not pending:
         return {"status": "CACHE_HIT", "generated": [], "cached": cached}

@@ -1504,6 +1504,89 @@ def test_v83_directing_playbook_chase_rig_and_physics_guards() -> None:
     assert any("invalid screen_dir" in e for e in errs)
 
 
+def test_v84_one_take_bookend_chunked_chain_and_seam_audit(tmp_path: Path) -> None:
+    import scripts.cinema_worker as cw
+    import scripts.hero_director as hd
+    import scripts.tempo_gate as tg
+
+    # 1. WanGP bookend end_frame (TE) + auto Phase-2 spatial tiling (VGI~) for >=145f on 16GB T4
+    j_short = cw.build_wangp_ltx25_job(
+        prompt="Wet neon rooftop launch.", clay_video="clay.mp4", hero_frame="f0.png",
+        num_frames=73, vram_gb=16.0,
+    )
+    assert j_short["video_prompt_type"] == "VGI" and "image_end" not in j_short
+
+    j_long = cw.build_wangp_ltx25_job(
+        prompt="Unbroken skybridge chase.", clay_video="clay.mp4", hero_frame="f0.png",
+        end_frame="fend.png", num_frames=169, vram_gb=16.0,
+    )
+    assert j_long["video_prompt_type"] == "VGI~"
+    assert j_long["image_prompt_type"] == "TE" and j_long["image_end"] == "fend.png"
+    assert j_long["video_length"] == 169
+
+    # 2. Lightricks official ltx_pipelines.ic_lora auto-enables --chunked (97f window, 25f latent carry) >121f + pins end_frame
+    cmd_long = cw.build_ltx25_ic_lora_cmd(
+        python_exe="python", prompt="Unbroken chase.", clay_video="clay.mp4", hero_frame="f0.png",
+        end_frame="fend.png", out_mp4="out.mp4", model_dir="/m", lora_path="/l.safetensors",
+        num_frames=169, vram_gb=40.0,
+    )
+    assert "--chunked" in cmd_long
+    assert "--chunk-carry-frames" in cmd_long and cmd_long[cmd_long.index("--chunk-carry-frames") + 1] == "25"
+    assert "fend.png" in cmd_long
+
+    # 3. Single-pass 7s-9s one-take validation + chain_prev_last & seamless_chain validation
+    one_take = {
+        "title": "one_take_v3",
+        "look": "custom",
+        "fps": 24,
+        "single_take_override": True,
+        "beats": [{
+            "key": "b1_full", "shot_size": "MS", "camera_angle": "low_angle", "camera_motion": "chase_follow",
+            "engine": "ltx25_layout", "hero_image": "f0.png", "end_frame": "fend.png",
+            "blender_script": "scene.py", "duration_s": 7.0, "frames": 169,
+            "action": "Continuous bullet flight from muzzle through glass skybridge into bronze bell",
+            "prompt": "Rainy twilight flight through clear glass into a vaulted bronze bell chamber. Wind roars then chimes.",
+        }],
+    }
+    assert hd.validate_hero_sequence(one_take) == []
+    assert hd.smart_frames_for_beat(one_take["beats"][0]) == 169
+
+    chained_seq = {
+        "look": "custom",
+        "fps": 24,
+        "beats": [
+            {
+                "key": "c1", "shot_size": "MS", "camera_angle": "low_angle", "camera_motion": "chase_follow",
+                "engine": "ltx25_layout", "hero_image": "f0.png", "blender_script": "world.py",
+                "duration_s": 3.0, "action": "Bullet clears muzzle toward skybridge",
+                "prompt": "Rainy twilight launch over wet steel. Muzzle thump swells into wind.",
+            },
+            {
+                "key": "c2", "shot_size": "MS", "camera_angle": "low_angle", "camera_motion": "chase_follow",
+                "engine": "ltx25_layout", "hero_image": "chain_prev_last", "transition_in": "seamless_chain",
+                "blender_script": "world.py", "duration_s": 3.0, "action": "Bullet punches clear crystal window",
+                "prompt": "Spinning brass round shatters clear glass in rain. Crystal crack rings.",
+            },
+        ],
+    }
+    assert hd.validate_hero_sequence(chained_seq) == []
+    bad_chain0 = {**chained_seq, "beats": [{**chained_seq["beats"][0], "hero_image": "chain_prev_last"}]}
+    assert any("chain_prev_last" in e for e in hd.validate_hero_sequence(bad_chain0))
+
+    # 4. Automated seams_audit.png strip generated for multi-beat clips
+    fr_a = np.full((128, 72, 3), (40, 90, 140), dtype=np.uint8)
+    fr_b = np.full((128, 72, 3), (210, 130, 50), dtype=np.uint8)
+    two_beat = _make_synthetic_mp4(tmp_path / "two_beat.mp4", w=72, h=128, fps=24, frames=[fr_a] * 24 + [fr_b] * 24)
+    rep = tg.evaluate_hero_video(
+        two_beat, out_dir=tmp_path / "qa_seams", beat_boundaries_s=[("b1", 0.0, 1.0), ("b2", 1.0, 2.0)],
+        require_multibeat=False,
+    )
+    assert rep.get("seam_audit_png") and Path(rep["seam_audit_png"]).is_file()
+    sw, sh = Image.open(rep["seam_audit_png"]).size
+    assert sw >= 6 * 72 and sh >= 128
+
+
+
 
 
 
