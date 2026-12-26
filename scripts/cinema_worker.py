@@ -19,6 +19,7 @@ import hashlib
 import io
 import json
 import os
+import shutil
 import sys
 import time
 from pathlib import Path
@@ -41,6 +42,7 @@ LTX25_REPO = "Lightricks/LTX-2.5"
 LTX25_LAYOUT_LORA_REPO = "Lightricks/LTX-2.5-22b-IC-LoRA-Layout-To-Render"
 LTX25_LAYOUT_LORA_FILE = "ltx-2.5-22b-ic-lora-layout-to-render-1.0.safetensors"
 WANGP_REPO_URL = "https://github.com/deepbeepmeep/WanGP.git"
+WANGP_TORCH_PINS = ("2.10.0", "torch==2.10.0", "torchvision==0.25.0", "torchaudio==2.10.0")
 WGPKERNELS_VERSION = "1.8.0"
 LIGHTX2V_VACE_REPO = "Kijai/WanVideo_comfy"
 LIGHTX2V_VACE_FILE = "Lightx2v/lightx2v_T2V_14B_cfg_step_distill_v2_lora_rank64_bf16.safetensors"
@@ -305,6 +307,44 @@ def build_ltx25_ic_lora_cmd(
     if float(vram_gb) < 28.0:
         cmd.append("--tile")
     return cmd
+
+
+def ensure_wangp_env(wangp_dir: Path | str, *, python_exe: str | None = None) -> str:
+    """Clone WanGP and install it into its own Python 3.11 venv; return that venv's python.
+
+    WanGP pins packages for Python 3.11 / torch 2.10, while Colab's own Python moves on (3.13 as of Dec 2026), so it
+    never installs into the host Python. A marker is written only after the last step, so an interrupted install is
+    finished on the next run. Pass `python_exe` (`RCP_LTX25_PYTHON`) to use an environment you manage yourself.
+    """
+    import subprocess
+
+    wangp_dir = Path(wangp_dir)
+    if not (wangp_dir / "wgp.py").is_file():
+        wangp_dir.parent.mkdir(parents=True, exist_ok=True)
+        subprocess.run(["git", "clone", "--depth", "1", WANGP_REPO_URL, str(wangp_dir)], check=True)
+    if python_exe:
+        return str(python_exe)
+    venv = wangp_dir.parent / "wangp-py311"
+    py = venv / "bin" / "python"
+    marker = venv / ".rcp_installed"
+    stamp = f"torch{WANGP_TORCH_PINS[0]}|kernels{WGPKERNELS_VERSION}"
+    if py.is_file() and marker.is_file() and marker.read_text(encoding="utf-8") == stamp:
+        return str(py)
+    uv = shutil.which("uv")
+    if not uv:
+        subprocess.run([sys.executable, "-m", "pip", "install", "-q", "uv"], check=True)
+        uv = shutil.which("uv") or str(Path(sys.executable).with_name("uv"))
+    whl = (
+        f"https://github.com/deepbeepmeep/WGPKernels/releases/download/"
+        f"v{WGPKERNELS_VERSION}/wgpkernels-{WGPKERNELS_VERSION}%2Bcu130-py3-none-linux_x86_64.whl"
+    )
+    subprocess.run([uv, "venv", "-q", "--clear", "--seed", "--python", "3.11", str(venv)], check=True)
+    pip = [uv, "pip", "install", "-q", "--python", str(py)]
+    subprocess.run([*pip, *WANGP_TORCH_PINS[1:], "--index-url", "https://download.pytorch.org/whl/cu130"], check=True)
+    subprocess.run([*pip, "-r", str(wangp_dir / "requirements.txt"), "hf-xet"], check=True)
+    subprocess.run([*pip, whl], check=True)
+    marker.write_text(stamp, encoding="utf-8")
+    return str(py)
 
 
 def build_wangp_ltx25_job(
@@ -1547,16 +1587,7 @@ def _run_batch_h100_impl(
 
             if ltx_backend == "wangp":
                 wangp_dir = Path(os.environ.get("RCP_WANGP_DIR") or (cache_root / "wangp"))
-                if not (wangp_dir / "wgp.py").is_file():
-                    wangp_dir.parent.mkdir(parents=True, exist_ok=True)
-                    subprocess.run(["git", "clone", "--depth", "1", WANGP_REPO_URL, str(wangp_dir)], check=True)
-                    subprocess.run([ltx_py, "-m", "pip", "install", "-q", "-r", str(wangp_dir / "requirements.txt"), "hf-xet"], check=True)
-                    cu_tag = "cu130" if (torch.version.cuda or "13.0").startswith("13") else "cu128"
-                    whl = (
-                        f"https://github.com/deepbeepmeep/WGPKernels/releases/download/"
-                        f"v{WGPKERNELS_VERSION}/wgpkernels-{WGPKERNELS_VERSION}%2B{cu_tag}-py3-none-linux_x86_64.whl"
-                    )
-                    subprocess.run([ltx_py, "-m", "pip", "install", "-q", whl], check=True)
+                ltx_py = ensure_wangp_env(wangp_dir, python_exe=os.environ.get("RCP_LTX25_PYTHON"))
                 timings["ltx25_load_s"] = round(time.perf_counter() - tl, 1)
 
                 fit_wh = (768, 1344) if vram_gb < 22.0 else (1088, 1920)
