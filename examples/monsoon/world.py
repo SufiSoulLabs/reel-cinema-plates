@@ -1,6 +1,7 @@
-import bpy, bmesh, math, random, json, sys
+import bpy, bmesh, math, os, random, json, sys
 from mathutils import Vector, Matrix
-HERE = "/tmp/claude-0/s/432104957396/scratchpad/monsoon/"; sys.path.insert(0, HERE)
+HERE = os.environ["MONSOON_DIR"].rstrip("/") + "/"   # this folder, after sim.py has run
+sys.path.insert(0, HERE)
 from clock import ramp, scene, sm, dent
 R = RCP_BLENDER; n = NUM_FRAMES; sc = bpy.context.scene; beauty = RENDER_CONFIG["mode"] == "beauty"; rnd = random.Random(11); FIG = json.load(open(HERE + "fig.json"))
 def mat(name, col, rough, **k):
@@ -117,7 +118,8 @@ for b in range(620):
         zz = (z - 5.2 * scene(i)) % 3.4; v = ramp(i, [(1, 1), (64, .15), (200, .15), (225, .5), (270, 0), (318, 0), (332, 1)]); w = sm((i - t0) / 30) if pull and i < 322 else 0.; hh = h + (1.16 - h) * w; aa = a + 1.5 * w; zp = zz + (1.06 - zz) * w; k = 1 - sm((w - .85) / .15)
         if i >= 322 and pull: k = sm((i - 322) / 6)
         if last is not None and zz > last + .4: k = 0; keyf(o, "scale", f=i - 1) if o.scale.x == 0 else (setattr(o, "scale", (0, 0, 0)), keyf(o, "scale", f=i - 1))
-        o.scale = (s * (1 - .3 * v) * k, s * (1 - .3 * v) * k, s * (1 + 2.2 * v) * k); o.location = (hh * math.cos(aa), hh * math.sin(aa), zp); keyf(o, "scale", "location", f=i); last = zz
+        # beads when time is slow, threads when it runs: never bullet-shaped
+        o.scale = (s * (1 - .72 * v) * k, s * (1 - .72 * v) * k, s * (1 + 4.5 * v) * k); o.location = (hh * math.cos(aa), hh * math.sin(aa), zp); keyf(o, "scale", "location", f=i); last = zz
 for b in range(170):   # the ring breaking up
     a = rnd.uniform(0, 2 * math.pi); r0 = 1.16 - dent(a, 322) + rnd.uniform(-.05, .05); z = 1.06 + rnd.uniform(-.07, .07); s = rnd.uniform(.008, .022); rel = rnd.uniform(322, 330); out = rnd.uniform(.2, 1.9); o = add(f"Break{b}", dm, "hero")
     for i in (1, 320): o.scale = (0, 0, 0); o.location = (r0 * math.cos(a), r0 * math.sin(a), z); keyf(o, "scale", "location", f=i)

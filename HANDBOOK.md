@@ -99,9 +99,10 @@ Two approved films set the minimum. New work must match or beat them.
 
 - **Time:** give everything in the scene one `SceneClock` and keep the camera on film frames. That split is what makes slow motion and bullet time.
 - **Travel:** use `travel()` for orbits and spins. `keyed()` stops at every key, which reads as a stutter in a continuous move.
-- **Cloth:** `ClothSheet` covers capes, flags, curtains and sails. **Bodies:** `SkinnedRig` moves anything with bones; `load_human()` fills one with a CC0 person of any age or build.
+- **Cloth:** `ClothSheet` covers capes, flags, curtains and sails. Give it a capsule for every solid part it can touch, hips included, or it cuts through. **Bodies:** `SkinnedRig` moves anything with bones; `load_human()` fills one with a CC0 person of any age or build.
+- **Breaking things:** `shatter()` in `scripts/shatter.py` turns any closed solid into pieces that fly on the scene clock, so a break can slow or freeze while the camera travels round it.
 - **Before rendering:** `find_camera_hits()` lists whatever passes too close to the lens.
-- **Start from** [`examples/kit_demo`](examples/kit_demo) (no people) or [`examples/monsoon`](examples/monsoon) (a person). Copy the structure, never the subject.
+- **Start from** [`examples/kit_demo`](examples/kit_demo) (no people) [`examples/shatter`](examples/shatter) (a break) or [`examples/monsoon`](examples/monsoon) (a person). Copy the structure, never the subject.
 
 ### Keeping a subject the same
 
@@ -168,5 +169,6 @@ In place now, for any subject: the shot kit (`scripts/shot_kit.py`), bodies (`sc
 | :--- | :--- | :--- |
 | **Large orbits round one character** | Compare our chained beats with a model made for 360 degree orbits. Wants about 48 GB, output 480x832 | [WorldCast](https://github.com/PixCtrol/WorldCast) |
 | **Water, slow motion and detail** | Test the official adapters one at a time. The official copies need their terms accepted; WanGP hosts the detail one | [Lightricks](https://huggingface.co/Lightricks) |
+| **Big collapses and liquids** | `shatter()` pieces do not hit each other and there is no liquid solver. Trial Physika: free, headless, Blender 4.5+, outputs Alembic and point caches. Not installed or tested here yet | [Physika](https://github.com/voyager-so/physika) |
 | **Hands and faces** | No automatic check. Look at them at full size; consider a similarity score against the subject sheet | [VBench-2.0](https://arxiv.org/abs/2503.21755) |
 | **Clothes and hair** | MakeHuman's guide shells work as fitted clothes; there is no wardrobe | [MPFB2](https://github.com/makehumancommunity/mpfb2) |

@@ -1,6 +1,6 @@
 # Posed human + long coat as per-frame vertex files (PC2). numpy only. Body: MakeHuman base mesh (CC0). Faces -y, z up, metres.
 import json,gzip,sys,math,struct,numpy as np
-D='/home/user/makehumancommunity/mpfb2/src/mpfb/data/'
+import os; D=os.environ['MPFB_DATA'].rstrip('/')+'/'   # <clone of makehumancommunity/mpfb2>/src/mpfb/data
 V=[];groups={};g=None
 for l in open(D+'3dobjs/base.obj'):
     if l.startswith('v '): V.append([float(x) for x in l.split()[1:4]])

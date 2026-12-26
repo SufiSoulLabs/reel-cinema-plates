@@ -44,8 +44,8 @@ def step(X,Xo,top,caps,dt,t,up):
     return X,Xo
 def rig_at(f):
     R,Q=F.pose(pose_at(f)); z=Z(f); S=R['spine_03']; top=[((rest[r]+nk-F.H['spine_03'])@S.T+Q['spine_03'])@z.T for r in(0,1)]
-    q={k:z@v for k,v in Q.items()}; caps=[(q['pelvis'],q['spine_03'],.145),(q['spine_03'],q['neck_01'],.10),(q['upperarm_l'],q['upperarm_r'],.085),(q['neck_01'],q['head'],.066)]
-    for s in 'lr': caps+=[(q['upperarm_'+s],q['lowerarm_'+s],.066),(q['lowerarm_'+s],q['hand_'+s],.052),(q['thigh_'+s],q['calf_'+s],.10)]
+    q={k:z@v for k,v in Q.items()}; caps=[(q['pelvis'],q['spine_03'],.145),(q['spine_03'],q['neck_01'],.10),(q['upperarm_l'],q['upperarm_r'],.085),(q['neck_01'],q['head'],.066),(q['thigh_l'],q['thigh_r'],.150)]
+    for s in 'lr': caps+=[(q['upperarm_'+s],q['lowerarm_'+s],.066),(q['lowerarm_'+s],q['hand_'+s],.052),(q['thigh_'+s],q['calf_'+s],.115)]
     return top,caps,(q['neck_01'],z@S@A(0,0,1))
 top,caps,up=rig_at(1)
 for i in range(420): X,Xo=step(X,Xo,top,caps,1/150,i/150,up)
