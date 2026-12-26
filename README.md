@@ -1,43 +1,45 @@
-# `reel-cinema-plates` (`v8.4` — 3D-Directed Multi-Beat & One-Take Hero Cinema)
+# `reel-cinema-plates`
 
-Decoupled, **100% commercial-clean** (`17/17` core `Apache-2.0` / `MIT` / `BSD-3-Clause` / `CC0-1.0` + isolated optional `<$10M/yr` `LTX-2.5` / `WanGP` community entries) and **100% host-agnostic** (Google Colab `T4 --high-mem` / `L4` / `A100` `--local` OR Modal) **1080×1920 @ 24/30fps CFR BT.709** hero cinema studio built across 6 core modules for standalone 5–10s hero shots or drop-in accompaniment for **`SufiSoulLabs/exhibit-b`** and **`SufiSoulLabs/editorial-dossier-studio`**.
+**Extraordinarily beautiful hero shots with awe-inspiring physics: 360° moves, slow time, bullet time.** Vertical `1080×1920`, made for the phone, ideally 10 seconds or longer.
 
-> **Start Here — Living Craft Handbook & Rebuild Blueprint:** Read **[`HANDBOOK.md`](HANDBOOK.md)** — including **Section 2 (Zero-to-Cinema Rebuild Blueprint)** to jump straight to our winning 4-piece stack and 10 rules from scratch, our locked Quality Floors (`v8.2.2` Scenic Orbit + `v8.4` Kinetic One-Take), the True-3D Hero Spectacle Hard Gate, 20 locked visual taste anchors (`references/taste_anchors/`), and the Graveyard of retired traps. Pair with **[`references/directing_playbook.md`](references/directing_playbook.md)** before designing any shot.
+Blender directs the camera and physics in grey clay → look frames set the style → an open-weight video model renders the film with synced sound → automatic checks and a human eye decide whether it ships. It runs on Google Colab, a local GPU or Modal, and its core is commercially clean.
 
-## 3D-Directed Cinema Stack (100% SHA-256 Cached)
-`scripts/hero_director.py` enforces the **True-3D Hero Spectacle Hard Gate** (flat 2D photo-animation alone is hard-rejected; raw primitive-only Python Blender never ships as final plastic CG), validates 14 multi-beat film-grammar patterns (`references/cinematography_patterns.json`), lints prompts (zero buzzwords or camera-rig homonyms), and dispatches on Colab/local GPU (`--backend colab`) or Modal (`--backend modal`):
+## Where things are
 
-| Engine | Stack | License | Best For |
-| :--- | :--- | :---: | :--- |
-| **`ltx25_layout`** *(Primary 3D→Film)* | Blender 4.5 multi-tone `clay_layout` (`tag_clay_role`) + pixel-aligned start/end bookends → auto **`WanGP` `INT8 ConvRot`** on Colab `T4 --high-mem` (`--attention sdpa`, zero `HF_TOKEN`; auto `VGI~` tiled Phase-2 + `TE` bookends for 169f unbroken one-takes) or native `ltx_pipelines --chunked` on `A100`/`L4`, preserving native 48 kHz synced audio | Optional Community (`<$10M/yr` free) | Axis-breaking 180°–360° orbits, banking arc-length FPV, unbroken 7s+ chase one-takes, and tactile film-grade materials |
-| **`vace_depth_style` / `i2v_ttm`** *(Unrestricted 3D→AI)* | Auto-calibrated Blender `depth_canny` → `Wan2.1-VACE-14B` (`base_hq`, 20st `CFG=5.0`) or `ttm_guide` RGB+Mask → `Wan2.2` Dual-Clock TTM (`0.00 GB` extra weights) | `Apache-2.0` / `MIT` | 100% Apache-2.0 3D-locked style transfer, portal match-cuts (`vace_matchcut`), and exact 3D physics |
-| **`blender_native`** *(Pure CC0 3D)* | `bpy==4.5.0` Cycles GPU (`OPTIX`/`CUDA`, Persistent Data, GPU OIDN, `AgX`, `--fast-exit`), Thin-Film glass, animated Gobos, Living Bokeh, Dynamic Paint, Toon-Gouache NPR, **6 impossible-camera rigs** (`keyhole_portal`, `pano_360_pan`, `bullet_time_orbit`, `dolly_zoom`, `fpv_spline`, `chase_follow`), Frame-1 SAT OBB overlap + rigid-body pre-flight & motion telemetry, zero-key CC0 fetchers (Poly Haven, AmbientCG, Smithsonian 3D) | `GPL` tool (`CC0-1.0` assets) | Museum-grade optical/refraction showcases backed by real CC0 `.glb` scans & 3D clay layout direction |
-| **Soundstage** *(48 kHz Stereo Audio)* | `MIT ACE-Step-1.5` chamber score + `Apache-2.0 MOSS-SoundEffect-v2.0` Foley (`--local`, `--stage score\|sfx\|mix`, `-14.0 LUFS` two-pass loudnorm, symbolic `at_beat` J/L-cut sync) — or preserve `LTX-2.5` native 48 kHz synced audio (with `80ms` `acrossfade` on `seamless_chain`) | `MIT` / `Apache-2.0` | Beat-locked film score + diegetic Foley |
+| Read | For |
+| :--- | :--- |
+| [`SKILL.md`](SKILL.md) | The steps, in order. Start here to make a shot. |
+| [`HANDBOOK.md`](HANDBOOK.md) | The rules: purpose, quality floor, taste, engines, checks, cloud, licences. |
+| [`references/directing_playbook.md`](references/directing_playbook.md) | Planning a scene, writing prompts, Blender physics and actors. |
+| [`references/history.md`](references/history.md) | Retired ideas and the version log. |
+| `references/taste_anchors/`, `references/floor_*.jpg` | The 20 approved looks and the two films to match or beat. |
+| [`references/cinematography_patterns.json`](references/cinematography_patterns.json), [`references/license_manifest.json`](references/license_manifest.json) | 14 shot patterns; every licence. |
 
-## Open Aesthetic Presets (SSOT in `scripts/cinema_optics.py`)
-- **`graphic_twilight`** *(Default, `exhibit_b_safe=True` auto-enforced)* — Vivid palettes from `ART_PRINT_PALETTES` (20 locked taste anchors); blocks `exhibit-b` bans (`venetian_drift`, room-tone hiss, whooshes, hands, cute props).
-- **`optical_nocturne`** — Translucent glass, bioluminescence, jewel caustics, and GPU Compositor lens dispersion + dual-pass glow.
-- **`noir_painted`** — Matte opaque gouache & dry oil on rough linen.
-- **`custom`** — Neutral pass-through preserving any custom reference style.
+| Script | Job |
+| :--- | :--- |
+| `scripts/hero_director.py` | Validates a sequence, runs every stage, assembles the film. |
+| `scripts/blender_worker.py` | 3D layout, camera rigs, physics checks, native Blender beauty. |
+| `scripts/cinema_worker.py` | AI video engines on T4, L4, A100 or H100. |
+| `scripts/soundstage.py` | Score, sound effects and the mix. |
+| `scripts/tempo_gate.py` | Checks motion, freezes, cadence and sound on any MP4. |
+| `scripts/cinema_optics.py` | Palettes, look presets, anchor comparison. |
 
 ## Quickstart
 ```bash
 python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
 .venv/bin/pytest tests/ -q
 
-# 1. Direct a multi-beat or unbroken one-take sequence on Colab/local GPU (or omit --backend colab for Modal)
+# Direct a sequence (leave out --backend colab to use Modal).
+# Stops before any GPU work if an input is missing, and exits non-zero (QA_FAIL) if the film fails its checks.
 .venv/bin/python scripts/hero_director.py hero_sequence.json --out-dir outputs/hero --backend colab
 
-# (stops before any GPU work if an input is missing; exits non-zero with status QA_FAIL when the finished film fails QA)
+# Re-cut in seconds after editing the timing; no GPU. --qa runs the checks again.
+.venv/bin/python scripts/hero_director.py outputs/hero/edl.json --reassemble --out-dir outputs/hero --qa
 
-# 2. Fast <2s lossless CPU Fine Cut after inspecting sheet_beats.png & qa/review_proxy.mp4
-.venv/bin/python scripts/hero_director.py outputs/hero/edl.json --reassemble --out-dir outputs/hero   # add --qa to re-run the tempo gate too
-
-# 3. Standalone QA on any rendered MP4 ($0.00 CPU — pure FFmpeg + NumPy + PIL; generates seams_audit.png on cuts)
+# Check any MP4 on the CPU
 .venv/bin/python scripts/tempo_gate.py outputs/hero/hero_master.mp4 --out-dir outputs/hero/qa --require-audio
 ```
 
-## Core Layout
-- **Docs & References:** [`HANDBOOK.md`](HANDBOOK.md), [`SKILL.md`](SKILL.md), [`references/directing_playbook.md`](references/directing_playbook.md), `references/taste_anchors/` (20 locked anchors), `references/floor_v82_celadon_orbit_sheet.jpg` & `references/floor_v84_one_take_bullet_sheet.jpg` (locked quality floors), [`references/cinematography_patterns.json`](references/cinematography_patterns.json) (14 patterns), [`references/license_manifest.json`](references/license_manifest.json) (`17/17` core SPDX + optional community + excluded models).
-- **6 Core Scripts:** `scripts/hero_director.py`, `scripts/blender_worker.py`, `scripts/cinema_worker.py`, `scripts/soundstage.py`, `scripts/tempo_gate.py`, `scripts/cinema_optics.py`.
-- **Tests:** `tests/test_cinema_plates.py` (unit & integration), `tests/test_delivery_fixes.py` (frame, seam & sound continuity) and `tests/test_render_fixes.py` (camera rigs, colour, caching; also renders real Blender chunks when `bpy==4.5.0` is installed on Python 3.11).
+**Tests:** `test_cinema_plates.py` (units and integration), `test_delivery.py` (frames, joins, sound), `test_render.py` (camera, colour, caching; also real Blender when `bpy==4.5.0` is installed on Python 3.11), `test_wangp_env.py` (the WanGP installer).
+
+**Licence note:** the 17 core components are `Apache-2.0`, `MIT` or `CC0-1.0`. The main engine, LTX-2.5, is optional and free only for companies under $10M a year; see handbook section 9.

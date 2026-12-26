@@ -256,8 +256,33 @@ for f in range(1, 97):
     sc.frame_set(f); a = cam.matrix_world.to_quaternion(); sc.frame_set(f, subframe=0.5)
     worst = max(worst, np.degrees(a.rotation_difference(cam.matrix_world.to_quaternion()).angle))
 res["orbit_half_frame_deg"] = float(worst)
+bpy.ops.wm.read_factory_settings(use_empty=True)
+sc = bpy.context.scene; sc.frame_end = 5; sc.render.resolution_x, sc.render.resolution_y = 108, 192
+cam = bpy.data.objects.new("c", bpy.data.cameras.new("c")); sc.collection.objects.link(cam); sc.camera = cam; cam.location.z = 10
+wide = 10 * cam.data.sensor_width / cam.data.lens * 108 / 192  # width of the picture at the pieces, in metres
+bits = []
+for i in range(6):
+    o = bpy.data.objects.new(f"b{i}", None); sc.collection.objects.link(o); bits.append(o)
+    for f in range(1, 6):
+        o.location.x = wide * 0.1 * (f - 3); o.keyframe_insert("location", frame=f)
+    for fc in o.animation_data.action.fcurves:
+        for k in fc.keyframe_points: k.interpolation = "LINEAR"
+res["screen_step"] = B._make_rcp_blender_helpers(bpy)["check_screen_motion"](bits)["worst_step"]
 print("RESULT" + json.dumps(res), flush=True); os._exit(0)
 '''
+
+
+def test_fast_pieces_are_reported_with_their_frames() -> None:
+    def piece(step: float) -> list[tuple[int, float, float]]:
+        return [(f, step * max(0, min(f, 20) - 10), 0.5) for f in range(1, 31)]  # still, then moving on frames 11-20, then still
+
+    slow = bw.find_fast_screen_motion({f"p{i}": piece(0.02) for i in range(10)})
+    assert slow["ok"] and slow["worst_step"] == 0.02
+    fast = bw.find_fast_screen_motion({f"p{i}": piece(0.09) for i in range(10)})
+    assert not fast["ok"] and fast["fast_ranges"] == [[11, 20]]
+    # a piece that leaves the picture and comes back elsewhere did not "move" across the gap
+    gap = [(1, 0.1, 0.5), (2, 0.1, 0.5), (9, 0.9, 0.5), (10, 0.9, 0.5)]
+    assert bw.find_fast_screen_motion({f"p{i}": gap for i in range(10)})["ok"]
 
 
 @pytest.mark.skipif(importlib.util.find_spec("bpy") is None, reason="needs `pip install bpy==4.5.0` (Python 3.11)")
@@ -269,3 +294,4 @@ def test_real_blender_chunks_physics_and_motion(tmp_path: Path) -> None:
     assert res["clay_layout"] < 0.05 and res["depth_canny"] < 0.05  # chunked render == single-chunk render
     assert res["mote_rise_late"] > 0.3
     assert res["orbit_half_frame_deg"] < 6.0
+    assert res["screen_step"] == pytest.approx(0.1, abs=0.002)  # a tenth of the picture width per frame

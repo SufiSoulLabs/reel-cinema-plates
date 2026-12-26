@@ -81,7 +81,7 @@ SLOP_BUZZWORDS = (
     "powerful scene",
 )
 
-# Literal rig homonyms inside video-generation prompts trigger metal cranes, dolls, or frying pans (HANDBOOK Rule 7).
+# Literal rig homonyms inside video-generation prompts trigger metal cranes, dolls, or frying pans (HANDBOOK section 5).
 CAMERA_RIG_HOMONYMS = ("crane", "dolly", "pan")
 AI_VIDEO_ENGINES = frozenset({"i2v_a14b", "i2v_ttm", "i2v_ti2v_5b", "vace_depth_style", "vace_matchcut", "ltx25_layout"})
 

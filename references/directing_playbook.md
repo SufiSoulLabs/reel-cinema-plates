@@ -1,7 +1,6 @@
-# Universal Directing, Planning & 3D Shooting Playbook (`v8.4`)
+# Directing, planning and 3D shooting playbook
 
-> **Use on every future shot or short film** (serene optical worlds, object rituals, kinetic chases, multi-beat narratives, or architectural/nature spectacles) alongside [`HANDBOOK.md`](../HANDBOOK.md).
-> Every rule here is general-purpose and paired with enforceable checks in `scripts/hero_director.py` and `scripts/blender_worker.py`.
+> How to plan a scene, write its prompt and shoot it in Blender. The rules themselves (purpose, taste, clay, engines, checks) are in [`HANDBOOK.md`](../HANDBOOK.md) and are not repeated here.
 
 ---
 
@@ -51,11 +50,9 @@ When choosing cut points across multi-beat reels and short films, prioritize in 
 - **Bake speed ramps in 3D, not post-hoc:** For fast → bullet-time slow-mo → fast arcs, keyframe the velocity curve directly inside Blender so kinetic contrast stays crisp without post-interpolation stutter.
 - **Forward exit continuity across cuts:** Exit every chase/travel beat pointing along the incoming beat's forward travel axis (e.g., an unbroken `away_from_cam` chain) rather than turning back toward the launch point.
 
-### 1.7 Connecting Scenes & True Unbroken One-Takes (`v8.4`)
-- **One continuous 3D world beats 3 glued mini-sets:** For any continuous camera/projectile journey (`5–10s`), build **one shared Blender world at one consistent elevation** and render it as a **single-pass `ltx25_layout` one-take** (`121–217f @ 24fps`) with **bookend look references** (`f0` + style-locked `f_end` painted over `[clay_fend, f0]`) and Phase-2 spatial tiling (`tiled_phase2=True` / `VGI~` on 16GB T4, or Lightricks `--chunked` 25-frame latent carry on `>=22GB` GPUs).
-- **The Greybox Contract (model real recognizable things + open windows in opaque clay):** Every object that appears during the shot must exist in the grey Blender layout with an unmistakable real-world silhouette (never abstract placeholder bars — LTX-2.5 paints clay verbatim). Because `clay_layout` renders 100% opaque matte grey, model transparent windows as **open see-through frames/mullions** so interiors stay visible before impact, and keep fractured glass shards hidden until `IMPACT` so they burst cleanly on contact rather than looking pre-cracked on frame 1.
-- **Layout-to-Render prompt discipline:** Let the grey 3D layout drive camera path, placement, and timing; spend the text prompt on materials, lighting, atmosphere, and synced sound rather than fighting the clay motion.
-- **Fallback chaining & intentional multi-shot cuts:** If a one-take exceeds single-pass VRAM, slice the same `.py` script with 1-frame overlap (`frame_start..frame_end`; `hero_director.py` plans this automatically, and direct `blender_worker.py` calls must pass the same `--total-frames` to every slice) and use `hero_image: "chain_prev_last"` + `transition_in: "seamless_chain"` (`80ms` audio crossfade). For narrative short films with real cuts, lock every beat's lighting by painting `Beat N f0` with `[clay_f0, b1_f0]`, keep geographic handoff explicit (outgoing landmark = incoming entry), and always inspect `qa/seams_audit.png` before shipping.
+### 1.7 Joining Beats
+- **Journeys:** one shared Blender world at one consistent elevation (handbook sections 4 and 6). When it needs more than one pass, `hero_director.py` plans the overlapping slices; if you call `blender_worker.py` yourself, pass the same `--total-frames` to every slice.
+- **Real cuts:** keep lighting constant by painting each beat's first frame over `[clay_f0, b1_f0]`, and make the outgoing landmark the incoming entry point.
 
 ---
 
@@ -63,10 +60,9 @@ When choosing cut points across multi-beat reels and short films, prioritize in 
 
 ### 2.1 Painting Implied Motion Into Still Keyframes
 Never write the word `"motion"` into an image-generation prompt — paint the **physical residue** motion leaves behind: directional rain streaks, water ripples, leaned banking horizon, trailing mist wake, or taut pre-impact tension.
-*(Keep our Continuous-Motion Keyframe Rule: never start an AI video beat on a frozen mid-air splash crown — start on poised pre-impact tension or continuous flow.)*
 
 ### 2.2 LTX-2.5 Front-Loaded 6-Part Prose Order
-LTX-2.5 weights earliest tokens most heavily. Write **one flowing 4–8 sentence present-tense paragraph** (no tag soup, no numbered `Shot 1:` lists, no literal homonym words `crane`/`dolly`/`pan`) in this order:
+LTX-2.5 weights earliest tokens most heavily. Write **one flowing 4–8 sentence present-tense paragraph** (no tag soup, no numbered `Shot 1:` lists) in this order:
 1. **Shot scale, angle & visual style** (*"Low-angle medium tracking shot painted in luminous twilight..."*)
 2. **Scene & motivated light** (ONE primary source + direction + what stays richly dark/colored)
 3. **Hero subject & material history** (wear, patina, translucency, wetness — never spotless plastic)
@@ -113,15 +109,14 @@ For any moving 3D hero (fly-bys, chases, impacts, orbits), export per-frame came
 - Use Blender 4.x `Principled BSDF` socket names (`Subsurface Weight`, `Transmission Weight`) and `with bpy.context.temp_override(...)` instead of legacy dict overrides.
 - Always pass **absolute output paths** in headless Blender (`-b`).
 - Check raw Blender logs for any `Traceback` line — drivers/handlers can print tracebacks without failing an outer wrapper.
-- Verify framing, silhouettes, and contacts on fast clay/matte frames *before* painting keyframes or running full GPU renders.
 
-### 3.6 Real Sculpted CC0 Human Actors & 15-Second Close-Up Previz (`v8.4`)
+### 3.6 Real Sculpted CC0 Human Actors & 15-Second Close-Up Previz
 Whenever a shot includes a visible human actor in 3D clay layout:
-1. **Never sculpt faces or hands from basic primitives:** LTX-2.5 preserves clay geometry literally, so sphere/cone heads force a cartoon look. Load a real anatomically sculpted **CC0-1.0** human mesh (e.g., MakeHuman MPFB2 `base.obj` + `male_young.target.gz` + `rig.game_engine.json` + `weights.game_engine.json`).
+1. **Load a real, anatomically sculpted CC0-1.0 human mesh** (e.g., MakeHuman MPFB2 `base.obj` + `male_young.target.gz` + `rig.game_engine.json` + `weights.game_engine.json`).
 2. **Filter MakeHuman `base.obj` strictly to `{"body", "helper-l-eye", "helper-r-eye"}`:** Raw `base.obj` bundles hidden `helper-skirt`, `helper-hair`, `helper-tights`, and `joint-*` cubes that ruin renders if imported unfiltered; keeping the two eye groups prevents hollow sockets.
 3. **Pose limbs via aim vectors, not guessed Eulers:** Skeleton bones carry non-zero `roll`, so rotate pose bones by matching `(pb.tail - pb.head).normalized()` to your desired armature-space aim vector (`cur_dir.rotation_difference(tgt_dir)`), then snap the actor's root so the posed hand lands dead-on the held prop.
 4. **Account for Blender's `BONE`-tail parenting offset:** `parent_type="BONE"` anchors children at the bone **tail**, not head — compute `matrix_parent_inverse` from `arm_obj.matrix_world @ Matrix.Translation(pb.tail - pb.head) @ pb.matrix` so hats, collars, and held bases seat millimeter-accurately instead of floating.
-5. **Run a 15-second close-up check first:** Before rendering all 169–193 clay frames, render just 2–8 close-up actor frames (`--frame-start` / `--frame-end`), inspect face/hat/coat/hand via `view_file`, and only then launch the full clay pass (always passing explicit `--frames N --chunk-size N`) and video render.
+5. **Check face, hat, coat and hand in 2–8 close-up frames** (`--frame-start` / `--frame-end`) before the full clay pass.
 
 ---
 

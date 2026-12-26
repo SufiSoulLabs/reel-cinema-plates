@@ -1652,6 +1652,23 @@ def _make_rcp_blender_helpers(bpy_mod: Any, *, work_dir: Path | None = None) -> 
             p.write_text(json.dumps(res, indent=2), encoding="utf-8")
         return res
 
+    def check_screen_motion(objs: list[Any], *, max_step: float = 0.04, min_pieces: int = 5) -> dict[str, Any]:
+        """Measure how fast `objs` cross the picture over the whole take, before paying for a render."""
+        from bpy_extras.object_utils import world_to_camera_view
+
+        sc = bpy_mod.context.scene
+        aspect = float(sc.render.resolution_y) / float(sc.render.resolution_x)
+        tracks: dict[str, list[tuple[int, float, float]]] = {o.name: [] for o in objs}
+        for f in range(int(sc.frame_start), int(sc.frame_end) + 1):
+            sc.frame_set(f)
+            for o in objs:
+                if o.hide_render:
+                    continue
+                p = world_to_camera_view(sc, sc.camera, o.matrix_world.translation)
+                if p.z > 0 and -0.1 < p.x < 1.1 and -0.1 < p.y < 1.1:
+                    tracks[o.name].append((f, float(p.x), float(p.y) * aspect))
+        return find_fast_screen_motion(tracks, max_step=max_step, min_pieces=min_pieces)
+
     return {
         "link_light": link_light,
         "enable_caustics": enable_caustics,
@@ -1660,6 +1677,7 @@ def _make_rcp_blender_helpers(bpy_mod: Any, *, work_dir: Path | None = None) -> 
         "check_scene_obb_overlaps": check_scene_obb_overlaps,
         "validate_baked_rigidbodies": validate_baked_rigidbodies,
         "export_motion_telemetry": export_motion_telemetry,
+        "check_screen_motion": check_screen_motion,
         "make_gouache_material": make_gouache_material,
         "make_translucent_liquid_material": make_translucent_liquid_material,
         "make_thin_film_glass_material": make_thin_film_glass_material,
@@ -2189,6 +2207,41 @@ def compute_motion_telemetry(
         "closest_time_s": rows[best_idx]["time_s"],
         "closest_distance_m": rows[best_idx]["distance_m"],
         "frames": rows,
+    }
+
+
+def find_fast_screen_motion(
+    tracks: dict[str, list[tuple[int, float, float]]],
+    *,
+    max_step: float = 0.04,
+    min_pieces: int = 5,
+) -> dict[str, Any]:
+    """Find frames where pieces cross the picture too fast for a video model to redraw them cleanly.
+
+    `tracks` maps a name to (frame, x, y) while it is on screen, with x and y both in frame widths. The fastest tenth of the
+    pieces is compared with `max_step` (widths per frame): in our shattering-vase film, detail dropped sharply above about 0.04.
+    """
+    steps: dict[int, list[float]] = {}
+    for pts in tracks.values():
+        for (f0, x0, y0), (f1, x1, y1) in zip(pts, pts[1:]):
+            if f1 == f0 + 1:
+                steps.setdefault(f1, []).append(((x1 - x0) ** 2 + (y1 - y0) ** 2) ** 0.5)
+    rows = []
+    for f in sorted(steps):
+        v = sorted(steps[f])
+        if len(v) >= min_pieces:
+            rows.append((f, v[min(len(v) - 1, int(0.9 * len(v)))]))
+    ranges: list[list[int]] = []
+    for f, step in rows:
+        if step > max_step:
+            if ranges and f == ranges[-1][1] + 1:
+                ranges[-1][1] = f
+            else:
+                ranges.append([f, f])
+    worst = max(rows, key=lambda r: r[1], default=(None, 0.0))
+    return {
+        "ok": not ranges, "max_step": max_step, "frames_measured": len(rows),
+        "worst_frame": worst[0], "worst_step": round(worst[1], 4), "fast_ranges": ranges,
     }
 
 
