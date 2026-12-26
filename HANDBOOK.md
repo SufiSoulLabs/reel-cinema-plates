@@ -83,6 +83,7 @@ Two approved films set the minimum. New work must match or beat them.
 **Look frames**
 - Make them with [`scripts/look_frames.py`](scripts/look_frames.py): free on a T4, about 4 minutes each. Compare two or three seeds.
 - Paint the first frame over `[clay_f0.png]` **alone**, because a second picture can pull the framing off the 3D. Add a subject sheet only when the subject must match another shot, then compare the framing with the clay.
+- **Never repaint a painted picture.** The second pass bakes it: crusty freckles, posterised cloth. Go back to the clay or the first painting and put every wish in one brief.
 - For long takes, paint the last frame over `[clay_fend.png, f0]` so palette and light match at both ends.
 - **Show every key element in the first frame.** Anything the model has not seen, it will invent.
 - Never start a beat on a frozen splash. Begin on tension just before the event, or in smooth motion.
@@ -90,7 +91,8 @@ Two approved films set the minimum. New work must match or beat them.
 **Prompts**
 - Write 4–8 flowing present-tense sentences, most important first. The order is in playbook 2.2. The layout already directs motion, so spend words on material, light, air and sound.
 - Name what can be seen. Hollow words (`cinematic`, `masterpiece`, `8k`, `epic`, `stunning`, `beautiful lighting`) are rejected by `lint_antislop_prompts()`.
-- Never write `crane`, `dolly` or `pan`: the model draws the object. Rig names belong only in the `camera_motion` field.
+- **Say what the eye sees, never what the crew does or what it resembles.** `crane`, `dolly` and `pan` draw the object; "black flags" gave real flags, "window light" a window, "hangs" wires. "A rope of water" gave real rope, "thinner than a pencil" gave pencils. The director warns about these. Rig names belong only in the `camera_motion` field.
+- Give each small thing its own silhouette in the clay: teardrop rain beside bullets was painted as bullets.
 - With people in the shot, say "Live-action 35mm film footage".
 - For Wan 2.2: state what stays still, give a clear end state, and write `locked-off static frame` on static beats.
 - Pass `look="custom"` when the look frames already carry the grade.
@@ -120,7 +122,7 @@ Two approved films set the minimum. New work must match or beat them.
 - **Breaking things:** `shatter()` in `scripts/shatter.py` turns any closed solid into pieces that fly on the scene clock, so a break can slow or freeze while the camera travels round it.
 - **Water:** let its thickness swell and pinch, and hide it before it forms and after it bursts. An even tube reads as a hoop.
 - **Before rendering:** `find_camera_hits()` lists whatever passes too close to the lens.
-- **Quick first stills:** `scripts/stage_kit.py` has people in fitted clothes, ground, rods, rubble and a camera. Build two key moments as single grey frames before animating anything.
+- **Quick first stills:** `scripts/stage_kit.py` (with `scripts/posed_figure.py` for the body) has people in fitted clothes, ground, rods, rubble and a camera. Build two key moments as single grey frames before animating anything.
 - **Start from** [`examples/kit_demo`](examples/kit_demo) (no people), [`examples/shatter`](examples/shatter) (a break) or [`examples/monsoon`](examples/monsoon) (a person). Copy the structure, never the subject.
 
 ### Keeping a subject the same
@@ -152,48 +154,9 @@ Anything seen more than once (person, animal, object, vehicle, place) goes in th
 - `LTX-2.5` (free under $10M a year) and `WanGP` (credit on commercial resale, no reselling as a service) stay separate in `optional_community_models`. `MiniMax-H3` stays out: its licence excludes the US, EU and UK.
 - The repo stays independent of `exhibit-b` and `editorial-dossier-studio`; they may use its output.
 
-## 10. Worth trying next
+## 10. Ideas and lasting lessons
 
-Found by studying other people's work. **None of these is proven here yet.** Move one into the rules only after it wins a side-by-side test.
-
-| Idea | Why | Source |
-| :--- | :--- | :--- |
-| A detail pass after the main render | Reported 1.4–2.4× more fine detail; needs 24 GB or more | [redetail](https://github.com/Bambushu/redetail) |
-| Three or four takes per hero beat, keep the best | Results vary by seed | [fal guide](https://blog.fal.ai/from-clay-3d-render-to-a-real-action-short-a-3d-to-ai-pipeline-with-total-control/) |
-| A new beat and look frame exactly at the impact | The model gets a sharp picture of the hardest moment | same |
-| One low sun and real haze | Depth and scale for very little render time | [Higgsfield](https://higgsfield.ai/@higgsfield.studio/blogs/how-10-ai-agents-built-a-cinematic-city-in-blenderr), [cinematic-city-blender](https://github.com/Prithvi-Web/cinematic-city-blender) |
-| A brief hit stop (about 0.1 s at 0.3 speed) on contact, and something new every 1–2 s | Gives hits weight and holds attention | [fight-kit](https://github.com/rogygt/fight-kit) |
-| Physika for fracture and liquid in Blender 4.5 | Stable large breakages and real water | [physika](https://github.com/voyager-so/physika) |
-| Soft, irregular distant shapes; no hard stripes on rock | Flat blocks and stripes get painted literally | [blockbuster-studio](https://github.com/kilo-loco/blockbuster-studio) |
-| Shimmer and odd-frame checks, compared outside the repaired area | Catches flicker the current gate misses | [blender-skills](https://github.com/EL4CTEO/blender-skills), [video-director](https://github.com/win4r/video-director) |
-
-### Borrowed craft (reviewed December 2026)
-
-Ideas studied and restated here; no text or code was copied.
-
-| For | Practice | Source |
-| :--- | :--- | :--- |
-| Products | Longer lens from further back for form, macro for one iconic detail. Dark surfaces just out of frame give bright metal its edges. Prove a moving light on three moments, never one still | [blender-commercial-director](https://github.com/Dalizi2026/blender-commercial-director) |
-| Mechanisms | Parts leave and arrive in overlapping waves, never all at once. Muted, a viewer should be able to point at the frame where it locks | same |
-| Passing through things | Open the gap as the camera reaches it. Keep the dark middle under half a second | same |
-| Any camera move | Write the start frame, trigger, path, end frame and what becomes newly visible. No new information means no move | [generative-media-skills](https://github.com/calesthio/generative-media-skills) |
-| Lenses | Distance sets perspective, the lens only crops it. For compression, move the camera back first | same |
-| Light and rigging words | Say what the eye sees, not what the crew does. "Black flags" gave real flags, "window light" a window, "hangs" wires. The director now warns about these | our watch still |
-| Comparisons | They are painted literally too. "A rope of water" gave real rope with bullets tied on; "thinner than a pencil" gave pencils. The director warns about these. Say what it is made of and what is not there | our *Monsoon* stills |
-| Moving bodies, animals, hands | Mark foot contacts on a real clip first, then animate. Per-subject motion notes for people, animals, hands and mechanisms | [cgPilot](https://github.com/viamindev/cgPilot) (MIT) |
-| Several small things in one shot | Give each its own silhouette in the clay. Teardrop rain beside bullets was painted as bullets | our *Monsoon* stills |
-
-### Where the repo is still thin (reviewed December 2026)
-
-In place now, for any subject: the shot kit (`scripts/shot_kit.py`), bodies (`scripts/human_body.py`), subject locks, the picture check and tests on every push. Still open:
-
-| Gap | Next step | Source |
-| :--- | :--- | :--- |
-| **Large orbits round one character** | Compare our chained beats with a model made for 360 degree orbits. Wants about 48 GB, output 480x832 | [WorldCast](https://github.com/PixCtrol/WorldCast) |
-| **Water, slow motion and detail** | Test the official adapters one at a time. The official copies need their terms accepted; WanGP hosts the detail one | [Lightricks](https://huggingface.co/Lightricks) |
-| **Big collapses and liquids** | `shatter()` pieces do not hit each other and there is no liquid solver. Trial Physika: free, headless, Blender 4.5+, outputs Alembic and point caches. Not installed or tested here yet | [Physika](https://github.com/voyager-so/physika) |
-| **Hands and faces** | No automatic check. Look at them at full size; consider a similarity score against the subject sheet | [VBench-2.0](https://arxiv.org/abs/2503.21755) |
-| **Clothes and hair** | MakeHuman's guide shells work as fitted clothes; there is no wardrobe | [MPFB2](https://github.com/makehumancommunity/mpfb2) |
+What to try next, and craft borrowed from other people's work, is in [`references/ideas.md`](references/ideas.md).
 
 ### Lessons that must outlive this repo
 
@@ -206,8 +169,8 @@ Update this section at the end of every working session.
 - **Current film: *Monsoon*** ([`examples/monsoon`](examples/monsoon)), 15 s. A dancer in a saffron rain cape slips a flight of bullets in a flooded lantern street; her spin sweeps the rain into a ring of water that catches the rest.
   - Done: movement, camera, moving grey preview, first colour still. Her face is settled (see the description in the look briefs: a specific woman, freckles, uneven fringe, unpainted lips). The still of her stopping the bullets works: knee-length cape, wrap dress, a floating stream of clear water. The chosen picture is `examples/monsoon/stills/stopping_the_bullets.jpg`; use it as her reference.
   - Next: choose colour stills for the four key moments (frames 24, 104, 308, 361), show them, then render the video in chained beats on Colab.
-- **Next film: *Iron Kick*** ([`examples/iron_kick`](examples/iron_kick)). The owner asked for a scene with the spirit of *Shaolin Soccer*: impossible kung fu football, awe and then a laugh. Two grey key moments are built and being painted.
-- **After that: *First Flight*.** The owner asked for the spirit of Superman's first flight. Ours: a salt farmer on a mirror-like salt flat at dawn crouches, fails once, then the shallow water leaps away around her and she tears up through the cloud into silence and sunlight, laughing. No cape, no emblem. Two grey moments are built and being painted ([`examples/first_flight`](examples/first_flight)). First paintings: the joy lands, but the water was painted as a salt crust and the clouds as snow. Both need softer, thinner shapes.
+- **Next film: *Iron Kick*** ([`examples/iron_kick`](examples/iron_kick)). The owner asked for a scene with the spirit of *Shaolin Soccer*: impossible kung fu football, awe and then a laugh. Both key stills work: `stills/kick.jpg` and `stills/grandmother.jpg`. Next: animate the leap, the frozen strike with the camera circling, and the broom.
+- **After that: *First Flight*.** The owner asked for the spirit of Superman's first flight. Ours: a salt farmer on a mirror-like salt flat at dawn crouches, fails once, then the shallow water leaps away around her and she tears up through the cloud into silence and sunlight, laughing. No cape, no emblem. Two grey moments are built and being painted ([`examples/first_flight`](examples/first_flight)). First paintings: the joy lands, but the water was painted as a salt crust and the clouds as snow. Both are rebuilt (a thin splash crown; a cloud layer far below; a real flying line, filmed from the side) and being repainted.
 - **Range test:** the same tools gave strong first stills of a whale over a city, floating islands and a dune jump. The exploded watch works once the prompt lists each layer in order; its numerals are still scrambled. Scenes and stills are in [`examples/range`](examples/range). The owner cares about the whale: a leaner, larger version is being painted.
 - **Unfinished comparison:** decoder and frame-rate options for sharper fast motion. One of four clips is done.
 - **Budget:** the owner approved up to 1,000 Colab units for improving the work. Always stop the GPU afterwards.

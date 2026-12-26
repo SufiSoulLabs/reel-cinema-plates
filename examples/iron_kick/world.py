@@ -15,13 +15,13 @@ if MOMENT == "strike":
 else:
     os.environ["BODY_SHAPE"] = json.dumps({"macrodetails/universal-female-old-averagemuscle-averageweight": 1.0, "macrodetails/asian-female-old": 1.0})
 REPO = Path(os.environ.get("RCP_REPO", Path.cwd()))
-sys.path[:0] = [str(REPO), str(REPO / "examples/monsoon")]
+sys.path.insert(0, str(REPO))
 
 import bpy
-import figure as F
 import numpy as np
 from mathutils import Vector, noise
 
+import scripts.posed_figure as F
 import scripts.stage_kit as stage
 from scripts.stage_kit import box, clod, dress, grid, mesh, rod, shoot
 

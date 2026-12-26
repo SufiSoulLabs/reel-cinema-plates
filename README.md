@@ -12,24 +12,35 @@ Blender directs the camera and physics in grey clay → look frames set the styl
 | [`HANDBOOK.md`](HANDBOOK.md) | The rules: purpose, quality floor, taste, engines, checks, cloud, licences. |
 | [`references/directing_playbook.md`](references/directing_playbook.md) | Planning a scene, writing prompts, Blender physics and actors. |
 | [`references/history.md`](references/history.md) | Retired ideas and the version log. |
+| [`references/ideas.md`](references/ideas.md) | What to try next, and craft borrowed from others. |
 | `references/taste_anchors/`, `references/floor_*.jpg` | The 20 approved looks and the two films to match or beat. |
 | [`references/cinematography_patterns.json`](references/cinematography_patterns.json), [`references/license_manifest.json`](references/license_manifest.json) | 14 shot patterns; every licence. |
 
 | Script | Job |
 | :--- | :--- |
-| `scripts/hero_director.py` | Validates a sequence, runs every stage, assembles the film. |
+| **Build the scene** | |
 | `scripts/blender_worker.py` | 3D layout, camera rigs, physics checks, native Blender beauty. |
+| `scripts/shot_kit.py` | Time, travel, cloth and rigged bodies for any subject. |
+| `scripts/stage_kit.py` | People, ground and props for quick first stills. |
+| `scripts/human_body.py`, `scripts/posed_figure.py` | A CC0 person of any age or build, and posing by hand and foot targets. |
+| `scripts/shatter.py` | Breaks any solid object, with pieces that can freeze mid-air. |
+| **Paint and render** | |
+| `scripts/look_frames.py` | Paints clay frames into finished look frames on Colab. |
+| `scripts/hero_director.py` | Validates a sequence, runs every stage, assembles the film. |
 | `scripts/cinema_worker.py` | AI video engines on T4, L4, A100 or H100. |
 | `scripts/soundstage.py` | Score, sound effects and the mix. |
-| `scripts/tempo_gate.py` | Checks motion, freezes, cadence and sound on any MP4. |
 | `scripts/cinema_optics.py` | Palettes, look presets, anchor comparison. |
-| [`carry-forward`](carry-forward) | Lessons, tool verdicts and a starter for the next repo. |
-| `scripts/look_frames.py` | Paints clay frames into finished look frames on Colab. |
-| `scripts/stage_kit.py` | People, ground and props for quick first stills. |
-| `scripts/shot_kit.py` | Time, travel, cloth and rigged bodies for any subject. |
-| `scripts/shatter.py` | Breaks any solid object, with pieces that can freeze mid-air. |
-| `scripts/human_body.py` | Loads a CC0 person of any age or build into the kit. |
-| `scripts/picture_check.py` | Flags sudden smearing, flicker and colour drift on any MP4. |
+| **Check** | |
+| `scripts/tempo_gate.py` | Motion, freezes, cadence and sound on any MP4. |
+| `scripts/picture_check.py` | Sudden smearing, flicker and colour drift on any MP4. |
+
+| Example | Shows |
+| :--- | :--- |
+| [`monsoon`](examples/monsoon), [`iron_kick`](examples/iron_kick), [`first_flight`](examples/first_flight) | The three films in progress. |
+| [`range`](examples/range) | Whale, floating islands, dune jump, exploded watch. |
+| [`kit_demo`](examples/kit_demo), [`shatter`](examples/shatter) | The smallest starting points: no people, and a break. |
+
+[`carry-forward`](carry-forward) holds the lessons, tool verdicts and a starter for the next repo.
 
 ## Quickstart
 ```bash

@@ -46,7 +46,7 @@ def load_human(data_dir: Path | str, shape: dict[str, float] | None = None) -> t
     """Return the rig and its face groups. `shape` (default: `hero_shape()`) maps target files under targets/ to amounts, for example
     {"macrodetails/universal-female-old-averagemuscle-averageweight": 1.0, "macrodetails/african-female-old": 1.0}.
 
-    Groups: "skin", plus "helper-tights", "helper-skirt" and "helper-hair", ready-made shells to turn into fitted clothes and hair.
+    Groups: "skin" (body and eyes), "body", "helper-l-eye", plus "helper-tights", "helper-skirt" and "helper-hair", ready-made shells to turn into fitted clothes and hair.
     """
     d = Path(data_dir)
     shape = hero_shape() if shape is None else shape
@@ -85,4 +85,4 @@ def load_human(data_dir: Path | str, shape: dict[str, float] | None = None) -> t
     used = {b: r for b, r in bones.items() if b != "Root"}
     rig = SkinnedRig(v, {b: joint(r["head"]) for b, r in used.items()}, {b: joint(r["tail"]) for b, r in used.items()},
                      {b: r.get("parent") for b, r in used.items()}, weights)
-    return rig, {"skin": skin, **{k: groups[k] for k in ("helper-tights", "helper-skirt", "helper-hair")}}
+    return rig, {"skin": skin, **{k: groups[k] for k in ("body", "helper-l-eye", "helper-tights", "helper-skirt", "helper-hair")}}

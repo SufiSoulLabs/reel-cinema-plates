@@ -1,44 +1,15 @@
-# Posed human + long coat as per-frame vertex files (PC2). numpy only. Body: MakeHuman base mesh (CC0). Faces -y, z up, metres.
-import json,gzip,sys,math,struct,numpy as np
-import os; D=os.environ['MPFB_DATA'].rstrip('/')+'/'   # <clone of makehumancommunity/mpfb2>/src/mpfb/data
-V=[];groups={};g=None
-for l in open(D+'3dobjs/base.obj'):
-    if l.startswith('v '): V.append([float(x) for x in l.split()[1:4]])
-    elif l.startswith('g '): g=l[2:].strip()
-    elif l.startswith('f '): groups.setdefault(g,[]).append([int(t.split('/')[0])-1 for t in l.split()[1:]])
-V=np.array(V)
-def tgt(n,w):
-    for l in gzip.open(D+'targets/'+n+'.target.gz','rt'):
-        p=l.split()
-        if len(p)==4 and p[0].isdigit(): V[int(p[0])]+=w*np.array([float(x) for x in p[1:]])
-from scripts.human_body import hero_shape
-SHAPE=json.loads(os.environ['BODY_SHAPE']) if os.environ.get('BODY_SHAPE') else hero_shape(os.environ.get('HERO_SEX','female'))   # so other films can reuse this file
-for n_,w_ in SHAPE.items(): tgt(n_,w_)
-cube={}
-for n,f in groups.items():
-    if n.startswith('joint'): cube[n]=V[sorted({i for q in f for i in q})].mean(0)
-rig=json.load(open(D+'rigs/standard/rig.game_engine.json')); W=json.load(open(D+'rigs/standard/weights.game_engine.json'))['weights']
-conv=lambda p:np.stack([p[...,0],-p[...,2],p[...,1]],-1)*.1
-V=conv(V); cube={k:conv(v) for k,v in cube.items()}
-floor=min(V[i][2] for f in groups['body'] for i in f); V[:,2]-=floor
-J={}
-def jp(e):
-    s=e.get('strategy'); 
-    if s=='CUBE': q=cube[e['cube_name']]
-    elif s=='MEAN': return V[e['vertex_indices']].mean(0)
-    elif s=='VERTEX': return V[e['vertex_index']]
-    else: q=conv(np.array(e['default_position']))
-    return q-[0,0,floor]
-H={b:jp(r['head']) for b,r in rig.items()}; T={b:jp(r['tail']) for b,r in rig.items()}; PAR={b:r['parent'] for b,r in rig.items()}
-keep={'body':groups['body']+groups['helper-l-eye']+groups['helper-r-eye'],'tights':groups['helper-tights'],'hair':groups['helper-hair'],'skirt':groups['helper-skirt']}
-bones=[b for b in rig if b!='Root']; order=[]; 
-while len(order)<len(bones):
-    for b in bones:
-        if b not in order and (PAR[b] in order or PAR[b] in('','Root',None)): order.append(b)
-Wm=np.zeros((len(V),len(order)))
-for k,b in enumerate(order):
-    for i,w in W[b]: Wm[i,k]=w
-s=Wm.sum(1); hd=order.index('head'); Wm[s<1e-6,hd]=1; Wm/=Wm.sum(1,keepdims=True)
+"""Pose the CC0 human by hand: named hand and foot targets, spine bend, head turn. numpy only; faces -y, z up, metres.
+
+`import scripts.posed_figure as F`, then `F.skin(pose, vertex_indices)`. The body is chosen when the module loads, from the environment:
+MPFB_DATA (<clone of makehumancommunity/mpfb2>/src/mpfb/data), HERO_SEX ("female" or "male") or BODY_SHAPE (JSON for `load_human`).
+Signs: `pit`, `sp` and `hp` above zero lean BACK; a foot's fifth number above zero points the toes DOWN.
+"""
+import json,math,os,struct,numpy as np
+from scripts.human_body import hero_shape,load_human
+_rig,_g=load_human(os.environ['MPFB_DATA'],json.loads(os.environ['BODY_SHAPE']) if os.environ.get('BODY_SHAPE') else hero_shape(os.environ.get('HERO_SEX','female')))
+V,H,T,PAR,order,Wm=_rig.v,_rig.heads,_rig.tails,_rig.parents,_rig.order,_rig.w
+body=_g['body']; keep={'body':_g['skin'],'tights':_g['helper-tights'],'hair':_g['helper-hair'],'skirt':_g['helper-skirt']}
+EYE=V[sorted({i for f in _g['helper-l-eye'] for i in f})].mean(0)
 def rot(ax,deg):
     a=np.array(ax,float); a/=np.linalg.norm(a); t=math.radians(deg); K=np.array([[0,-a[2],a[1]],[a[2],0,-a[0]],[-a[1],a[0],0]]); return np.eye(3)+math.sin(t)*K+(1-math.cos(t))*K@K
 def align(a,b):

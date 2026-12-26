@@ -61,13 +61,15 @@ def clod(p, r, rnd, role="mid"):     # a torn lump of earth
 
 
 def dress(F, pose, tunic=0.0):
-    """Pose a body from `examples/monsoon/figure.py` with fitted shirt and trousers; return its turns, joints and height.
-    `tunic` adds a loose skirt from the waist down to that fraction of the body height (0.4 is mid-thigh)."""
+    """Pose a body from `scripts/posed_figure.py` with fitted shirt and trousers; return its turns, joints and height.
+    `tunic` adds a loose skirt from the waist down to that fraction of the body height (0.4 is mid-thigh).
+    Signs that catch people out: `pit`, `sp` and `hp` above zero lean BACK (flying forward is about -65 with `hp` +45 to look
+    ahead); a foot's fifth number above zero points the toes DOWN; the figure faces -y."""
     V, ti, top = F.V, F.keep["tights"], max(F.V[i][2] for f in F.keep["body"] for i in f)
     span = lambda f: (min(V[i][2] for i in f), max(V[i][2] for i in f), max(abs(V[i][0]) for i in f))
     waist, hem = 0.60 * top, 0.075 * top
     parts = {"Skin": (F.keep["body"], 0.0, "hero"), "Hair": ([f for f in F.keep["hair"] if span(f)[0] > top - 0.12], 0.004, "hero"),
-             "Shirt": ([f for f in ti if span(f)[0] > waist - 0.05 and span(f)[2] < 0.42], 0.016, "hero"),
+             "Shirt": ([f for f in ti if span(f)[0] > waist - 0.12 and span(f)[2] < 0.42], 0.016, "hero"),
              "Trousers": ([f for f in ti if span(f)[1] < waist + 0.02 and span(f)[0] > hem and span(f)[2] < 0.31], 0.024, "hero")}
     if tunic:
         parts["Tunic"] = ([f for f in F.keep["skirt"] if span(f)[0] > tunic * top], 0.032, "hero")

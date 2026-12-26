@@ -1,4 +1,4 @@
-import numpy as np,math,json,time; import figure as F
+import numpy as np,math,json,sys,time; from pathlib import Path; sys.path.insert(0,str(Path(__file__).resolve().parents[2])); import scripts.posed_figure as F
 from clock import *
 t0=time.time(); A=lambda *a:np.array(a,float)
 stand=dict(pel=A(.035,0,.895),pit=2,yaw=0,roll=4,sp=1,tw=5,hp=-9,hy=-10,hl=A(.30,-.03,.90),hr=A(-.25,-.10,.90),el=A(.4,1,0),er=A(-.4,1,0),fl=A(.07,.02,.075,10,0),fr=A(-.13,-.13,.075,-24,0),kl=A(.1,-1,0),kr=A(-.25,-1,0),al=A(.10,-.15,-1),ar=A(-.05,-.25,-1),cl=24,cr=28)
@@ -19,7 +19,7 @@ def pose_at(f):
 def Z(f): return F.rot((0,0,1),yaw(f))
 def mesh(fs): i=sorted({i for f in fs for i in f}); m={x:j for j,x in enumerate(i)}; return np.array(i),[[m[x] for x in f] for f in fs]
 V=F.V; ti=F.keep['tights']; top_=max(V[i][2] for f in F.keep['body'] for i in f)
-eye=F.cube['joint-l-eye']-[0,0,F.floor]; bv=np.array(sorted({i for f in F.groups['body'] for i in f})); brow=V[bv][(V[bv][:,2]>eye[2]+.03)][:,1].min()
+eye=F.EYE; bv=np.array(sorted({i for f in F.body for i in f})); brow=V[bv][(V[bv][:,2]>eye[2]+.03)][:,1].min()
 M={'Skin':mesh(F.keep['body']),'Hair':mesh([f for f in F.keep['hair'] if min(V[i][2] for i in f)>top_-.12]),
    'Shirt':mesh([f for f in ti if min(V[i][2] for i in f)>.95 and max(abs(V[i][0]) for i in f)<.40]),'Trousers':mesh([f for f in ti if max(V[i][2] for i in f)<1.03 and min(V[i][2] for i in f)>.13 and max(abs(V[i][0]) for i in f)<.31]),'Skirt':mesh([f for f in F.keep['skirt'] if min(V[i][2] for i in f)>.36])}
 OFF={'Skin':0,'Hair':.004,'Skirt':1,'Shirt':.007,'Trousers':.012}

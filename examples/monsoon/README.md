@@ -2,9 +2,9 @@
 
 Original 15 s vertical shot (361 frames, 24 fps). A dancer in a saffron rain cape, in a flooded lantern street, slips a flight of bullets with a low spin. The spin sweeps the hanging rain into a ring of water, and the next bullets dive into it and stop. One unbroken 345 degree camera move.
 
-State: grey stills only (`grey_stills.png`, frames 1, 60, 110, 205, 225, 240, 260, 285, 310, 328, 345, 361). A moving grey preview and first colour stills exist; no AI video yet.
+State: the moving grey film and the chosen colour still are done; the AI video is next.
 
-Run: `sim.py` (figure, cape and water ring), then `r.py clay_layout 360 640 4 1-361:2 OUT` with a Python that has `bpy` 4.5.
+Run: `sim.py` (figure, cape and water ring), then `python scripts/blender_worker.py examples/monsoon/world.py --out-dir OUT --mode clay_layout --look custom --frames 361 --width 576 --height 1008 --samples 4` with a Python that has `bpy` 4.5.
 Set `MPFB_DATA` to `src/mpfb/data` in a clone of makehumancommunity/mpfb2 (body assets CC0) and `MONSOON_DIR` to this folder.
 
 Fixed after the first stills: the cape stays below the collar, the ring is a thin main stream with two coiling strands, the opening is closer and the ending faces the dancer. After the first colour still: rain is beads or threads, never bullet-shaped, and the cape no longer cuts through the hips.
