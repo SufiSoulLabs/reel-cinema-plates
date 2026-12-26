@@ -1,6 +1,7 @@
 # `reel-cinema-plates` handbook
 
 > The rules. Each one is stated once, here. Steps are in [`SKILL.md`](SKILL.md), planning and Blender craft in [`references/directing_playbook.md`](references/directing_playbook.md), retired ideas and versions in [`references/history.md`](references/history.md).
+> **New here? Read sections 1 to 3, then section 11 for where the work stands.** Everything needed to carry on should be in this repo; if you learned it in a chat, write it here.
 > When a rule changes, change it here and enforce it in code or a test where possible.
 
 ## 1. What this repo is for
@@ -51,6 +52,15 @@ Two approved films set the minimum. New work must match or beat them.
 
 **Look presets** live in [`scripts/cinema_optics.py`](scripts/cinema_optics.py): `graphic_twilight` (default), `optical_nocturne`, `noir_painted`, and `custom`, which leaves your look alone. With `exhibit_b_safe=True`, the bans for `exhibit-b` apply automatically (`venetian_drift`, room-tone hiss, stacked whooshes, hands, cute props). Render in linear, finish through AgX, and never crush highlights or subtract blues.
 
+### What the owner has said lands, and what does not
+
+- **Lands:** someone doing the impossible under threat (slipping or stopping bullets), 360° moves, slow time, big scale. The feeling is chills, awe and visual delight.
+- **Does not:** objects alone with nothing at stake. Give a thing without people its own impossibility, scale or danger: a whale over a city, a car in mid-air.
+- **As aesthetic and cinematic as possible, always.** People are beautiful by default: expressive face, graceful line, flattering light.
+- **If someone has to ask what a thing is, it has failed.** The *Monsoon* water ring drew "what's that long circle thing?". Shape, material and motion must explain it at a glance.
+- **Real proportions.** Bullets that were too long were noticed at once.
+- **Take the feeling from famous films, never the scene:** own name, characters, setting and look.
+
 ## 4. The 3D layout: what the AI will copy
 
 1. **The AI paints exactly the shape you give it.** Four bars become a floating cage; real seats and straps become a train. Every object needs an unmistakable real silhouette.
@@ -65,7 +75,8 @@ Two approved films set the minimum. New work must match or beat them.
 ## 5. Look frames and prompts
 
 **Look frames**
-- Paint the first frame over `[clay_f0.png]` **alone**. A second reference image pulls the framing off the 3D.
+- Make them with [`scripts/look_frames.py`](scripts/look_frames.py): free on a T4, about 4 minutes each. Compare two or three seeds.
+- Paint the first frame over `[clay_f0.png]` **alone**, because a second picture can pull the framing off the 3D. Add a subject sheet only when the subject must match another shot, then compare the framing with the clay.
 - For long takes, paint the last frame over `[clay_fend.png, f0]` so palette and light match at both ends.
 - **Show every key element in the first frame.** Anything the model has not seen, it will invent.
 - Never start a beat on a frozen splash. Begin on tension just before the event, or in smooth motion.
@@ -103,7 +114,7 @@ Two approved films set the minimum. New work must match or beat them.
 - **Breaking things:** `shatter()` in `scripts/shatter.py` turns any closed solid into pieces that fly on the scene clock, so a break can slow or freeze while the camera travels round it.
 - **Water:** let its thickness swell and pinch, and hide it before it forms and after it bursts. An even tube reads as a hoop.
 - **Before rendering:** `find_camera_hits()` lists whatever passes too close to the lens.
-- **Start from** [`examples/kit_demo`](examples/kit_demo) (no people) [`examples/shatter`](examples/shatter) (a break) or [`examples/monsoon`](examples/monsoon) (a person). Copy the structure, never the subject.
+- **Start from** [`examples/kit_demo`](examples/kit_demo) (no people), [`examples/shatter`](examples/shatter) (a break) or [`examples/monsoon`](examples/monsoon) (a person). Copy the structure, never the subject.
 
 ### Keeping a subject the same
 
@@ -155,7 +166,7 @@ Ideas studied and restated here; no text or code was copied.
 
 | For | Practice | Source |
 | :--- | :--- | :--- |
-| Products | Longer lens from further back for form, macro for one iconic detail. Dark flags beside bright metal give it edges. Prove a moving light on three moments, never one still | [blender-commercial-director](https://github.com/Dalizi2026/blender-commercial-director) |
+| Products | Longer lens from further back for form, macro for one iconic detail. Dark surfaces just out of frame give bright metal its edges. Prove a moving light on three moments, never one still | [blender-commercial-director](https://github.com/Dalizi2026/blender-commercial-director) |
 | Mechanisms | Parts leave and arrive in overlapping waves, never all at once. Muted, a viewer should be able to point at the frame where it locks | same |
 | Passing through things | Open the gap as the camera reaches it. Keep the dark middle under half a second | same |
 | Any camera move | Write the start frame, trigger, path, end frame and what becomes newly visible. No new information means no move | [generative-media-skills](https://github.com/calesthio/generative-media-skills) |
@@ -175,3 +186,14 @@ In place now, for any subject: the shot kit (`scripts/shot_kit.py`), bodies (`sc
 | **Big collapses and liquids** | `shatter()` pieces do not hit each other and there is no liquid solver. Trial Physika: free, headless, Blender 4.5+, outputs Alembic and point caches. Not installed or tested here yet | [Physika](https://github.com/voyager-so/physika) |
 | **Hands and faces** | No automatic check. Look at them at full size; consider a similarity score against the subject sheet | [VBench-2.0](https://arxiv.org/abs/2503.21755) |
 | **Clothes and hair** | MakeHuman's guide shells work as fitted clothes; there is no wardrobe | [MPFB2](https://github.com/makehumancommunity/mpfb2) |
+
+## 11. Where the work stands (26 December 2026)
+
+Update this section at the end of every working session.
+
+- **Current film: *Monsoon*** ([`examples/monsoon`](examples/monsoon)), 15 s. A dancer in a saffron rain cape slips a flight of bullets in a flooded lantern street; her spin sweeps the rain into a ring of water that catches the rest.
+  - Done: movement, camera, moving grey preview, first colour still. The owner asked for a prettier dancer, shorter bullets and a ring that reads as water; all three are changed in the clay.
+  - Next: choose colour stills for the four key moments (frames 24, 104, 308, 361), show them, then render the video in chained beats on Colab.
+- **Range test:** the same tools gave strong first stills of a whale over a city, floating islands and a dune jump. The exploded watch closed itself up and needs another try.
+- **Unfinished comparison:** decoder and frame-rate options for sharper fast motion. One of four clips is done.
+- **Budget:** the owner approved up to 1,000 Colab units for improving the work. Always stop the GPU afterwards.

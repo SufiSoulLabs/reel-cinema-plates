@@ -6,6 +6,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from scripts.hero_director import CINEMATIC_FINISH, apply_subject_locks, check_subject_locks, find_set_words, lint_antislop_prompts, look_frame_brief
+from scripts.look_frames import build_look_job
 
 THINGS = {
     "dancer": "an adult dancer with a small topknot, a short saffron cape and wide teal trousers",
@@ -75,3 +76,13 @@ def test_cinematic_finish_is_the_default_and_can_be_replaced():
     spec["beats"][0]["finish"] = ""
     assert "big-screen" not in look_frame_brief(spec, "b0", "c.png")["prompt"]
     assert find_set_words(CINEMATIC_FINISH) == []
+
+
+def test_look_job_keeps_the_layout_first_and_refuses_missing_images(tmp_path):
+    for n in ("clay.png", "clock.png"):
+        (tmp_path / n).write_bytes(b"x")
+    brief = look_frame_brief(_spec("clock", ["{clock} floats."], sheet="clock.png"), "b0", "clay.png")
+    job = build_look_job(brief, tmp_path)
+    assert [Path(r).name for r in job["image_refs"]] == ["clay.png", "clock.png"] and job["prompt"] == brief["prompt"]
+    with pytest.raises(FileNotFoundError):
+        build_look_job({**brief, "refs": ["gone.png"]}, tmp_path)

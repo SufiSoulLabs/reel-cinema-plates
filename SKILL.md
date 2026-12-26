@@ -29,6 +29,9 @@ Follow the steps in order. The reasons and exact rules are in [`HANDBOOK.md`](HA
    - `export_motion_telemetry()` when sound must hit an exact frame
 
 ## 3. Set the look
+
+Paint look frames with `scripts/look_frames.py` from `look_frame_brief()` output. Show the owner stills before any long render.
+
 0. Put everything seen more than once in the manifest's `subjects` table (handbook section 6).
 1. Paint the first frame over `[clay_f0.png]` alone, and the end frame over `[clay_fend.png, f0]`.
 2. Compare with the anchor using `make_reference_comparison_strip()`.
