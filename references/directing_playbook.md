@@ -1,4 +1,4 @@
-# Universal Directing, Planning & 3D Shooting Playbook (`v8.3`)
+# Universal Directing, Planning & 3D Shooting Playbook (`v8.4`)
 
 > **Use on every future shot or short film** (serene optical worlds, object rituals, kinetic chases, multi-beat narratives, or architectural/nature spectacles) alongside [`HANDBOOK.md`](../HANDBOOK.md).
 > Every rule here is general-purpose and paired with enforceable checks in `scripts/hero_director.py` and `scripts/blender_worker.py`.
@@ -53,7 +53,7 @@ When choosing cut points across multi-beat reels and short films, prioritize in 
 
 ### 1.7 Connecting Scenes & True Unbroken One-Takes (`v8.4`)
 - **One continuous 3D world beats 3 glued mini-sets:** For any continuous camera/projectile journey (`5–10s`), build **one shared Blender world at one consistent elevation** and render it as a **single-pass `ltx25_layout` one-take** (`121–217f @ 24fps`) with **bookend look references** (`f0` + style-locked `f_end` painted over `[clay_fend, f0]`) and Phase-2 spatial tiling (`tiled_phase2=True` / `VGI~` on 16GB T4, or Lightricks `--chunked` 25-frame latent carry on `>=22GB` GPUs).
-- **The Greybox Contract (model 100% of entering objects):** Every object that appears during the shot (hero projectile, intact glass, shattering splinters, target bell) must exist in the grey Blender layout at true scale. Never let an unmodeled entrance rely on AI guessing, and never show pre-cracked glass on frame 1 — keep an intact pane visible until `IMPACT - 1`.
+- **The Greybox Contract (model real recognizable things + open windows in opaque clay):** Every object that appears during the shot must exist in the grey Blender layout with an unmistakable real-world silhouette (never abstract placeholder bars — LTX-2.5 paints clay verbatim). Because `clay_layout` renders 100% opaque matte grey, model transparent windows as **open see-through frames/mullions** so interiors stay visible before impact, and keep fractured glass shards hidden until `IMPACT` so they burst cleanly on contact rather than looking pre-cracked on frame 1.
 - **Layout-to-Render prompt discipline:** Let the grey 3D layout drive camera path, placement, and timing; spend the text prompt on materials, lighting, atmosphere, and synced sound rather than fighting the clay motion.
 - **Fallback chaining & intentional multi-shot cuts:** If a one-take exceeds single-pass VRAM, slice the same `.py` script with 1-frame overlap (`frame_start..frame_end`) and use `hero_image: "chain_prev_last"` + `transition_in: "seamless_chain"` (`80ms` audio crossfade). For narrative short films with real cuts, lock every beat's lighting by painting `Beat N f0` with `[clay_f0, b1_f0]`, keep geographic handoff explicit (outgoing landmark = incoming entry), and always inspect `qa/seams_audit.png` before shipping.
 
