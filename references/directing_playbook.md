@@ -95,7 +95,7 @@ At night or twilight, **practical lights light the scene, not the sky**: street 
 ### 3.3 Rigid-Body & Shatter Pre-Flight ("Natural, Not Popcorn")
 Whenever a shot breaks glass, shatters props, or drops rigid bodies in headless Blender:
 1. **Apply unit scale** (`transform_apply(location=False, rotation=True, scale=True)`) on every rigid body and assert non-overlapping start states with **`check_scene_obb_overlaps()`** / **`check_obb_overlaps()`** (`scripts/blender_worker.py`). *(Never trust `BVHTree.overlap` alone — it misses aligned/coplanar overlaps that make walls or fractured panes explode on frame 1!)*
-2. **Bake before reading:** Run `bpy.ops.ptcache.bake_all(bake=True)` headless and always step sequentially from `frame_start` upward; jumping directly to a late frame reads an unsimulated state.
+2. **Bake before reading:** Run `bpy.ops.ptcache.bake_all(bake=True)` headless and always step sequentially from `frame_start` upward; jumping directly to a late frame reads an unsimulated state. *(The chunk renderer now steps physics from frame 1 by itself; this still applies to your own scripts.)*
 3. **Run `validate_baked_rigidbodies()` / `validate_rigidbody_trajectory()`** before rendering beauty/clay:
    - Zero shard movement above threshold before the impact frame.
    - Peak debris speed stays within momentum physics: `<= (1 + restitution) * impactor_speed + sqrt(2 * g * drop_height)`.

@@ -581,10 +581,11 @@ def _dispatch_score_modal(prompt: str, *, duration: float, lyrics: str, seed: in
         return _render_score_impl(prompt, duration=duration, lyrics=lyrics, seed=seed)
     try:
         fn = modal.Function.from_name(APP_NAME, "render_score")
-        return fn.remote(prompt, duration=duration, lyrics=lyrics, seed=seed)
+        fn.hydrate()
     except Exception:
         with modal.enable_output(), app.run():
             return render_score.remote(prompt, duration=duration, lyrics=lyrics, seed=seed)
+    return fn.remote(prompt, duration=duration, lyrics=lyrics, seed=seed)  # Outside the try: never pay twice for a failure
 
 
 def _dispatch_sfx_modal(cues: list[dict[str, Any]]) -> dict[str, Any]:
@@ -593,10 +594,11 @@ def _dispatch_sfx_modal(cues: list[dict[str, Any]]) -> dict[str, Any]:
         return _render_sfx_batch_impl(cues)
     try:
         fn = modal.Function.from_name(APP_NAME, "render_sfx_batch")
-        return fn.remote(cues)
+        fn.hydrate()
     except Exception:
         with modal.enable_output(), app.run():
             return render_sfx_batch.remote(cues)
+    return fn.remote(cues)
 
 
 def run_soundstage(spec_path: Path, out_dir: Path, *, backend: str = "modal", stage: str = "all") -> dict[str, Any]:

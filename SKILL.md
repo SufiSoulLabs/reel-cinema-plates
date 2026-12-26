@@ -44,4 +44,4 @@ description: "v8.4 MANDATORY STEP 0: Before designing/planning/rendering any sho
 
 ## 6. Core Repo Map (Reference)
 - **Docs & References:** `HANDBOOK.md`, `README.md`, `references/directing_playbook.md`, `references/taste_anchors/` (20 tracked anchors), `references/floor_v82_celadon_orbit_sheet.jpg`, `references/floor_v84_one_take_bullet_sheet.jpg`, `references/cinematography_patterns.json` (14 patterns), `references/license_manifest.json` (`17/17` SPDX + optional community + excluded models).
-- **6 Core Scripts & Tests:** `scripts/hero_director.py`, `scripts/blender_worker.py`, `scripts/cinema_worker.py`, `scripts/soundstage.py`, `scripts/tempo_gate.py`, `scripts/cinema_optics.py`, `tests/test_cinema_plates.py`.
+- **6 Core Scripts & Tests:** `scripts/hero_director.py`, `scripts/blender_worker.py`, `scripts/cinema_worker.py`, `scripts/soundstage.py`, `scripts/tempo_gate.py`, `scripts/cinema_optics.py`, `tests/` (`test_cinema_plates.py`, `test_delivery_fixes.py`, `test_render_fixes.py`).

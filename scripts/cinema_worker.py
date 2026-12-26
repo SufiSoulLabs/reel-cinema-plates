@@ -878,6 +878,27 @@ else:
     CinemaH100Worker = None
 
 
+def build_plate_encode_cmd(out_mp4: Path, fps: int, *, audio_src: Path | None = None, size: str = "1080x1920") -> list[str]:
+    """FFmpeg command turning raw RGB frames on stdin (+ optional native LTX audio) into a delivery plate."""
+    cmd = [
+        "ffmpeg", "-y", "-v", "error", "-f", "rawvideo", "-vcodec", "rawvideo", "-pix_fmt", "rgb24",
+        "-s", size, "-r", str(fps), "-i", "-",
+    ]
+    has_audio = audio_src is not None and audio_src.is_file()
+    if has_audio:
+        cmd += ["-i", str(audio_src), "-map", "0:v:0", "-map", "1:a:0?"]
+    cmd += [
+        # Real bt709 conversion, not just the tag: untouched, FFmpeg encodes RGB as bt601 and every hue shifts
+        "-vf", "scale=out_color_matrix=bt709:out_range=tv",
+        "-c:v", "libx264", "-preset", "fast", "-crf", "15",
+        "-pix_fmt", "yuv420p", "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709",
+    ]
+    if has_audio:
+        # Pad short native audio with silence: bare -shortest would cut the picture's last frames instead
+        cmd += ["-af", "apad", "-c:a", "aac", "-b:a", "192k", "-ar", "48000", "-shortest"]
+    return [*cmd, "-movflags", "+faststart", str(out_mp4)]
+
+
 def _run_batch_h100_impl(
     jobs: list[dict[str, Any]],
     *,
@@ -1770,7 +1791,7 @@ def _run_batch_h100_impl(
                 look_name = str(j_meta.get("look") or DEFAULT_LOOK)
                 look_preset = j_meta.get("look_preset")
                 j_seed = int(j_meta.get("seed", 42))
-                n_src, h0, w0 = len(frs), frs[0].shape[0], frs[0].shape[1]
+                h0, w0 = frs[0].shape[0], frs[0].shape[1]
                 out_fps, sched = schedules[key]
                 clip_uses_rife = any(1e-3 < frac < 0.999 and i0 != i1 for i0, i1, frac in sched)
 
@@ -1789,19 +1810,7 @@ def _run_batch_h100_impl(
 
                 out_mp4 = tmp / f"{key}.mp4"
                 audio_src = raw_audio_sources.get(key) if (not clip_uses_rife and custom_out_f is None) else None
-                ff_cmd = [
-                    "ffmpeg", "-y", "-v", "error", "-f", "rawvideo", "-vcodec", "rawvideo", "-pix_fmt", "rgb24",
-                    "-s", "1080x1920", "-r", str(out_fps), "-i", "-",
-                ]
-                if audio_src is not None and audio_src.is_file():
-                    ff_cmd.extend(["-i", str(audio_src), "-map", "0:v:0", "-map", "1:a:0?"])
-                ff_cmd.extend([
-                    "-c:v", "libx264", "-preset", "fast", "-crf", "15",
-                    "-pix_fmt", "yuv420p", "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709",
-                ])
-                if audio_src is not None and audio_src.is_file():
-                    ff_cmd.extend(["-c:a", "aac", "-b:a", "192k", "-ar", "48000", "-shortest"])
-                ff_cmd.extend(["-movflags", "+faststart", str(out_mp4)])
+                ff_cmd = build_plate_encode_cmd(out_mp4, out_fps, audio_src=audio_src)
                 proc = subprocess.Popen(ff_cmd, stdin=subprocess.PIPE)
                 assert proc.stdin is not None
 
@@ -1833,8 +1842,14 @@ def _run_batch_h100_impl(
         after_count = sum(1 for _ in cache_root.rglob("*") if _.is_file()) if cache_root.exists() else 0
         if after_count != before_count:
             model_cache.commit()
+    last_frames: dict[str, bytes] = {}
+    for j in ltx25_jobs:
+        buf = io.BytesIO()
+        Image.fromarray(raw_clips[j["key"]][0][-1]).convert("RGB").save(buf, format="PNG")
+        last_frames[j["key"]] = buf.getvalue()
     return {
         "clips": clips_out,
+        "last_frames": last_frames,
         "gpu_finished_keys": gpu_finished_keys,
         "gpu_tier": gpu_tier["tier"],
         "timings": timings,
@@ -1903,6 +1918,25 @@ def generate_plates(
     pending: list[dict[str, Any]] = []
     cached: list[str] = []
     hashes: dict[str, str] = {}
+
+    def _chain_frame(prev_key: str) -> bytes | None:
+        """Last frame of a finished clip: the raw ungraded PNG when saved, else decoded from the finished MP4."""
+        raw_png, prev_mp4 = out_dir / f"{prev_key}.last.png", out_dir / f"{prev_key}.mp4"
+        if raw_png.is_file():
+            return raw_png.read_bytes()
+        if not prev_mp4.is_file():
+            return None
+        import imageio.v3 as iio
+        from PIL import Image
+
+        last_arr = None
+        for fr in iio.imiter(str(prev_mp4), plugin="FFMPEG"):
+            last_arr = fr
+        if last_arr is None:
+            return None
+        buf = io.BytesIO()
+        Image.fromarray(last_arr).convert("RGB").save(buf, format="PNG")
+        return buf.getvalue()
 
     prev_shot_key: str | None = None
     for s in shots:
@@ -1983,18 +2017,9 @@ def generate_plates(
             if is_chain_prev:
                 assert prev_shot_key is not None
                 job["chain_from"] = prev_shot_key
-                prev_mp4 = out_dir / f"{prev_shot_key}.mp4"
-                if prev_shot_key in cached and prev_mp4.is_file():
-                    import imageio.v3 as iio
-                    from PIL import Image
-
-                    last_arr = None
-                    for fr in iio.imiter(str(prev_mp4), plugin="FFMPEG"):
-                        last_arr = fr
-                    if last_arr is not None:
-                        buf = io.BytesIO()
-                        Image.fromarray(last_arr).convert("RGB").save(buf, format="PNG")
-                        job["hero_bytes"] = buf.getvalue()
+                chain_png = _chain_frame(prev_shot_key) if prev_shot_key in cached else None
+                if chain_png:
+                    job["hero_bytes"] = chain_png
             else:
                 hp = _resolve(s["hero_image"])
                 assert hp and hp.is_file()
@@ -2017,8 +2042,37 @@ def generate_plates(
     if not pending:
         return {"status": "CACHE_HIT", "generated": [], "cached": cached}
 
+    generated: list[str] = []
+
+    def _store(batch: dict[str, Any]) -> None:
+        for key, mp4_bytes in batch["clips"].items():
+            (out_dir / f"{key}.mp4").write_bytes(mp4_bytes)
+            last_png = out_dir / f"{key}.last.png"
+            if (batch.get("last_frames") or {}).get(key):
+                last_png.write_bytes(batch["last_frames"][key])
+            else:
+                last_png.unlink(missing_ok=True)
+            cache[key] = hashes[key]
+            generated.append(key)
+        mf_path.write_text(json.dumps(cache, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+
     modes_needed = sorted({str(j["mode"]) for j in pending})
-    if str(backend).strip().lower() == "local":
+    is_local = str(backend).strip().lower() == "local"
+    if is_local and not warm_only:
+        # LTX-2.5 reloads its model per beat anyway, so run and save one beat at a time: a crash or a dropped Colab VM
+        # then costs one beat (~7-23 min), not the whole film. Other engines share one loaded model, so stay batched.
+        ltx = [j for j in pending if j["mode"] == "ltx25_layout"]
+        rest = [j for j in pending if j["mode"] != "ltx25_layout"]
+        res = {"timings": {}, "elapsed_s": 0.0, "gpu_finished_keys": []}
+        for jobs in ([rest] if rest else []) + [[j] for j in ltx]:
+            if jobs[0].get("chain_from") and not jobs[0].get("hero_bytes"):
+                jobs[0]["hero_bytes"] = _chain_frame(str(jobs[0]["chain_from"]))
+            part = _run_batch_h100_impl(jobs, use_modal_volume=False)
+            _store(part)
+            res["timings"].update(part["timings"])
+            res["elapsed_s"] = round(res["elapsed_s"] + part["elapsed_s"], 2)
+            res["gpu_finished_keys"] += list(part.get("gpu_finished_keys") or [])
+    elif is_local:
         res = _run_batch_h100_impl(pending, use_modal_volume=False)
     else:
         res = _dispatch_modal_batch(pending, modes_needed=modes_needed, warm_cache=warm_cache)
@@ -2033,12 +2087,8 @@ def generate_plates(
             "timings": res["timings"],
         }
 
-    generated: list[str] = []
-    for key, mp4_bytes in res["clips"].items():
-        (out_dir / f"{key}.mp4").write_bytes(mp4_bytes)
-        cache[key] = hashes[key]
-        generated.append(key)
-    mf_path.write_text(json.dumps(cache, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    if not is_local:
+        _store(res)
     return {
         "status": "OK",
         "backend": "local" if (str(backend).strip().lower() == "local" or modal is None) else "modal",

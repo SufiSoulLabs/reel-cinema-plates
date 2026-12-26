@@ -329,11 +329,11 @@ def fetch_polyhaven_cc0_asset(
                 return None
             main_url = str(entry["url"])
             main_dst = _safe_join(base, Path(main_url.split("?")[0]).name)
-            _dl(main_url, main_dst)
             for rel_p, inc in (entry.get("include") or {}).items():
                 if isinstance(inc, dict) and inc.get("url"):
                     _dl(str(inc["url"]), _safe_join(base, rel_p))
-            return main_dst
+            # Main file last: the cache lookup above treats its presence as "download complete"
+            return _dl(main_url, main_dst)
 
         diff_blk = (meta.get("Diffuse") or {}).get(res) or (meta.get("Diffuse") or {}).get("1k")
         entry = (diff_blk.get("jpg") or diff_blk.get("png")) if isinstance(diff_blk, dict) else None
@@ -522,11 +522,18 @@ def _make_rcp_blender_helpers(bpy_mod: Any, *, work_dir: Path | None = None) -> 
             if obj is not None:
                 obj.pass_index = int(index)
 
+    def _drift_linearly(anim_owner: Any) -> None:
+        """Constant-speed ambient motion that never eases to a stop or freezes past its last key."""
+        for fc in anim_owner.animation_data.action.fcurves:
+            fc.extrapolation = "LINEAR"
+            for kp in fc.keyframe_points:
+                kp.interpolation = "LINEAR"
+
     def _apply_rig_keyframes(cam_obj: Any, kfs: list[dict[str, Any]]) -> None:
-        import math
         from mathutils import Matrix, Vector
 
         sc = bpy_mod.context.scene
+        prev_euler = None
         if kfs:
             sc.frame_start = int(kfs[0]["frame"])
             sc.frame_end = int(kfs[-1]["frame"])
@@ -546,7 +553,9 @@ def _make_rcp_blender_helpers(bpy_mod: Any, *, work_dir: Path | None = None) -> 
                 roll_r = float(kf.get("roll_rad", 0.0))
                 if abs(roll_r) > 1e-6:
                     rot_q = rot_q @ Matrix.Rotation(roll_r, 3, "Z").to_quaternion()
-                cam_obj.rotation_euler = rot_q.to_euler("XYZ")
+                # Stay on the previous frame's euler branch: a -180/+180 wrap spins the camera inside the motion-blur shutter
+                prev_euler = rot_q.to_euler("XYZ", prev_euler) if prev_euler is not None else rot_q.to_euler("XYZ")
+                cam_obj.rotation_euler = prev_euler
             cam_obj.keyframe_insert(data_path="rotation_euler", frame=f)
             if kf.get("lens_mm") is not None and getattr(cam_obj, "data", None) is not None:
                 cam_obj.data.lens = float(kf["lens_mm"])
@@ -1313,13 +1322,14 @@ def _make_rcp_blender_helpers(bpy_mod: Any, *, work_dir: Path | None = None) -> 
         spot_blend: float = 0.35,
         scale: float = 4.5,
         animate_speed: float = 0.4,
-        num_frames: int = 90,
+        num_frames: int | None = None,
     ) -> Any:
         """Create a Cycles SPOT lamp projecting animated optical gobos (`water_caustics`, `rose_window`, `lattice_lace`)."""
         import math
         from mathutils import Vector
 
         sc = bpy_mod.context.scene
+        nf = max(2, int(num_frames or sc.frame_end))
         ldata = bpy_mod.data.lights.new(name, type="SPOT")
         ldata.energy = float(energy)
         ldata.color = tuple(float(c) for c in color[:3])
@@ -1382,8 +1392,8 @@ def _make_rcp_blender_helpers(bpy_mod: Any, *, work_dir: Path | None = None) -> 
             if animate_speed > 1e-4:
                 vor.inputs["W"].default_value = 0.0
                 vor.inputs["W"].keyframe_insert(data_path="default_value", frame=1)
-                vor.inputs["W"].default_value = float(animate_speed) * max(1.0, float(num_frames) / 30.0)
-                vor.inputs["W"].keyframe_insert(data_path="default_value", frame=max(2, int(num_frames)))
+                vor.inputs["W"].default_value = float(animate_speed) * nf / max(1.0, float(sc.render.fps))
+                vor.inputs["W"].keyframe_insert(data_path="default_value", frame=nf)
 
         nt.links.new(ramp.outputs["Color"], em.inputs["Color"])
 
@@ -1391,7 +1401,10 @@ def _make_rcp_blender_helpers(bpy_mod: Any, *, work_dir: Path | None = None) -> 
             mp.inputs["Location"].default_value = (0.0, 0.0, 0.0)
             mp.inputs["Location"].keyframe_insert(data_path="default_value", frame=1)
             mp.inputs["Location"].default_value = (float(animate_speed), float(animate_speed) * 0.5, 0.0)
-            mp.inputs["Location"].keyframe_insert(data_path="default_value", frame=max(2, int(num_frames)))
+            mp.inputs["Location"].keyframe_insert(data_path="default_value", frame=nf)
+
+        if animate_speed > 1e-4:
+            _drift_linearly(nt)
 
         lobj = bpy_mod.data.objects.new(name, ldata)
         sc.collection.objects.link(lobj)
@@ -1411,7 +1424,7 @@ def _make_rcp_blender_helpers(bpy_mod: Any, *, work_dir: Path | None = None) -> 
         drift_velocity: tuple[float, float, float] = (0.0, 0.0, 0.35),
         size_range: tuple[float, float] = (0.008, 0.032),
         emission_strength: float = 2.5,
-        num_frames: int = 90,
+        num_frames: int | None = None,
         seed: int = 42,
     ) -> list[Any]:
         """Scatter lightweight instanced luminous/translucent foreground & midground motes for 4-Layer Living Depth."""
@@ -1445,8 +1458,8 @@ def _make_rcp_blender_helpers(bpy_mod: Any, *, work_dir: Path | None = None) -> 
         col = bpy_mod.data.collections.new(f"LivingBokehCol_{seed}")
         sc.collection.children.link(col)
         created: list[Any] = []
-        nf = max(2, int(num_frames))
-        dur_s = nf / 30.0
+        nf = max(2, int(num_frames or sc.frame_end))
+        dur_s = nf / max(1.0, float(sc.render.fps))
         for i in range(max(1, int(count))):
             obj = bpy_mod.data.objects.new(f"BokehMote_{i:03d}", proto_mesh)
             col.objects.link(obj)
@@ -1466,6 +1479,7 @@ def _make_rcp_blender_helpers(bpy_mod: Any, *, work_dir: Path | None = None) -> 
                 z0 + drift_velocity[2] * dur_s * jz,
             )
             obj.keyframe_insert(data_path="location", frame=nf)
+            _drift_linearly(obj)
             created.append(obj)
         return created
 
@@ -1693,8 +1707,10 @@ def compute_camera_rig_keyframes(rig_type: str, num_frames: int, **params: Any) 
         f1 = float(params.get("lens_end_mm", 26.0))
         for i in range(nf):
             u = i / denom
-            # Exponential surge approaching & passing through the aperture, smooth deceleration inside World B
-            p = 0.5 * ((2.0 * u) ** 2.1) if u < 0.5 else (1.0 - 0.5 * ((2.0 * (1.0 - u)) ** 1.6))
+            # Exponential surge approaching the aperture, smooth deceleration inside World B. The halves meet at
+            # `mid` so speed matches on both sides (2.1 * mid == 1.6 * (1 - mid)) and the camera never brakes in the portal
+            mid = 1.6 / (2.1 + 1.6)
+            p = mid * ((2.0 * u) ** 2.1) if u < 0.5 else (1.0 - (1.0 - mid) * ((2.0 * (1.0 - u)) ** 1.6))
             y = y0 + (y1 - y0) * p
             lens = f0 + (f1 - f0) * (u * u * (3.0 - 2.0 * u))
             kfs.append({
@@ -1716,7 +1732,7 @@ def compute_camera_rig_keyframes(rig_type: str, num_frames: int, **params: Any) 
             u = i / denom
             s = (0.5 - 0.5 * math.cos(math.pi * u)) if not whip else (u * u * (3.0 - 2.0 * u))
             if whip:
-                s = 0.5 * s + 0.5 * (u ** 1.8 if u < 0.5 else 1.0 - ((1.0 - u) ** 1.8))
+                s = 0.5 * s + 0.25 * ((2.0 * u) ** 1.8 if u < 0.5 else 2.0 - (2.0 * (1.0 - u)) ** 1.8)
             yaw_r = math.radians(yaw_tot * s)
             pitch_r = math.radians(90.0 + pitch_d)
             roll_r = math.radians(roll_d * math.sin(math.pi * u))
@@ -1787,7 +1803,11 @@ def compute_camera_rig_keyframes(rig_type: str, num_frames: int, **params: Any) 
 
         def _sample_subj(idx_f: float) -> tuple[float, float, float]:
             n_s = len(s_pts)
-            cl = max(0.0, min(float(n_s - 1), idx_f))
+            over = idx_f - (n_s - 1)
+            if over > 0.0:  # Keep leading a moving subject past the last sample instead of stalling the aim
+                a, b = s_pts[-2], s_pts[-1]
+                return (b[0] + (b[0] - a[0]) * over, b[1] + (b[1] - a[1]) * over, b[2] + (b[2] - a[2]) * over)
+            cl = max(0.0, idx_f)
             i0 = int(math.floor(cl))
             i1 = min(n_s - 1, i0 + 1)
             w = cl - i0
@@ -1798,10 +1818,16 @@ def compute_camera_rig_keyframes(rig_type: str, num_frames: int, **params: Any) 
         sampled = [_sample_subj((i / denom) * (n_s - 1)) for i in range(nf)]
         raw_rolls: list[float] = []
         tangents: list[tuple[float, float, float]] = []
+
+        def _beyond(p0: Any, p1: Any, p2: Any) -> tuple[float, ...]:
+            # Quadratic extrapolation one step before p0, so first/last-frame heading follows the curve (no end kick)
+            return tuple(3.0 * a - 3.0 * b + c for a, b, c in zip(p0, p1, p2))
+
+        ext_s = [sampled[0], *sampled, sampled[-1]] if nf < 3 else [
+            _beyond(*sampled[:3]), *sampled, _beyond(*sampled[:-4:-1])
+        ]
         for i in range(nf):
-            p_prev = sampled[max(0, i - 1)]
-            p_cur = sampled[i]
-            p_next = sampled[min(nf - 1, i + 1)]
+            p_prev, p_cur, p_next = ext_s[i], ext_s[i + 1], ext_s[i + 2]
             tx, ty, tz = p_next[0] - p_prev[0], p_next[1] - p_prev[1], p_next[2] - p_prev[2]
             tlen = math.sqrt(tx * tx + ty * ty + tz * tz)
             fwd = (tx / tlen, ty / tlen, tz / tlen) if tlen > 1e-6 else (0.0, 1.0, 0.0)
@@ -1839,7 +1865,7 @@ def compute_camera_rig_keyframes(rig_type: str, num_frames: int, **params: Any) 
                 t = i * 0.23 + shake_seed * 0.37
                 cx += shake_amp * (0.65 * math.sin(t * 1.7) + 0.35 * math.cos(t * 3.1))
                 cz += shake_amp * (0.65 * math.cos(t * 1.3) + 0.35 * math.sin(t * 2.9))
-            lead_idx = min(float(n_s - 1), (i / denom) * (n_s - 1) + lead_f * ((n_s - 1) / max(1.0, denom)))
+            lead_idx = (i / denom) * (n_s - 1) + lead_f * ((n_s - 1) / max(1.0, denom))
             tgt = _sample_subj(lead_idx)
             kfs.append({
                 "frame": i + 1,
@@ -1934,16 +1960,16 @@ def compute_camera_rig_keyframes(rig_type: str, num_frames: int, **params: Any) 
             acc += w * raw_rolls[max(0, min(nf - 1, i + off))]
         rolls.append(acc)
 
+    p_last, p_near = _at_arclen(1.0), _at_arclen(1.0 - 0.002)
     for i in range(nf):
         u = i / denom
         pos = positions[i]
         if focus_target is not None:
             tgt = focus_target
         else:
-            tgt = _at_arclen(min(1.0, u + look_ahead))
-            if u >= 1.0 - 1e-4:
-                prev = _at_arclen(max(0.0, 1.0 - look_ahead))
-                tgt = (pos[0] + (pos[0] - prev[0]), pos[1] + (pos[1] - prev[1]), pos[2] + (pos[2] - prev[2]))
+            # Past the end of the path, keep aiming down its final tangent so the last frame never snaps to a new heading
+            over = max(0.0, u + look_ahead - 1.0) / 0.002
+            tgt = _lerp3(p_near, p_last, 1.0 + over) if over > 0.0 else _at_arclen(u + look_ahead)
         kfs.append({
             "frame": i + 1,
             "loc": tuple(round(c, 5) for c in pos),
@@ -2360,6 +2386,16 @@ def _apply_cycles_config_in_bpy(bpy_mod: Any, cfg: dict[str, Any]) -> str:
     return active_backend
 
 
+def _scene_has_simulation(bpy_mod: Any) -> bool:
+    """True when any object state depends on stepping the timeline (physics, dynamic paint, simulation nodes)."""
+    sim_mods = {"CLOTH", "SOFT_BODY", "DYNAMIC_PAINT", "FLUID", "PARTICLE_SYSTEM"}
+    if bpy_mod.context.scene.rigidbody_world is not None:
+        return True
+    if any(m.type in sim_mods for o in bpy_mod.context.scene.objects for m in o.modifiers):
+        return True
+    return any(n.bl_idname == "GeometryNodeSimulationOutput" for g in bpy_mod.data.node_groups for n in g.nodes)
+
+
 def _render_blender_chunk_impl(
     script_src: str,
     frames: list[int],
@@ -2385,6 +2421,7 @@ def _render_blender_chunk_impl(
         total_frames = int(cfg.get("num_frames") or (max(frames) if frames else 73))
         bpy.context.scene.frame_start = 1
         bpy.context.scene.frame_end = total_frames
+        bpy.context.scene.render.fps = int(cfg.get("fps") or 24)  # Physics and drift speeds are per second
         ns: dict[str, Any] = {
             "__name__": "__main__",
             "ASSETS_DIR": str(assets_dir),
@@ -2402,6 +2439,13 @@ def _render_blender_chunk_impl(
         # Optional 3D Mist depth pass for `vace_depth_style` (auto-calibrated to actual camera-to-scene distances!)
         depth_out_node = None
         mask_dir: Path | None = None
+        # Every chunk/slice rebuilds the scene, so simulate from frame 1 or physics is frozen at its rest pose
+        if _scene_has_simulation(bpy):
+            rbw = scene.rigidbody_world
+            if rbw is not None and rbw.point_cache is not None and not rbw.point_cache.is_baked:
+                rbw.point_cache.frame_end = max(int(rbw.point_cache.frame_end), total_frames)
+            for sf in range(1, (total_frames if mode == "depth_canny" else max(frames)) + 1):
+                scene.frame_set(sf)
         if mode in ("depth_canny", "clay_layout") and scene.camera is not None and getattr(scene.camera, "data", None) is not None:
             try:
                 scene.camera.data.dof.use_dof = False
@@ -2412,8 +2456,8 @@ def _render_blender_chunk_impl(
 
             vl = scene.view_layers[0]
             vl.use_pass_mist = True
-            # Auto-calibrate Mist range across sampled frames so close-up hero scenes never clip to pure white
-            sample_idxs = sorted({frames[0], frames[len(frames) // 2], frames[-1]}) if frames else [1]
+            # Auto-calibrate Mist across the WHOLE take (never this chunk only: a per-chunk range pops at chunk boundaries)
+            sample_idxs = sorted({1 + round(k * (total_frames - 1) / 8) for k in range(9)})
             dists: list[float] = []
             cam = scene.camera
             if cam is not None:
@@ -2596,11 +2640,12 @@ def _dispatch_chunks(
     args = [(script_src, ch, assets, cfg) for ch in frame_chunks]
     try:
         fn = modal.Function.from_name(APP_NAME, "render_blender_chunk")
-        return list(fn.starmap(args))
+        fn.hydrate()
     except Exception as exc:
         print(f"[blender-modal] deployed fallback ({exc}); running ephemeral app...", flush=True)
         with modal.enable_output(), app.run():
             return list(render_blender_chunk.starmap(args))
+    return list(fn.starmap(args))  # Outside the try: a failed render must surface, not be paid for twice
 
 
 def _blender_beat_sha256(
@@ -2618,9 +2663,13 @@ def _blender_beat_sha256(
         "fps": int(fps),
         "cfg": cfg,
         "assets": {k: hashlib.sha256(v).hexdigest()[:16] for k, v in sorted(assets.items())},
-        "worker_ver": "v8.0",
+        "worker_ver": "v8.5",
     }
     return hashlib.sha256(json.dumps(payload, sort_keys=True).encode("utf-8")).hexdigest()
+
+
+# Tagging a file bt709 does not convert it: without this FFmpeg encodes RGB with bt601 maths and every hue shifts
+RGB_TO_BT709 = "scale=out_color_matrix=bt709:out_range=tv"
 
 
 def _encode_png_seq_to_mp4(
@@ -2638,7 +2687,7 @@ def _encode_png_seq_to_mp4(
             "-framerate", str(int(fps)),
             "-start_number", str(max(1, int(start_number))),
             "-i", str(frames_dir / pattern),
-            "-an", "-c:v", "libx264", "-preset", "medium", "-crf", "16",
+            "-an", "-vf", RGB_TO_BT709, "-c:v", "libx264", "-preset", "medium", "-crf", "16",
             "-pix_fmt", "yuv420p", "-r", str(int(fps)), "-vsync", "cfr",
             "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709",
             "-movflags", "+faststart", str(out_mp4),
@@ -2710,6 +2759,7 @@ def render_blender_beat(
         all_frames = list(range(fs, fs + max(1, int(num_frames))))
     # Slices of one shared world must all see the full take length, or NUM_FRAMES-driven camera rigs differ per slice
     cfg["num_frames"] = max(int(total_frames or num_frames), max(all_frames))
+    cfg["fps"] = int(fps)
     out_dir = Path(out_dir)
     frames_dir = out_dir / ("draft_frames" if draft else "frames")
     frames_dir.mkdir(parents=True, exist_ok=True)
@@ -2742,6 +2792,10 @@ def render_blender_beat(
             "keyframes": kfs,
             "elapsed_s": round(time.perf_counter() - t0, 2),
         }
+
+    # Modes share `frames/`, so whatever was cached there stops being valid the moment we overwrite it
+    cache = {k: v for k, v in cache.items() if (k == "draft") != bool(draft)}
+    mf_path.write_text(json.dumps(cache, indent=2, sort_keys=True) + "\n", encoding="utf-8")
 
     cs = max(1, int(chunk_size))
     chunks = [all_frames[i : i + cs] for i in range(0, len(all_frames), cs)]

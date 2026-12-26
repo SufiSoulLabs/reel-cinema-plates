@@ -337,6 +337,13 @@ def resolve_soundstage_cues_to_beats(
     return out
 
 
+def _is_number(v: Any) -> bool:
+    try:
+        return math.isfinite(float(v))
+    except (TypeError, ValueError):
+        return False
+
+
 def validate_hero_sequence(spec: dict[str, Any], *, strict_antislop: bool = False) -> list[str]:
     """Validate a v6.4 hero_sequence.json manifest offline ($0.00) against CamPilot/FilMaster/exhibit-b/anti-slop rules."""
     from scripts.cinema_optics import EXHIBIT_B_BANNED_LIGHT_EVENTS
@@ -355,6 +362,16 @@ def validate_hero_sequence(spec: dict[str, Any], *, strict_antislop: bool = Fals
     cb = spec.get("compute_backend")
     if cb is not None and str(cb).strip().lower() not in ALLOWED_COMPUTE_BACKENDS:
         errors.append(f"Invalid compute_backend {cb!r}; allowed={sorted(ALLOWED_COMPUTE_BACKENDS)}")
+    bad_numbers = [
+        f"{where}: {f!r} must be a number, got {obj[f]!r}"
+        for where, obj in [("manifest", spec)] + [
+            (f"beats[{i}] ({b.get('key')})", b) for i, b in enumerate(spec.get("beats") or []) if isinstance(b, dict)
+        ]
+        for f in ("fps", "duration_s", "trim_start_s", "trim_end_s", "speed", "frames", "out_fps")
+        if obj.get(f) is not None and not _is_number(obj[f])
+    ]
+    if bad_numbers:
+        return errors + bad_numbers
     if spec.get("fps") is not None and int(spec["fps"]) not in (24, 30):
         errors.append(f"Invalid fps {spec['fps']!r}; allowed=[24, 30]")
     elif spec.get("fps") is not None and int(spec["fps"]) == 30 and any(
@@ -808,6 +825,14 @@ def assemble_edl(
                 or (out_bridge is not None)
                 or bool(paper_finish)
             )
+            src_rate = _probe_video_fps_and_dur(src)[0]
+            if speed_ramp == "linear" and abs(speed - 1.0) <= 1e-3 and cadence != "on_twos_15":
+                ratio = max(src_rate, float(fps)) / min(src_rate, float(fps))
+                if abs(ratio - round(ratio)) > 0.02:
+                    warnings.append(
+                        f"Beat {item.get('key') or idx!r} is {src_rate:.4g}fps in a {fps}fps timeline: frames repeat or drop "
+                        "unevenly (visible stutter); match the timeline 'fps' to it"
+                    )
             if not use_frame_engine:
                 vf_parts = [
                     f"scale={width}:{height}:force_original_aspect_ratio=increase",
@@ -896,6 +921,7 @@ def assemble_edl(
                     "ffmpeg", "-y", "-v", "error",
                     "-f", "rawvideo", "-vcodec", "rawvideo", "-pix_fmt", "rgb24",
                     "-s", f"{width}x{height}", "-r", str(fps), "-i", "-", "-an",
+                    "-vf", "scale=out_color_matrix=bt709:out_range=tv",  # Match the plain-cut beats' colours exactly
                     "-c:v", "libx264", "-preset", "fast", "-crf", "15",
                     "-pix_fmt", "yuv420p", "-r", str(fps), "-vsync", "cfr",
                     "-video_track_timescale", "30000",
@@ -1274,6 +1300,7 @@ def direct_hero_sequence(
         "palette": palette,
         "paper_finish": paper_finish,
         "compute_backend": eff_backend,
+        "single_take_override": bool(spec.get("single_take_override", False)),
         "audio_wav": str(audio_wav) if audio_wav else None,
         "audio_dir": str(out_dir / "audio") if sound_spec else None,
         "soundstage": sound_spec,
@@ -1294,6 +1321,9 @@ def direct_hero_sequence(
         palette=palette,
         backend=eff_backend,
     )
+
+    for w in asm["warnings"]:
+        print(f"[director] WARNING {w}", file=sys.stderr, flush=True)
 
     qa: dict[str, Any] | None = None
     if run_qa:
@@ -1322,6 +1352,7 @@ def main() -> int:
     ap.add_argument("manifest", type=Path, help="Path to hero_sequence.json (or edl.json with --reassemble)")
     ap.add_argument("--out-dir", type=Path, default=Path("outputs/hero"))
     ap.add_argument("--reassemble", action="store_true", help="Fast <2s Fine Cut re-assembly from an edited edl.json (auto-resyncs at_beat audio)")
+    ap.add_argument("--qa", action="store_true", help="With --reassemble: also run the tempo gate and exit non-zero on FAIL")
     ap.add_argument("--warm-cache", action="store_true")
     ap.add_argument("--backend", choices=["modal", "local", "colab"], default=None, help="Override compute backend (default: manifest compute_backend or modal)")
     args = ap.parse_args()
@@ -1340,8 +1371,17 @@ def main() -> int:
             palette=str(data.get("palette") or "graphic_twilight_vermilion"),
             backend=str(args.backend or data.get("compute_backend") or "modal"),
         )
+        if args.qa:
+            from scripts.tempo_gate import evaluate_hero_video
+
+            res["qa"] = evaluate_hero_video(
+                out_mp4, out_dir=args.out_dir / "qa", beat_boundaries_s=res["beats"],
+                require_audio=bool(res["has_audio"]), require_multibeat=not bool(data.get("single_take_override", False)),
+            )
+        for w in res["warnings"]:
+            print(f"[director] WARNING {w}", file=sys.stderr, flush=True)
         print(json.dumps(res, indent=2))
-        return 0
+        return 1 if (args.qa and res["qa"]["verdict"] == "FAIL") else 0
     res = direct_hero_sequence(args.manifest, args.out_dir, warm_cache=args.warm_cache, compute_backend=args.backend)
     print(json.dumps(res, indent=2))
     return 0 if res["status"] == "OK" else 1
