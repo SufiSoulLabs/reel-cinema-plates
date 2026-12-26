@@ -29,7 +29,34 @@
 
 ---
 
-## 2. Visual Taste DNA, 20 Pinned Anchors & The 6 Laws of Awe-Inspiring Hero Shots
+## 2. Zero-to-Cinema Rebuild Blueprint (Start Here If Rebuilding From Scratch)
+
+> **If you ever wipe this repo and rebuild from an empty folder, copy ONLY these 4 pieces and 10 rules.** They deliver 95% of our final quality on Day 1 — on a cheap 16 GB Colab T4 GPU — while skipping every dead end we hit from `v1.0` to `v8.4`.
+
+### The 4-Piece Winning Stack (Skip Everything Else)
+1. **3D Grey-Clay Director (`Blender 4.5` via `uv` Python 3.11 venv):** Render the exact camera move, scene geometry, and baked shatter/motion physics in fast 3-shade opaque grey clay (`hero` / `mid` / `bg`, Cycles OPTIX `544×960 @ 4 spp`, ~30–60s). *Why:* Real 3D parallax and physics beat 2D AI guesswork every time. *(Skip: 2.5D depth-warping, pure 2D photo-animation hero shots, raw primitive-only plastic CG beauty renders, and Blender 5.x/Python 3.12 conflicts — pin `bpy==4.5.0` inside `uv venv --python 3.11` and pass `--fast-exit` so Linux doesn't hang on exit.)*
+2. **Pixel-Locked Bookend Look Frames (`f0` + optional `f_end`):** Paint your start look frame (`f0`) strictly over `[clay_f0.png]` **alone** (never pass a second reference image alongside `clay_f0` or it pulls framing off 1:1). For long unbroken one-takes (`5–7s+`), paint a style-locked end frame over `[clay_fend.png, f0.jpg]` so palette, lighting, rain, and grain stay identical from start to finish. Stitch side-by-side against your pinned visual anchor and inspect *before* touching video GPUs.
+3. **Single-Pass 3D-to-Cinema + Native Sound Renderer (`LTX-2.5 22B Layout-to-Render` via `WanGP`):** Runs hands-off on Colab's cheapest **16 GB T4 (`--high-mem`, ~51 GB RAM)** with zero `HF_TOKEN` by streaming compressed `INT8 ConvRot` layers from system RAM (`--fp16 --profile 4 --attention sdpa`), generating **both** photoreal video AND native 48 kHz synced sound in one shot.
+   - **Short hero beat (`~3–5s`, `73–121f`):** `768×1344 @ 24fps`, ~7 min on T4.
+   - **Long unbroken one-take (`~7s`, `169f`, `0` cuts):** Enable **Phase-2 spatial tiling (`video_prompt_type: "VGI~"`, `guidance_phases: 2`) + bookend end-frame (`image_prompt_type: "TE"`)** → fits cleanly in 16 GB T4 VRAM with zero OOM (~23 min).
+   - **On `>=22 GB` L4/A100 GPUs:** Use native `ltx_pipelines` with `--chunked --chunk-pixel-frames 97 --chunk-carry-frames 25 --chunk-blend-frames 25` for 10s+ unbroken takes in ~2–3 min.
+4. **Objective Gate + Native Watch-Back (`$0` CPU):** Always run an automated check for 2D-FFT lurch/recoil, 1-frame freeze snaps, cadence ratio, and audio presence, then **visually inspect BOTH a contact sheet AND a playable `<4 MB` video+audio proxy** before shipping.
+
+### The 10 Hard-Won Rules That Prevent 95% of Failures
+1. **The Greybox Contract (Model Real Things, Never Abstract Stand-Ins):** The AI paints *literally* what your clay silhouette shows. Four bars turn into a nonsense floating cage; sculpted train seats, grab poles, and hanging straps turn into an unmistakable train cabin; 12 radial hour markers, 10:10 hands, and gears turn into a skyscraper clock face.
+2. **Clay Is 100% Opaque — Keep Windows Open Frames Before Impact:** Never place a solid grey box over glass you want to see through in clay. Build open mullions/frames so interiors stay visible, hide glass shards until the exact impact frame, and burst them radially with baked rigid bodies.
+3. **Audit 9 Milestone Clay Frames + Frame-1 Overlaps First (~60s, ~$0.02):** Check Frame-1 oriented bounding box (`OBB`) overlaps (`0` overlaps kills "popcorn" pre-impact explosions), set true canyon `ground_z` for rigid-body validation, and inspect 9 milestone clay frames before painting look frames so bullet/hero clipping and framing bugs cost seconds instead of 23 minutes.
+4. **One Continuous 3D World (Zero Stitched Disconnected Sets):** For unbroken journeys, shoot one single-pass take (`169f`) or slice sequential frame ranges (`frame_start`..`frame_end`) out of **one continuous 3D scene** and hand off raw uncompressed last frames (`chain_prev_last` + 1-frame overlap trim + `80ms` audio crossfade).
+5. **Break the Straight Axis & Give Every Shot Contrast:** Avoid static dead-center hallway push-ins; use orbits, rising cranes, banked FPV, or dynamic chase-follow around asymmetric off-center compositions with one named light source and explicit dark zones.
+6. **Front-Loaded Present-Tense Prose — Zero Buzzwords, Zero Rig Homonyms:** Write 4–8 flowing sentences naming concrete materials, light, chronological action, and synced soundscape. Never write hollow words (`"cinematic"`, `"8k"`, `"masterpiece"`) or camera-rig homonyms (`"crane"`, `"dolly"`, `"pan"`) inside video text prompts (models render literal cranes and frying pans).
+7. **Keep Native `24 fps` + Preserve 48 kHz Audio End-to-End:** Never run fractional `24→30` RIFE (causes 5-frame stutter) and never strip audio (`-an`) during FFmpeg finishing; pass `look="custom"` when your bookends already carry the exact color grade so default style suffixes don't hijack your colors.
+8. **Never Start an AI Beat on a Frozen Mid-Air Splash:** Begin beats on poised pre-impact tension or smooth continuous motion — frozen splash crowns make diffusion models hallucinate floating bubbles.
+9. **T4 Colab Operational Hygiene:** Always pass `--attention sdpa` (Triton SageAttention crashes on T4 `sm_75`), never `--quantize-transformer`, upload files directly to `/content/` (not missing subdirectories → HTTP 500), and monitor >10-minute renders via lightweight status/file checks in `<8 min` chunks if your local shell caps commands at 10 minutes.
+10. **Zero-Burn Shutdown & Commercial-Clean Lock From Day 1:** Immediately stop cloud GPUs after downloading the MP4 and verify `Usage rate: 0.00/hr` / `Active assignments: 0`. Track every weight/library in `license_manifest.json` (`Apache-2.0`/`MIT`/`BSD`/`CC0` core; isolate community-licensed weights; block territory-restricted models).
+
+---
+
+## 3. Visual Taste DNA, 20 Pinned Anchors & The 6 Laws of Awe-Inspiring Hero Shots
 
 - **Mandatory Step 0 — Anti-Amnesia Anchor Check:** Never guess aesthetics from memory after compaction. Always open [`references/taste_anchors/`](references/taste_anchors/) via `view_file` before designing, and mechanically stitch every Stage 0 still beside its target painting via `cinema_optics.make_reference_comparison_strip()`.
 - **20 Locked User-Approved Visual Anchors (`references/taste_anchors/*.jpg`):** `graphic_twilight_vermilion`, `risograph_overprint`, `shin_hanga_indigo_lantern`, `eyvind_earle_terracotta`, `wong_kar_wai_rain`, `bioluminescent_abyss`, `sumie_ink_mist`, `stained_glass_jewel`, `monument_valley_escher`, `aerochrome_crimson`, `cloisonne_enamel`, `architectural_papercut`, `wet_cyanotype`, `dichroic_glass`, `persian_muqarnas_tilework`, `backlit_alabaster`, `tiffany_artnouveau_glass`, `andalusian_lattice_pool`, `celadon_porcelain_mist`, and `murano_glass_caustics`.
@@ -48,7 +75,7 @@
 
 ---
 
-## 3. Mandatory Quality Gates & Directing Workflow
+## 4. Mandatory Quality Gates & Directing Workflow
 
 1. **Stage 0 — Dramaturgy, Storyboard Sheet, 3D Clay/Physics Gate & Pixel-Aligned Keyframe (`~70%` Cheap Iteration):**
    - **Follow [`references/directing_playbook.md`](references/directing_playbook.md)** before opening Blender or painting keyframes: define the 5-element scene formula, give every beat a job (`beat_job`) + 3 concrete physical details + consistent `screen_dir` eye-trace, separate Peak from Final Image, and sketch a compact storyboard sheet first.
@@ -69,7 +96,7 @@
 
 ---
 
-## 4. Anti-AI-Slop Constitution (The 7 Practitioner Rules)
+## 5. Anti-AI-Slop Constitution (The 7 Practitioner Rules)
 
 > **Root Truth:** *"AI slop is not a model problem — it is what happens when you leave gaps in a brief and let the model fill every unspecified decision with its statistical training average (dead-center symmetry, ring-light evenness, spotless plastic surfaces, floating spectacle, and generic buzzwords)."*
 
@@ -83,13 +110,13 @@
 
 ---
 
-## 5. Engine Selection, Frame Cadence, Host-Agnostic Compute & 48 kHz Soundstage
+## 6. Engine Selection, Frame Cadence, Host-Agnostic Compute & 48 kHz Soundstage
 
-### Picking the Right Engine per Beat (`v8.1`)
+### Picking the Right Engine per Beat (`v8.1`–`v8.4`)
 | Beat Need | Best Engine | Why (Earned Rule) |
 | :--- | :--- | :--- |
-| **Primary 3D-Directed Cinema — Hands-Off Colab `T4 --high-mem` (Proven `~7m/beat`, Zero `HF_TOKEN`)** | **`ltx25_layout` → auto `WanGP` `INT8 ConvRot`** (`768×1344 @ 24fps`, `--fp16 --profile 4 --attention sdpa`, `WGPKernels`) | Live-proven on Murano (`7m 05s`) & Tiffany Conservatory (`7m 11s`) on 16 GB Turing T4 (`~0.36–0.47 CU`, zero A100 503 blocker, zero color shift, native synced audio!). **Always use `--attention sdpa`** (Sage Triton 3.6 fails on `sm_75`), omit `--quantize-transformer`, and split install+weight-cache vs render across 10-min CLI windows. |
-| **Primary 3D-Directed Cinema — Colab `A100` / `L4` Native (`<$10M/yr` Community License)** | **`ltx25_layout` → native `ltx_pipelines.ic_lora`** (`1088×1920 @ 24fps`, `8 + 3` steps, `--offload disk` `<72 GB` RAM, `--tile` `<28 GB` VRAM) | Native BF16/FP8 `LTX-2.5 22B IC-LoRA Layout-To-Render` when A100/L4 is available (`~2 min/beat`, requires free `HF_TOKEN`). |
+| **Primary 3D-Directed Cinema — Hands-Off Colab `T4 --high-mem` (`~7m` short / `~23m` 169f one-take, Zero `HF_TOKEN`)** | **`ltx25_layout` → auto `WanGP` `INT8 ConvRot`** (`768×1344 @ 24fps`, `--fp16 --profile 4 --attention sdpa`, `WGPKernels`; auto `VGI~` tiled Phase-2 + `TE` bookends for `>=145f`) | Live-proven on Murano (`7m 05s`), Tiffany Conservatory (`7m 11s`), Celadon Orbit, and 169f unbroken Mile-Long Bullet (`~23m`) on 16 GB Turing T4 (zero A100 503 blocker, zero color shift, native synced audio!). **Always use `--attention sdpa`** (Sage Triton 3.6 fails on `sm_75`), omit `--quantize-transformer`, and monitor `>10 min` runs in `<8 min` chunks. |
+| **Primary 3D-Directed Cinema — Colab `A100` / `L4` Native (`<$10M/yr` Community License)** | **`ltx25_layout` → native `ltx_pipelines.ic_lora`** (`1088×1920 @ 24fps`, `8 + 3` steps, `--offload disk` `<72 GB` RAM, `--tile` `<28 GB` VRAM, `--chunked` 25f latent carry for long one-takes) | Native BF16/FP8 `LTX-2.5 22B IC-LoRA Layout-To-Render` when A100/L4 is available (`~2 min/beat`, requires free `HF_TOKEN`). |
 | **Primary 3D-Directed Cinema (100% Unrestricted `Apache-2.0`, Zero Tokens)** | **`vace_depth_style`** (`lora_preset="base_hq"`, 20-step `CFG=5.0`, auto-calibrated Blender `depth_canny` + 1–3 pixel-aligned keyframes → `Wan2.1-VACE-14B` on `>=22 GB` L4/A100) | Fixes both historical bugs: `blender_worker.py` auto-calibrates Mist depth to actual camera-to-scene distances, and `base_hq` eliminates 6-step CFG=1 warble. *(Avoid `VACE-1.3B` on delicate glass — use `WanGP` `LTX-2.5` on T4 instead!)* |
 | **3D-Directed Organic Hero Motion (`Apache-2.0`, 0 GB Extra Weights)** | **`i2v_ttm`** (`Blender ttm_guide` → `Wan2.2-I2V-A14B` on A100 High-RAM) or **`i2v_ti2v_5b` + `ttm_guide`** (on L4) | Feed real 3D Blender guides starting smoothly from rest (`ease-in` from `v=0`); step-proportional dual-clock indices + soft `f0→f1` handoff prevent opening snaps; `M_0 ∪ M_t` union prevents silhouette ghosting. |
 | **Pure 3D Optical / Museum Showcase (`CC0-1.0` Only)** | **`blender_native`** (Blender 4.5 Cycles OPTIX — ONLY with real CC0 Poly Haven / Smithsonian `.glb`/`.gltf` scans + AmbientCG 4K PBRs + Poly Haven HDRI) | Real optical refraction, caustics, and rock-solid 360° silhouettes with zero AI morphing. **Never ship raw primitive-only Python shapes as final beauty** (checked by `check_blender_primitive_slop()`). |
@@ -101,10 +128,11 @@
 
 ---
 
-## 6. The Graveyard — Traps & Low-ROI Ideas We Killed
+## 7. The Graveyard — Traps & Low-ROI Ideas We Killed
 
 | Killed / Rejected Item | Version Retired | Why It Failed / Was Cut |
 | :--- | :---: | :--- |
+| **Abstract Placeholder Obstacles & Opaque Solid Window Slabs in Clay + Disconnected Multi-Scene Cuts** | `v8.4` | Proven on *Mile-Long Bullet* Pass 2 & Pass 3: stitching 3 separate 3D files caused jarring teleport jumps, while simplified 4-bar frames & flat `#` walls rendered literally as a weird floating cage and nonsense wall because LTX-2.5 obeys clay silhouettes verbatim. Replaced by single-pass `169f` one-takes (`VGI~` + `TE`), open see-through window frames in clay, and real sculpted architectural/prop silhouettes (e.g., commuter train seats/straps + 12-tick skyscraper clock face). |
 | **Raw Primitive-Only Python Blender Scenes Shipped as Final Beauty** | `v8.0` | Proven on *Murano Bullet-Time 360°* v1: real 300° bullet-time/FPV/Vertigo physics, but hand-coded Python cubes/sine ribbons looked like cheap hollow plastic CG. Now used strictly as `clay_layout` / auto-calibrated `depth_canny` directors feeding `ltx25_layout` or `vace_depth_style` `base_hq` (flagged by `check_blender_primitive_slop()`). |
 | **Pure 2D AI Photo-Animation Hero Shots (Zero 3D Rig / Zero Real Physics)** | `v7.2` | Proven on *Opalescent Orchid Drop* & *Crimson Forest Skiff*: routing 100% of beats into flat image-to-video AI produced gentle static photo-wiggles with unnatural 2D object physics and zero bullet-time / 360° / fly-through spectacle. Hard-blocked by `validate_hero_sequence()`'s True-3D Spectacle Hard Gate. |
 | **Starved `TI2V-5B` (`480p / 18st`), High-Noise LoRA `1.25`, & Fractional `24→30` RIFE** | `v7.1` | Proven on *Opalescent Orchid Drop* & *Glass Lantern v2*: starved 5B + zero tail margin caused a `76×` delayed recoil snap; High-Noise LoRA `>=1.0` amplifies Wan 2.2 snap-back; fractional `24→30` RIFE caused `6` ripple freeze-snaps and `5.98×` 6 Hz chug. Replaced by `i2v_a14b` (`hi_w=0.75`, `Euler`), `704×1280 / 32st` 24p bypass, symmetric `2×` RIFE, `+0.60s` tail buffer, and `tempo_gate.py` jerk/freeze/cadence gates. |
@@ -118,11 +146,12 @@
 
 ---
 
-## 7. Evolution Ledger (Historical Reference)
+## 8. Evolution Ledger (Historical Reference)
 
 | Version | Commit | High-ROI Milestone |
 | :---: | :---: | :--- |
-| `v8.3` | *current* | **Universal Directing, Planning & 3D Physics Shooting Upgrade:** Added [`references/directing_playbook.md`](references/directing_playbook.md) covering 5-element dramaturgy, 3-jobs/3-details beat cards, Walter Murch eye-trace & screen-direction continuity, storyboard-first density, Peak vs. Final Image, LTX-2.5 6-part front-loaded prose, practical night lighting, and headless `bpy` 4.5 pitfalls; added 6th `chase_follow` camera rig (`rig_chase_follow`), exact 15-axis SAT OBB overlap detector (`check_obb_overlaps` / `check_scene_obb_overlaps`), rigid-body "natural, not popcorn" verifier (`validate_rigidbody_trajectory` / `validate_baked_rigidbodies`), and 3D Doppler/closest-approach audio-sync telemetry (`compute_motion_telemetry` / `export_motion_telemetry`) in `blender_worker.py`; added optional `beat_job` & `screen_dir` schema validation, homonym rig-word prompt linting, lazy-phrase linting, and 180° screen-direction flip checks in `hero_director.py`. |
+| `v8.4` | `1e34569` / `896cd71` | **True Unbroken One-Takes (`169f`, `0` Cuts on 16 GB T4) & Zero-to-Cinema Rebuild Blueprint:** Added `frame_start`/`frame_end` clay slicing (`blender_worker.py`), bookend `end_frame` (`TE`) + auto Phase-2 spatial tiling (`VGI~` on `<22 GB` T4) + native `--chunked` 25f latent carry (`>=22 GB`) + raw uncompressed `chain_prev_last` handoff (`cinema_worker.py`), `"seamless_chain"` 1-frame overlap + `80ms` audio crossfade (`hero_director.py`), automated `make_seam_audit_strip()` (`tempo_gate.py`), locked `floor_v84_one_take_bullet_sheet.jpg` (`Twilight_NeoNoir_MileLong_Bullet_v3.mp4`), and added the Section 2 Zero-to-Cinema Rebuild Blueprint. |
+| `v8.3` | `d19f20c` | **Universal Directing, Planning & 3D Physics Shooting Upgrade:** Added [`references/directing_playbook.md`](references/directing_playbook.md) covering 5-element dramaturgy, 3-jobs/3-details beat cards, Walter Murch eye-trace & screen-direction continuity, storyboard-first density, Peak vs. Final Image, LTX-2.5 6-part front-loaded prose, practical night lighting, and headless `bpy` 4.5 pitfalls; added 6th `chase_follow` camera rig (`rig_chase_follow`), exact 15-axis SAT OBB overlap detector (`check_obb_overlaps` / `check_scene_obb_overlaps`), rigid-body "natural, not popcorn" verifier (`validate_rigidbody_trajectory` / `validate_baked_rigidbodies`), and 3D Doppler/closest-approach audio-sync telemetry (`compute_motion_telemetry` / `export_motion_telemetry`) in `blender_worker.py`; added optional `beat_job` & `screen_dir` schema validation, homonym rig-word prompt linting, lazy-phrase linting, and 180° screen-direction flip checks in `hero_director.py`. |
 | `v8.2` | `17957f9` | **Late-2026 Highest-ROI Best Practices + Locked Celadon Floor + Ponytail Audit:** Preserved `LTX-2.5` native 48 kHz synced audio through both `cinema_worker.py` Step 3 FFmpeg and `hero_director.py` `assemble_edl()` (+ optional `audio_guide` / `guidance_phases` in `build_wangp_ltx25_job()`); fixed `resolve_style_suffix()` so `ltx25_layout` never gets hijacked by default Prussian-slate gouache suffixes; added 4-tier neutral figure-ground clay shading (`tag_clay_role`) in `blender_worker.py`, LTX-2.5 prose/soundscape checks in `lint_antislop_prompts()`, all-black `NaN` guard in `tempo_gate.py`, `/dev/shm` temp WAV cleanup in `soundstage.py`, concat quote escaping, locked `references/floor_v82_celadon_orbit_sheet.jpg`, and synced `README.md`. |
 | `v8.1` | `8adc0c6` | **Hands-Off Colab T4 `WanGP` `LTX-2.5 22B` + Arc-Length Centripetal FPV Spline:** Wired automatic `WanGP` `INT8 ConvRot` routing (`build_wangp_ltx25_job()` / `build_wangp_ltx25_cmd()`, `--fp16 --profile 4 --attention sdpa`, zero `HF_TOKEN`) into `cinema_worker.py` for `<22 GB` T4 GPUs plus `--offload disk`/`--tile` RAM/VRAM guards on native `ltx_pipelines`; upgraded `fpv_spline` in `blender_worker.py` to centripetal Catmull-Rom + constant-speed arc-length sampling + 5-tap smoothed banking roll + optional `focus_target`; registered `deepbeepmeep/WanGP` & `MiniMax-H3` exclusion in `license_manifest.json`; proved live on Murano (`7m 05s`) & Tiffany Conservatory (`7m 11s`) on Colab `T4 --high-mem`. |
 | `v8.0` | `9a226fe` | **\$0 3D-Directed Cinema ("Blender Directs → Pixel-Aligned Keyframes → V2V Paints"):** Added fast AO `clay_layout` mode with auto `f0/fmid/fend` keyframe PNG export + fixed auto-calibrated Mist depth (`compute_mist_range_from_distances()`) in `blender_worker.py`; added un-distilled `base_hq` (`20st CFG=5.0`) to `Apache-2.0` `vace_depth_style` and wired optional `ltx25_layout` (`LTX-2.5 22B IC-LoRA Layout-To-Render`, `<$10M/yr` commercial) in `cinema_worker.py` & `hero_director.py`; added `check_blender_primitive_slop()` lint + `ref_images` resolution + two-phase CUDA UMT5 loader. |
