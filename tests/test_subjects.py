@@ -86,3 +86,12 @@ def test_look_job_keeps_the_layout_first_and_refuses_missing_images(tmp_path):
     assert [Path(r).name for r in job["image_refs"]] == ["clay.png", "clock.png"] and job["prompt"] == brief["prompt"]
     with pytest.raises(FileNotFoundError):
         build_look_job({**brief, "refs": ["gone.png"]}, tmp_path)
+
+
+@pytest.mark.parametrize("text", ["A rope of water circles her.", "Bullets thinner than a pencil."])
+def test_comparisons_are_flagged_because_they_get_painted(text):
+    assert find_set_words(text)
+
+
+def test_plain_size_and_material_words_are_not_flagged():
+    assert find_set_words("Clear water flows round her. Small copper bullets, a larger crowd than before, a stone wall.") == []

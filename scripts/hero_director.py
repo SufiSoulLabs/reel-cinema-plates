@@ -119,11 +119,13 @@ LTX_AUDIO_CUES = (
 SET_WORDS = (
     "black flags?", "negative fill", "softbox(?:es)?", "window light", "gobos?", "scrims?", "reflectors?", "beauty dish",
     "hang(?:s|ing)? (?:weightless|in the air|in mid-?air)", "key light", "practicals?", "light stands?", "backdrop",
+    # comparisons: "a rope of water" gave real rope, "thinner than a pencil" gave pencils
+    r"(?:thinner|thicker|smaller|bigger|larger|shorter|longer) than an? \w+", r"(?:rope|blanket|carpet|wall|necklace|crown) of \w+",
 )
 
 
 def find_set_words(text: str) -> list[str]:
-    """Crew terms in a prompt that a model may paint as real objects in the frame."""
+    """Crew terms and comparisons in a prompt that a model may paint as real objects in the frame."""
     return [m.group(0) for w in SET_WORDS if (m := re.search(rf"\b{w}\b", text.lower()))]
 
 

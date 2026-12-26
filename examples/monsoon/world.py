@@ -77,13 +77,8 @@ for i in range(1, n + 1):
     if lastq and q.dot(lastq) < 0: q.negate()
     lastq = q; cam.location = p; cam.rotation_quaternion = q; cam.data.dof.focus_distance = max(.6, (Vector((0, 0, 1)) - p).length - .1); keyf(cam, "location", "rotation_quaternion", f=i); cam.data.dof.keyframe_insert("focus_distance", frame=i)
 
-# --- bullets at life size, about 3.4 cm by 1 cm. Bigger ones were noticed at once. First flight skims over the spin; second dives into the water ring ---
-bm = lathe("Bullet", [(.001, .040), (.007, .034), (.0125, .024), (.0165, .009), (.0175, 0), (.0175, -.022), (.016, -.024), (.016, -.027), (.0175, -.029), (.0175, -.035), (.015, -.037)]); bm.transform(Matrix.Diagonal((.45, .29, .29, 1))); bm.materials.append(mat("Brass", (.95, .55, .16), .16, Metallic=1.))
-def torus(b):
-    V = [[b.verts.new((.055 * math.sin(q), (1 + .055 * math.cos(q)) * math.cos(a), (1 + .055 * math.cos(q)) * math.sin(a))) for q in [math.pi * j / 3 for j in range(6)]] for a in [2 * math.pi * i / 36 for i in range(36)]]
-    for i in range(36):
-        for j in range(6): b.faces.new((V[i][j], V[(i + 1) % 36][j], V[(i + 1) % 36][(j + 1) % 6], V[i][(j + 1) % 6]))
-rm = bm_mesh("Ripple", torus); rm.materials.append(water)
+# --- bullets, slim and about 4 cm long. Bigger was noticed at once; under about 12 pixels the painter cannot see them. First flight skims over the spin; second dives into the water ring ---
+bm = lathe("Bullet", [(.001, .040), (.007, .034), (.0125, .024), (.0165, .009), (.0175, 0), (.0175, -.022), (.016, -.024), (.016, -.027), (.0175, -.029), (.0175, -.035), (.015, -.037)]); bm.transform(Matrix.Diagonal((.53, .39, .39, 1))); bm.materials.append(mat("Brass", (.95, .55, .16), .16, Metallic=1.))
 RUN = [0.]
 for i in range(1, n + 1): RUN.append(RUN[-1] + ramp(i, [(1, .06), (22, .07), (56, .017), (176, .017), (206, .20), (240, .3)]))
 near = lambda p, i: (p - cams[i - 1]).length
@@ -95,9 +90,18 @@ for b, (x, z, y1) in enumerate(FIRST):
 big = add("NearMiss", bm, "hero"); big.scale = (1.3,) * 3   # opens the film: one round tears past the lens and the dancer's ear
 for i in range(1, n + 1):
     u = (i - 6) / 30; p = Vector((1.24, -3.5, 1.16)).lerp(Vector((.30, 0, 1.56)), u); big.location = p; big.rotation_euler = (i * .55, 0, math.pi / 2 + .262); big.hide_render = i > 100; keyf(big, "location", "rotation_euler", "hide_render", f=i)
-for r in range(7):
-    q = add(f"Wake{r}", rm, "mid"); u = .12 + r * .13; q.location = Vector((1.24, -3.5, 1.16)).lerp(Vector((.30, 0, 1.56)), u); q.rotation_euler = (0, 0, math.pi / 2 + .262); born = 6 + 30 * u + 3
-    for i in range(1, 100, 2): g = i - born; s = (.05 + .13 * (1 - math.exp(-g / 7))) * (1 - sm((g - 8) / 16)) if g > 0 else 0.; q.scale = (s, s, s); keyf(q, "scale", f=i)
+def trail(name, at, back, hide, m=16):   # raindrops strung out behind a bullet, finer with distance. Never rings: they read as hoops
+    for k in range(m):
+        q = add(f"{name}{k}", dm, "mid"); u = (k + 1) / m; s0 = .0052 * (1 - .75 * u) * rnd.uniform(.7, 1.3); w = Vector((rnd.uniform(-1, 1), rnd.uniform(-1, 1), rnd.uniform(-1, 1))) * .012 * u
+        for i in range(1, n + 1, 2): q.location = at(i) + back * (.028 + .30 * u ** 1.3) + w; q.scale = (s0,) * 3; q.hide_render = hide(i); keyf(q, "location", "scale", "hide_render", f=i)
+dm = bm_mesh("Drop", lambda b: bmesh.ops.create_icosphere(b, subdivisions=2, radius=1)); dm.materials.append(water)
+path = lambda i: Vector((1.24, -3.5, 1.16)).lerp(Vector((.30, 0, 1.56)), (i - 6) / 30)
+trail("NearTrail", path, (path(1) - path(2)).normalized(), lambda i: i > 100)
+# slow time explains them: the camera glides past three life-size rounds, close enough to see each one turn
+for b, (f0, side, up, dist) in enumerate(((88, -.02, .045, .36), (118, .10, .05, .75), (150, .04, .10, .80))):
+    c, t = cam_state(f0); v = (t - c).normalized(); r_ = v.cross(Vector((0, 0, 1))).normalized(); p0 = c + v * dist + r_ * side + Vector((0, 0, up)); o = add(f"Drift{b}", bm, "hero"); o.scale = (.85, .74, .74); at = lambda i, p0=p0, f0=f0: p0 + Vector((0, RUN[i] - RUN[f0], 0)); hid = lambda i, at=at: abs(at(i).y) > 6 or near(at(i), i) < .22 or i < 52 or i > 200
+    for i in range(1, n + 1): o.location = at(i); o.rotation_euler = (RUN[i] * 9, 0, math.pi / 2); o.hide_render = hid(i); keyf(o, "location", "rotation_euler", "hide_render", f=i)
+    trail(f"DriftTrail{b}_", at, Vector((0, -1, 0)), hid)
 SEC = []
 while len(SEC) < 46:
     a = 2 * math.pi * (len(SEC) + rnd.uniform(-.45, .45)) / 46; SEC.append((a, rnd.uniform(-.014, .014), (rnd.uniform(279, 288) if math.cos(a + math.pi / 2) > .8 else rnd.uniform(258, 284)), rnd.uniform(-1, 1), rnd.random()))
@@ -105,14 +109,12 @@ def fall(z, t):
     t0 = math.sqrt(2 * (z - .02) / 9.8); return z - 4.9 * t * t if t < t0 else .02
 for b, (a, dz, stop, tw, d) in enumerate(SEC):
     # nose in the water, each a few degrees off
-    o = add(f"Dive{b}", bm, "hero"); q = add(f"Ripple{b}", rm, "hero"); u = Vector((math.cos(a), math.sin(a), 0)); rel = 324 + 7 * d; q.rotation_euler = (0, 0, a)
+    o = add(f"Dive{b}", bm, "hero"); u = Vector((math.cos(a), math.sin(a), 0)); rel = 324 + 7 * d;
     for i in range(1, n + 1):
         t = scene(i) * 6; r0 = 1.16 - dent(a, i) + .035 * math.sin(3 * a + t) + .02 * math.sin(7 * a - 1.7 * t); z0 = 1.06 + .05 * math.sin(2 * a + .8 * t) + .018 * math.sin(5 * a - 2 * t) + dz; back = 8. * max(0., (stop - i) / 42) ** 2.3; tt = max(0., (i - rel) / 24); p = u * (r0 + float(swell(a, t)) + .007 + back); p.z = fall(z0, tt) if tt else z0
         o.location = p; o.rotation_euler = (back * 6, tt * 3 * tw + .16 * tw, a + math.pi + .22 * math.sin(9 * d)); o.hide_render = back > 9 or i < 214 or near(p, i) < .6; keyf(o, "location", "rotation_euler", "hide_render", f=i)   # a wide lens balloons anything closer
-        if i % 2: g = i - stop + 8; s = (.014 + .034 * (1 - math.exp(-g / 9))) * (1 - sm((g - 16) / 22)) if g > 0 else 0.; q.location = (u.x * (r0 + .07), u.y * (r0 + .07), z0); q.scale = (s, s, s); keyf(q, "location", "scale", f=i)
 
 # --- rain hangs, is swept into the ring, and falls again when the ring lets go ---
-dm = bm_mesh("Drop", lambda b: bmesh.ops.create_icosphere(b, subdivisions=2, radius=1)); dm.materials.append(water)
 for b in range(620):
     a = rnd.uniform(0, 2 * math.pi); h = .35 + 4.4 * rnd.random() ** .8; z = rnd.uniform(0, 3.4); s = rnd.uniform(.005, .0105); pull = h < 2.0
     if not pull and min((Vector((h * math.cos(a), h * math.sin(a))) - c.xy).length for c in cams[::9]) < .4: continue

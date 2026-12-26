@@ -15,7 +15,7 @@ Grey 3D layout in Blender → painted look frames → video model follows the la
 - It paints **film-crew words as objects:** "black flags", "window light", "hangs", "crane", "dolly". Describe what the eye sees.
 - A mannequin pose stays one. Give the grey figure weight on one leg, uneven arms, soft hands and flowing cloth before painting.
 - Build small props near life size, pointing where they travel and touching what stops them. Oversized or badly placed ones are noticed first.
-- It paints **comparisons** literally: "a rope of water" became real rope. Name the material itself.
+- It paints **comparisons** literally: "a rope of water" became real rope, "thinner than a pencil" became pencils. Name the material itself.
 - Never enlarge a small prop so a still can explain it. Slow motion explains it: give it one unhurried moment the eye can follow.
 - Naming something the layout already shows can **double it** (two moons).
 - It may **reassemble** things shown apart. Say how many parts there are, where, and that they are separate.
