@@ -40,15 +40,15 @@ def pitch(trench=False):        # beaten earth, with a furrow torn by the ball
     grid("Pitch", ground, 400, 260, "mid")
 
 
-def village(sign):              # tiled houses on terraces, then mountains
+def village(sign, shift=0):              # tiled houses on terraces, then mountains
     for k in range(16):
-        x, y = -26 + k * 3.5 + rnd.uniform(-0.5, 0.5), sign * (19 + rnd.uniform(0, 3))
+        x, y = shift - 26 + k * 3.5 + rnd.uniform(-0.5, 0.5), sign * (19 + rnd.uniform(0, 3))
         h, w = rnd.uniform(2.4, 4.2), rnd.uniform(3.0, 4.2)
         box(x, y, h / 2, w, 3, h, "bg")
         mesh("Roof", [(x + a * w * 0.62, y + b * 2.1, h + (0.0 if b else 1.2)) for b in (-1, 0, 1) for a in (-1, 1)], [[0, 1, 3, 2], [2, 3, 5, 4]], "bg").modifiers.new("T", "SOLIDIFY").thickness = 0.14
     def ridge(u, v):
         x, d = 260 * (u - 0.5), 45 + 90 * v
-        return x, sign * d, max(0.0, 44 * v ** 0.8 * (0.55 + 0.9 * abs(noise.noise(Vector((x * 0.022, v * 2.2, 4))))) + 5 * noise.noise(Vector((x * 0.12, v * 9, 1))))
+        return x + 2 * shift, sign * d, max(0.0, 44 * v ** 0.8 * (0.55 + 0.9 * abs(noise.noise(Vector((x * 0.022, v * 2.2, 4))))) + 5 * noise.noise(Vector((x * 0.12, v * 9, 1))))
     grid("Mountains", ridge, 160, 50, "bg")
 
 
@@ -67,10 +67,11 @@ base = dict(pit=0, yaw=0, roll=0, sp=0, tw=0, hp=0, el=A(.4, 1, 0), er=A(-.4, 1,
 if MOMENT == "strike":
     pitch()
     village(1)
-    R, P, top = dress(F, {**base, "pel": A(0, 0, 1.42), "pit": 38, "roll": 14, "yaw": 8, "sp": -7, "tw": -12, "hp": -34, "hl": A(.72, .30, 1.95), "hr": A(-.62, .52, 1.42), "al": A(1, .1, .6), "ar": A(-1, .4, -.3),
-                       "fr": A(-.10, -.86, 1.66, 0, 42), "fl": A(.20, .10, .86, 10, -46), "kr": A(-.2, -.3, 1), "kl": A(.5, -1, .5), "cl": 8, "cr": 12})
-    go = A(0.05, -1, .42) / np.linalg.norm(A(0.05, -1, .42))
-    ball(0.45 * P["foot_r"] + 0.55 * P["ball_r"] + go * 0.088, go, 0.55)       # touching: pressed flat against the instep
+    village(1, -44)
+    R, P, top = dress(F, {**base, "pel": A(0, 0, 1.42), "pit": 38, "roll": 14, "yaw": 20, "sp": -7, "tw": -12, "hp": -34, "hl": A(.72, .30, 1.95), "hr": A(-.62, .52, 1.42), "al": A(1, .1, .6), "ar": A(-1, .4, -.3),
+                       "fr": A(-.10, -.86, 1.62, 14, -72), "fl": A(.26, .42, 1.02, 6, 62), "kr": A(-.2, -.3, 1), "kl": A(.5, -1, .5), "cl": 8, "cr": 12})
+    go = A(0.0, -1, .26) / np.linalg.norm(A(0.0, -1, .26))                      # a thrust kick: foot square to the shin, sole flat on the ball
+    ball(0.80 * P["foot_r"] + 0.20 * P["ball_r"] + go * 0.150, go, 0.50)
     S0, C0 = R["pelvis"], P["pelvis"]
     def apron(u, v):            # a long cook's apron streaming back between the legs
         x = (u - 0.5) * (0.34 + 0.22 * v)
@@ -79,7 +80,7 @@ if MOMENT == "strike":
     for k in range(230):        # the pitch jumps: dust and clods in a low, uneven crown
         a, r = rnd.uniform(0, 6.283), 0.5 + 3.6 * rnd.random() ** 0.7
         clod((r * math.cos(a), r * math.sin(a), 0.05 + rnd.random() ** 2.2 * (1.1 - 0.16 * r)), rnd.uniform(0.008, 0.045) * (1.5 if rnd.random() < 0.08 else 1), rnd)
-    shoot((1.30, -2.75, 0.40), (0.0, -0.25, 1.50), 27)
+    shoot((2.35, -2.25, 0.42), (0.0, -0.36, 1.46), 28)      # from his side, so foot, ball and face all read
 else:
     pitch(trench=True)
     village(1)

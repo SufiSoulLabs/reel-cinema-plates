@@ -14,6 +14,7 @@ Grey 3D layout in Blender → painted look frames → video model follows the la
 - It copies the **face and body** of the model. A bland model gives a bland face whatever the prompt says.
 - It paints **film-crew words as objects:** "black flags", "window light", "hangs", "crane", "dolly". Describe what the eye sees.
 - A mannequin pose stays one. Give the grey figure weight on one leg, uneven arms, soft hands and flowing cloth before painting.
+- Crop in on hands and feet in the grey model before painting, and film contact from the side where it shows.
 - Build small props near life size, pointing where they travel and touching what stops them. Oversized or badly placed ones are noticed first.
 - It paints **comparisons** literally: "a rope of water" became real rope, "thinner than a pencil" became pencils. Name the material itself.
 - Never enlarge a small prop so a still can explain it. Slow motion explains it: give it one unhurried moment the eye can follow.
