@@ -1,7 +1,8 @@
 """Four unlike hero subjects as grey layouts, one still each. Pick one with SHOT=product, creature, vehicle or place."""
 import bpy, math, os, random
 from mathutils import Vector, noise
-tag=RCP_BLENDER["tag_clay_role"]; SHOT=os.environ["SHOT"]; R=random.Random(4)
+import scripts.stage_kit as stage
+tag=stage.tag=RCP_BLENDER["tag_clay_role"]; SHOT=os.environ["SHOT"]; R=random.Random(4)
 def obj(role,smooth=True):
     o=bpy.context.object
     if smooth and o.type=="MESH":
@@ -77,8 +78,11 @@ elif SHOT=="vehicle":    # a rally buggy in mid-air off a dune
             bpy.ops.mesh.primitive_torus_add(major_radius=.4,minor_radius=.19,location=(sx*1.08,y,.12),rotation=(0,math.pi/2,0)); part(obj("mid")); bpy.ops.mesh.primitive_cylinder_add(radius=.28,depth=.26,location=(sx*1.08,y,.12),rotation=(0,math.pi/2,0)); part(obj("hero"))
             bpy.ops.mesh.primitive_cylinder_add(radius=.05,depth=.9,location=(sx*.75,y,.35),rotation=(0,math.radians(60*sx),0)); part(obj("mid"))
         bpy.ops.mesh.primitive_uv_sphere_add(radius=.17,location=(sx*.5,-2.05,.72)); part(obj("mid"))
-    for k in range(150):     # sand thrown up behind the wheels
-        t=R.random(); bpy.ops.mesh.primitive_ico_sphere_add(subdivisions=1,radius=R.uniform(.03,.14)*(1+t),location=(R.choice((-1,1))*(1+R.uniform(-.5,.7)*t*2),.6+4.6*t+R.uniform(-.4,.4),3.9-2.2*t+R.uniform(-.5,1.6)*t)); obj("mid")
+    def sand():              # two plumes off the back wheels: thick where they start, thin and wide where they end
+        for k in range(7000):
+            t=R.random()**1.6; w=.12+.9*t; side=R.choice((-1,1)); up=R.gauss(0,.12+.55*t)
+            yield (side*(1.05+.5*t)+R.gauss(0,w*.5), .5+4.6*t+R.gauss(0,.25), 4.0-2.2*t+1.3*t*(1-t)+up), R.uniform(.006,.022)*(2.2 if R.random()<.04 else 1), (side*.2,1,.5-t), R.choice((1,1,1.3,2.5))
+    stage.spray("Sand",sand(),"mid",tint=(.80,.62,.40))
     shoot((3.9,-8.2,1.5),(0,-.4,4.1),26)
 else:                    # floating islands with falling water, no subject but the place
     ground(lambda x,y:-26+3*noise.noise(Vector((x*.03,y*.03,1))),500,60,cy=120)

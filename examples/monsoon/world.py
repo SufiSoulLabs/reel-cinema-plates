@@ -66,8 +66,8 @@ add("Wires", boxes("Wires", wire), "bg", mats["Hair"])
 # --- one unbroken move round the dancer, turning the same way as the spin ---
 def cam_state(f):
     L, e = 330, 46; g = min(L, max(0, f - 12)); v = 1 / (L - e); u = v * g * g / (2 * e) if g < e else 1 - v * (L - g) ** 2 / (2 * e) if g > L - e else v * (g - e / 2); a = math.radians(-62 + 345 * u)
-    r = ramp(f, [(1, 2.75), (70, 2.6), (120, 2.35), (180, 2.45), (240, 2.9), (284, 1.78), (320, 1.62), (361, 1.12)]); z = ramp(f, [(1, 1.25), (80, .50), (150, .62), (225, 1.40), (286, 1.24), (320, 1.28), (361, 1.52)])
-    tz = ramp(f, [(1, 1.18), (80, .72), (170, .74), (230, 1.05), (286, 1.20), (320, 1.20), (361, 1.50)]); off = ramp(f, [(1, .28), (90, .10), (200, .14), (240, .20), (286, .42), (322, .40), (361, .08)])
+    r = ramp(f, [(1, 2.75), (70, 2.6), (120, 2.35), (180, 2.45), (240, 2.9), (284, 1.86), (320, 1.74), (352, .86), (361, .80)]); z = ramp(f, [(1, 1.25), (80, .50), (150, .62), (225, 1.40), (286, 1.24), (320, 1.28), (352, 1.58), (361, 1.58)])
+    tz = ramp(f, [(1, 1.18), (80, .72), (170, .74), (230, 1.05), (286, 1.20), (320, 1.20), (352, 1.55), (361, 1.55)]); off = ramp(f, [(1, .28), (90, .10), (200, .14), (240, .20), (286, .47), (322, .45), (352, .09), (361, .07)])
     return Vector((r * math.cos(a), r * math.sin(a), z)), Vector((0, 0, tz)) + Vector((-math.sin(a), math.cos(a), 0)) * off
 cams = [cam_state(i)[0] for i in range(1, n + 1)]
 cam = bpy.data.objects.new("Cam", bpy.data.cameras.new("Cam")); sc.collection.objects.link(cam); sc.camera = cam; cam.data.lens = 25; cam.data.clip_start = .02; cam.data.clip_end = 300; cam.rotation_mode = "QUATERNION"; cam.data.dof.use_dof = beauty; cam.data.dof.aperture_fstop = 4.; lastq = None
@@ -141,4 +141,4 @@ for ac in bpy.data.actions:
 
 # would a stranger see what these are? Printed for every key moment
 for f in (124, 300, 308):
-    r = R["check_props"]({"bullets": [o for o in sc.objects if o.name.startswith("Shot" if f < 200 else "Stop")]}, f)["groups"]["bullets"]; q = sorted(o["px"] for o in r["objects"]); print("PROPS", f, "ok" if r["ok"] else "LOOK", "in frame", r["in_frame"], "bad", len(r["bad"]), "px", q[:1] + q[len(q) // 2:len(q) // 2 + 1] + q[-1:], "seen", [o["seen"] for o in r["objects"]][:8], flush=True)
+    r = R["check_props"]({"bullets": [o for o in sc.objects if o.name.rstrip("0123456789") == ("Shot" if f < 200 else "Stop")]}, f)["groups"]["bullets"]; q = sorted(o["px"] for o in r["objects"]); print("PROPS", f, "ok" if r["ok"] else "LOOK", "in frame", r["in_frame"], "bad", len(r["bad"]), "px", q[:1] + q[len(q) // 2:len(q) // 2 + 1] + q[-1:], "seen", [o["seen"] for o in r["objects"]][:8], flush=True)

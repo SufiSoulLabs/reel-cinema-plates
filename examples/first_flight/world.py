@@ -46,26 +46,15 @@ if MOMENT == "launch":
         r = math.hypot(x, y)
         return x, y, -.05 * (r < 1.5) + .035 * math.sin(5 * (r - 1.5)) * math.exp(-max(0, r - 1.5) / 1.6) * (r > 1.5)
 
-    vs, fs = [], []             # thrown water: thousands of drops and short threads, dense at the foot, ragged above. A smooth skin is painted as glass
-
-    def bead(p, r, way, long):
-        b, w = len(vs), Vector(way).normalized()
-        a = w.orthogonal().normalized()
-        c = w.cross(a)
-        for q in range(1, 6):
-            t = math.pi * q / 6
-            vs.extend(tuple(Vector(p) + w * (r * long * math.cos(t)) + (a * math.cos(f) + c * math.sin(f)) * r * math.sin(t)) for f in [2 * math.pi * k / 8 for k in range(8)])
-        fs.extend([b + q * 8 + k, b + (q + 1) * 8 + k, b + (q + 1) * 8 + (k + 1) % 8, b + q * 8 + (k + 1) % 8] for q in range(4) for k in range(8))
-        fs.extend(([b + k for k in range(8)][::-1], [b + 32 + k for k in range(8)]))
-    for k in range(5200):
-        a, u = rnd.uniform(0, 6.283), rnd.random() ** 1.7
-        n = noise.noise(Vector((2.2 * math.cos(a), 2.2 * math.sin(a), 4))) + .6 * noise.noise(Vector((7 * math.cos(a), 7 * math.sin(a), 9)))
-        top = max(.12, .75 + 1.1 * n)
-        h = top * u
-        r = 1.45 + .55 * h + .12 * n + rnd.gauss(0, .03 + .16 * u)
-        out = (math.cos(a) * .7, math.sin(a) * .7, 1.3 - 1.4 * u)
-        bead((r * math.cos(a), r * math.sin(a), h + .01), rnd.uniform(.004, .012) * (1.5 - u) * (2.2 if rnd.random() < .05 else 1), out, rnd.choice((1, 1, 1.4, 3, 6)) * (1.2 - .5 * u))
-    tag(mesh("Splash", vs, fs, "hero"), "hero", (.62, .78, .92))
+    def burst():                # thrown water: dense at the foot, ragged above
+        for _ in range(5200):
+            a, u = rnd.uniform(0, 6.283), rnd.random() ** 1.7
+            n = noise.noise(Vector((2.2 * math.cos(a), 2.2 * math.sin(a), 4))) + .6 * noise.noise(Vector((7 * math.cos(a), 7 * math.sin(a), 9)))
+            h = max(.12, .75 + 1.1 * n) * u
+            r = 1.45 + .55 * h + .12 * n + rnd.gauss(0, .03 + .16 * u)
+            yield ((r * math.cos(a), r * math.sin(a), h + .01), rnd.uniform(.004, .012) * (1.5 - u) * (2.2 if rnd.random() < .05 else 1),
+                   (math.cos(a) * .7, math.sin(a) * .7, 1.3 - 1.4 * u), rnd.choice((1, 1, 1.4, 3, 6)) * (1.2 - .5 * u))
+    stage.spray("Splash", burst(), tint=(.62, .78, .92))
     for k in range(90):         # water dragged up beneath her feet
         h = rnd.random()
         drop((rnd.gauss(0, .05 + .10 * (1 - h)), rnd.gauss(0, .05 + .10 * (1 - h)), .1 + 1.75 * h), rnd.uniform(.006, .02), rnd.uniform(2, 6))

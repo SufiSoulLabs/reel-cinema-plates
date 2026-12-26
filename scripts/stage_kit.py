@@ -5,16 +5,18 @@
 """
 from __future__ import annotations
 
+import math
+
 import bpy
 import numpy as np
 from mathutils import Vector, noise
 
 
-def tag(obj, role):     # replaced by the world script with blender_worker's own
+def tag(obj, role, tint=None):     # replaced by the world script with blender_worker's own
     return obj
 
 
-def mesh(name, v, f, role, sub=0):
+def mesh(name, v, f, role, sub=0, tint=None):
     me = bpy.data.meshes.new(name)
     me.from_pydata([tuple(map(float, p)) for p in v], [], f)
     for p in me.polygons:
@@ -24,7 +26,7 @@ def mesh(name, v, f, role, sub=0):
     if sub:
         m = o.modifiers.new("Sub", "SUBSURF")
         m.levels = m.render_levels = sub
-    tag(o, role)
+    tag(o, role, tint)
     return o
 
 
@@ -86,6 +88,26 @@ def dress(F, pose, tunic=0.0):
             w = w + off * o / np.maximum(1e-9, np.linalg.norm(o, axis=1, keepdims=True))
         mesh(name, w, fs, role, sub=1)
     return R, P, top
+
+
+def spray(name, bits, role="hero", tint=None):
+    """Anything thrown, as one mesh: water, sand, sparks, snow, dust, petals. `bits` yields (position, radius, direction, stretch).
+
+    Stretch 1 is a round drop or grain, 3 to 6 a torn thread or a streak. Thousands are cheap. Make it dense where it starts and ragged
+    where it ends, and vary size and stretch. Never use one smooth skin instead: the painter turns that into glass or crust.
+    """
+    vs, fs = [], []
+    ring = [2 * math.pi * k / 8 for k in range(8)]
+    for p, r, way, long in bits:
+        b, w, p = len(vs), Vector(way).normalized(), Vector(p)
+        a = w.orthogonal().normalized()
+        c = w.cross(a)
+        for q in range(1, 6):
+            t = math.pi * q / 6
+            vs.extend(p + w * (r * long * math.cos(t)) + (a * math.cos(f) + c * math.sin(f)) * (r * math.sin(t)) for f in ring)
+        fs.extend([b + q * 8 + k, b + (q + 1) * 8 + k, b + (q + 1) * 8 + (k + 1) % 8, b + q * 8 + (k + 1) % 8] for q in range(4) for k in range(8))
+        fs.extend(([b + k for k in range(8)][::-1], [b + 32 + k for k in range(8)]))
+    return mesh(name, vs, fs, role, tint=tint)
 
 
 def shoot(at, to, lens):
