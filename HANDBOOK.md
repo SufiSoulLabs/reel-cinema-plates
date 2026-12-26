@@ -60,6 +60,7 @@ Two approved films set the minimum. New work must match or beat them.
 - **Cinematic, never AI slop.** The tells: orange against purple neon everywhere, glow on every edge, airbrushed skin and doll faces, toy-like animals, everything sharp and centred, detail with no reason to be there. The cure is restraint: one light, few colours, one accent, worn surfaces, real skin, off-centre framing, a reason for everything in shot. Beauty comes from a specific person, not from words like "stunning" or "glowing skin".
 - **If someone has to ask what a thing is, it has failed.** The *Monsoon* water ring drew "what's that long circle thing?". Shape, material and motion must explain it at a glance.
 - **Real size and sensible placing.** Bullets were called out three times: too long, too large, placed wrong. They were built 8 cm long to read on a phone, a wide lens made the near ones bigger still, and the painter turned them into shell casings. Build small things at life size, keep them away from a wide lens, name them exactly, pointing where they are going, touching what stops them.
+- **Let slow time explain small things.** Never enlarge a prop so a still can explain it. Give it one unhurried moment in slow motion where the eye can follow it (owner's note).
 - **A person needs a dancer's line in the grey model.** Weight on one leg, uneven arms, soft hands, flowing cloth. A mannequin stance stays a mannequin after painting.
 - **Never drop or lose something the owner liked.** Save every good still and its scene here the day it is made.
 - **Take the feeling from famous films, never the scene:** own name, characters, setting and look.
@@ -200,8 +201,9 @@ Anything useful to a different project also goes in [`carry-forward`](carry-forw
 Update this section at the end of every working session.
 
 - **Current film: *Monsoon*** ([`examples/monsoon`](examples/monsoon)), 15 s. A dancer in a saffron rain cape slips a flight of bullets in a flooded lantern street; her spin sweeps the rain into a ring of water that catches the rest.
-  - Done: movement, camera, moving grey preview, first colour still. Her face is settled (see the description in the look briefs: a specific woman, freckles, uneven fringe, unpainted lips). Now being painted: knee-length cape, wrap dress, small bullets nose-first in a floating stream of clear water.
+  - Done: movement, camera, moving grey preview, first colour still. Her face is settled (see the description in the look briefs: a specific woman, freckles, uneven fringe, unpainted lips). The still of her stopping the bullets works: knee-length cape, wrap dress, a floating stream of clear water. Now being painted with life-size bullets.
   - Next: choose colour stills for the four key moments (frames 24, 104, 308, 361), show them, then render the video in chained beats on Colab.
+- **Next film: *Iron Kick*** ([`examples/iron_kick`](examples/iron_kick)). The owner asked for a scene with the spirit of *Shaolin Soccer*: impossible kung fu football, awe and then a laugh. Two grey key moments are built and being painted.
 - **Range test:** the same tools gave strong first stills of a whale over a city, floating islands and a dune jump. The exploded watch works once the prompt lists each layer in order; its numerals are still scrambled. Scenes and stills are in [`examples/range`](examples/range). The owner cares about the whale: a leaner, larger version is being painted.
 - **Unfinished comparison:** decoder and frame-rate options for sharper fast motion. One of four clips is done.
 - **Budget:** the owner approved up to 1,000 Colab units for improving the work. Always stop the GPU afterwards.

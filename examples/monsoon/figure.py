@@ -12,7 +12,8 @@ def tgt(n,w):
         p=l.split()
         if len(p)==4 and p[0].isdigit(): V[int(p[0])]+=w*np.array([float(x) for x in p[1:]])
 from scripts.human_body import hero_shape
-for n_,w_ in hero_shape('female').items(): tgt(n_,w_)
+SHAPE=json.loads(os.environ['BODY_SHAPE']) if os.environ.get('BODY_SHAPE') else hero_shape(os.environ.get('HERO_SEX','female'))   # so other films can reuse this file
+for n_,w_ in SHAPE.items(): tgt(n_,w_)
 cube={}
 for n,f in groups.items():
     if n.startswith('joint'): cube[n]=V[sorted({i for q in f for i in q})].mean(0)

@@ -1,0 +1,18 @@
+[
+ {
+  "name": "kick",
+  "refs": [
+   "kick_clay.png"
+  ],
+  "prompt": "Repaint image 1, a plain 3D layout, as a finished film frame. Keep its camera, framing, and the position, pose, size and separation of everything in it. Add no new objects and join nothing that is apart. a wiry noodle cook of about thirty-five with a long, weathered, good-humoured face, a broken nose, short uneven black hair wet with sweat, light brown skin, wearing a washed-out indigo work shirt with rolled sleeves, loose grey cotton trousers and a long flour-dusted white apron, barefoot is high in the air in a flying kick, body leaning back, one leg fully extended, at the exact instant of the strike. an old hand-stitched brown leather football, scuffed pale at the seams is squashed flat against the top of the bare foot, its leather creasing. Fierce concentration, teeth set. The apron streams out behind. Pale dust and small lumps of dry earth have jumped off the ground across the whole pitch and are caught in mid-air below. A beaten-earth pitch in a poor mountain village, just after sunrise: low timber houses with worn grey roof tiles, blue-green mountains fading into haze. The low sun comes from the right and lights the drifting dust gold; everything it misses is cool and soft. Finish it like an unretouched frame from a feature film shot on location with one camera. One main light with a clear direction and source; everything it misses falls away into soft, coloured shadow. A restrained palette of two or three related colours, natural saturation, with the strongest colour kept for one small area. Air between near and far. Surfaces show use: wear, damp, dust, uneven edges. Skin keeps its pores, fine hairs and small asymmetries. Focus falls off as it does through a real lens, highlights roll off gently, fine film grain.",
+  "seed": 7
+ },
+ {
+  "name": "gran",
+  "refs": [
+   "gran_clay.png"
+  ],
+  "prompt": "Repaint image 1, a plain 3D layout, as a finished film frame. Keep its camera, framing, and the position, pose, size and separation of everything in it. Add no new objects and join nothing that is apart. a tiny grandmother of about eighty with a deeply lined brown face, thin grey hair pinned back, a patched plum cotton jacket, a long faded grey skirt over dark trousers, barefoot is sweeping the goalmouth with a worn twig broom, bent over her work, mild and unbothered, not looking up. an old hand-stitched brown leather football, scuffed pale at the seams has just been stopped dead by the bristles of her broom, its near side smoking faintly, dust still settling. A long raw furrow of torn earth, with soil heaped along both edges, runs from the foreground straight to the ball. Behind her is a simple goal made of two crooked wooden poles and a wooden bar, without a net. A beaten-earth pitch in a poor mountain village, just after sunrise: low timber houses with worn grey roof tiles, blue-green mountains fading into haze. The low sun comes from the right and lights the drifting dust gold; everything it misses is cool and soft. Finish it like an unretouched frame from a feature film shot on location with one camera. One main light with a clear direction and source; everything it misses falls away into soft, coloured shadow. A restrained palette of two or three related colours, natural saturation, with the strongest colour kept for one small area. Air between near and far. Surfaces show use: wear, damp, dust, uneven edges. Skin keeps its pores, fine hairs and small asymmetries. Focus falls off as it does through a real lens, highlights roll off gently, fine film grain.",
+  "seed": 7
+ }
+]
