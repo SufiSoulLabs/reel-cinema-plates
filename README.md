@@ -23,6 +23,9 @@ Blender directs the camera and physics in grey clay → look frames set the styl
 | `scripts/soundstage.py` | Score, sound effects and the mix. |
 | `scripts/tempo_gate.py` | Checks motion, freezes, cadence and sound on any MP4. |
 | `scripts/cinema_optics.py` | Palettes, look presets, anchor comparison. |
+| `scripts/shot_kit.py` | Time, travel, cloth and rigged bodies for any subject. |
+| `scripts/human_body.py` | Loads a CC0 person of any age or build into the kit. |
+| `scripts/picture_check.py` | Flags sudden smearing, flicker and colour drift on any MP4. |
 
 ## Quickstart
 ```bash

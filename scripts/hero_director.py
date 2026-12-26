@@ -190,6 +190,79 @@ def lint_antislop_prompts(spec: dict[str, Any], *, base_dir: Path | None = None)
     return warnings
 
 
+def check_subject_locks(spec: dict[str, Any]) -> list[str]:
+    """Problems in the optional `subjects` table and in the beats that name them."""
+    subs = spec.get("subjects")
+    if subs is None:
+        subs = {}
+    if not isinstance(subs, dict):
+        return ["'subjects' must map a short id to {'description': ..., 'sheet': ...}"]
+    errors: list[str] = []
+    for sid, s in subs.items():
+        if not re.fullmatch(r"[A-Za-z_]\w*", str(sid)):
+            errors.append(f"subjects.{sid}: use letters, digits and underscores only")
+        desc = s.get("description") if isinstance(s, dict) else None
+        if not isinstance(desc, str) or len(desc.split()) < 8:
+            errors.append(f"subjects.{sid}: 'description' needs at least 8 words of fixed, visible facts (shape, material, colour, marks)")
+    for i, b in enumerate(spec.get("beats") or []):
+        if not isinstance(b, dict):
+            continue
+        named = b.get("subjects") or []
+        if not isinstance(named, list):
+            errors.append(f"beats[{i}] ({b.get('key')}): 'subjects' must be a list of ids")
+            continue
+        used = set(map(str, named)) | (set(re.findall(r"\{([A-Za-z_]\w*)\}", str(b.get("prompt") or ""))) if subs else set())
+        errors += [f"beats[{i}] ({b.get('key')}): unknown subject {u!r}; defined={sorted(subs)}" for u in sorted(used - set(subs))]
+    return errors
+
+
+def apply_subject_locks(spec: dict[str, Any]) -> dict[str, Any]:
+    """Put each recurring subject's fixed description, word for word, into every beat that shows it.
+
+    A subject is anything that must look the same twice: a person, animal, object, vehicle or place. Write `{id}` in a prompt
+    where it is first mentioned, or list the id in the beat's `subjects` to have the description added at the end.
+    """
+    subs = spec.get("subjects") or {}
+    if not subs:
+        return spec
+    out = {**spec, "beats": [dict(b) if isinstance(b, dict) else b for b in spec.get("beats") or []]}
+    for b in out["beats"]:
+        if not isinstance(b, dict) or not b.get("prompt"):
+            continue
+        prompt = str(b["prompt"]).strip()
+        for sid in dict.fromkeys([*re.findall(r"\{([A-Za-z_]\w*)\}", prompt), *map(str, b.get("subjects") or [])]):
+            if sid not in subs:
+                continue
+            desc = str(subs[sid]["description"]).strip().rstrip(".")
+            if desc in prompt:
+                prompt = prompt.replace("{" + sid + "}", "the same subject")
+            elif "{" + sid + "}" in prompt:
+                prompt = prompt.replace("{" + sid + "}", desc, 1).replace("{" + sid + "}", "the same subject")
+            else:
+                prompt = f"{prompt} {desc[0].upper()}{desc[1:]}."
+        b["prompt"] = prompt
+    return out
+
+
+def look_frame_brief(spec: dict[str, Any], beat_key: str, clay_frame: str) -> dict[str, Any]:
+    """Prompt and ordered reference images for painting one look frame with an image-edit model.
+
+    WanGP cannot combine layout control with subject references in one video pass, so a subject's identity is fixed here.
+    """
+    beat = next((b for b in apply_subject_locks(spec)["beats"] if b.get("key") == beat_key), None)
+    raw = next((b for b in spec["beats"] if b.get("key") == beat_key), None)
+    if beat is None or raw is None:
+        raise ValueError(f"Unknown beat {beat_key!r}")
+    subs, refs = spec.get("subjects") or {}, [str(clay_frame)]
+    named = dict.fromkeys([*re.findall(r"\{([A-Za-z_]\w*)\}", str(raw.get("prompt") or "")), *map(str, raw.get("subjects") or [])])
+    lines = ["Repaint image 1, a plain 3D layout, as a finished film frame. Keep its camera, framing, and the position, pose and size of everything in it."]
+    for sid in named:
+        if subs.get(sid, {}).get("sheet"):
+            refs.append(str(subs[sid]["sheet"]))
+            lines.append(f"Image {len(refs)} shows the {sid.replace('_', ' ')}: copy its shape, materials, colours and marks, never its pose, angle or background.")
+    return {"beat": beat_key, "refs": refs, "prompt": " ".join([*lines, beat["prompt"]])}
+
+
 NATIVE_24FPS_ENGINES = frozenset({"ltx25_layout", "i2v_ti2v_5b"})
 CHAIN_PREV_LAST = "chain_prev_last"
 FINE_CUT_TAIL_S = 0.60
@@ -384,6 +457,8 @@ def validate_hero_sequence(spec: dict[str, Any], *, strict_antislop: bool = Fals
         pats = load_cinematography_patterns()
         if str(pat) not in pats:
             errors.append(f"Unknown cinematography pattern {pat!r}; allowed={sorted(pats)}")
+
+    errors.extend(check_subject_locks(spec))
 
     beats = spec.get("beats")
     if not isinstance(beats, list) or not beats:
@@ -1041,6 +1116,7 @@ def direct_hero_sequence(
     if errs:
         raise ValueError("Invalid hero_sequence manifest:\n  - " + "\n  - ".join(errs))
 
+    spec = apply_subject_locks(spec)
     antislop_warnings = lint_antislop_prompts(spec, base_dir=base_dir)
     for w in antislop_warnings:
         print(f"[director] WARNING {w}", file=sys.stderr, flush=True)
@@ -1081,6 +1157,10 @@ def direct_hero_sequence(
             f"soundstage.{field}: {c['wav']}" for c in ((sound_spec or {}).get(field) or [])
             if c.get("wav") and not Path(c["wav"]).is_file()
         ]
+    missing += [
+        f"subjects.{sid}.sheet: {s['sheet']}" for sid, s in (spec.get("subjects") or {}).items()
+        if s.get("sheet") and not _res(str(s["sheet"])).is_file()
+    ]
     if missing:
         raise FileNotFoundError("Missing input files (nothing was rendered):\n  - " + "\n  - ".join(missing))
 

@@ -1,0 +1,57 @@
+"""Subject locks: anything that recurs keeps one fixed description, whatever it is."""
+import sys
+from pathlib import Path
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+from scripts.hero_director import apply_subject_locks, check_subject_locks, look_frame_brief
+
+THINGS = {
+    "dancer": "an adult dancer with a small topknot, a short saffron cape and wide teal trousers",
+    "whale": "a paper-white whale with one torn fluke and a band of copper barnacles along its jaw",
+    "clock": "a cracked green enamel clock with three bent brass hands and no numerals at all",
+    "valley": "a terraced salt valley with pink pools, black stone walls and one leaning iron tower",
+}
+
+
+def _spec(sid, prompts, **extra):
+    return {"subjects": {sid: {"description": THINGS[sid], **extra}}, "beats": [{"key": f"b{i}", "prompt": p, "subjects": [sid]} for i, p in enumerate(prompts)]}
+
+
+@pytest.mark.parametrize("sid", THINGS)
+def test_same_words_in_every_beat_exactly_once(sid):
+    spec = _spec(sid, ["Rain falls on {%s}. Then {%s} turns." % (sid, sid), "Wind over water."])
+    assert check_subject_locks(spec) == []
+    out = apply_subject_locks(spec)
+    for b in out["beats"]:
+        assert b["prompt"].lower().count(THINGS[sid]) == 1 and "{" not in b["prompt"]
+    assert "{" in spec["beats"][0]["prompt"]                       # the original is not changed
+    assert apply_subject_locks(out)["beats"][0]["prompt"] == out["beats"][0]["prompt"]
+
+
+def test_films_without_recurring_subjects_are_untouched():
+    spec = {"beats": [{"key": "sea", "prompt": "Dawn over {literal} waves."}]}
+    assert apply_subject_locks(spec) is spec and check_subject_locks(spec) == []
+
+
+@pytest.mark.parametrize("subjects,beat,word", [
+    ({"whale": {"description": "a whale"}}, {}, "8 words"),
+    ({"bad id": {"description": THINGS["whale"]}}, {}, "letters"),
+    ({"whale": {"description": THINGS["whale"]}}, {"subjects": ["wale"]}, "unknown"),
+    ({"whale": {"description": THINGS["whale"]}}, {"prompt": "See {wale}."}, "unknown"),
+    (["whale"], {}, "must map"),
+    ({"whale": "a string"}, {}, "8 words"),
+])
+def test_mistakes_are_reported(subjects, beat, word):
+    errs = check_subject_locks({"subjects": subjects, "beats": [{"key": "a", **beat}]})
+    assert len(errs) == 1 and word in errs[0]
+
+
+def test_look_frame_brief_orders_layout_then_sheets():
+    spec = _spec("clock", ["{clock} floats."], sheet="clock.png")
+    b = look_frame_brief(spec, "b0", "clay.png")
+    assert b["refs"] == ["clay.png", "clock.png"] and "Image 2 shows the clock" in b["prompt"] and THINGS["clock"] in b["prompt"]
+    assert look_frame_brief(_spec("clock", ["{clock} floats."]), "b0", "clay.png")["refs"] == ["clay.png"]
+    with pytest.raises(ValueError):
+        look_frame_brief(spec, "nope", "clay.png")

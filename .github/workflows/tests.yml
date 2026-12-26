@@ -1,0 +1,27 @@
+name: tests
+on:
+  push:
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        files:
+          - tests/test_cinema_plates.py
+          - tests/test_delivery.py tests/test_wangp_env.py
+          - tests/test_render.py
+          - tests/test_shot_kit.py tests/test_picture_check.py tests/test_subjects.py
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+      - run: sudo apt-get update && sudo apt-get install -y ffmpeg
+      - run: pip install -r requirements.txt
+      - run: python -m pytest -q ${{ matrix.files }}

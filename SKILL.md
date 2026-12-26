@@ -20,14 +20,16 @@ Follow the steps in order. The reasons and exact rules are in [`HANDBOOK.md`](HA
 
 ## 2. Direct it in 3D
 1. Build one continuous Blender world with real silhouettes and an axis-breaking camera rig: `rig_bullet_time_orbit`, `rig_chase_follow`, `rig_fpv_spline`, `rig_keyhole_portal`, `rig_dolly_zoom` or `rig_pano_360_pan`.
-2. Tag shades with `tag_clay_role()`, render a few close-ups, then the full clay strip (`clay_layout`, `544×960`, 4 samples).
-3. Run the checks from `RCP_BLENDER`:
+2. Take time, travel, cloth and bodies from `scripts/shot_kit.py`; `examples/kit_demo/world.py` shows them together.
+3. Tag shades with `tag_clay_role()`, render a few close-ups, then the full clay strip (`clay_layout`, `544×960`, 4 samples).
+4. Run the checks from `RCP_BLENDER`:
    - `check_scene_obb_overlaps()` at frame 1
    - `validate_baked_rigidbodies()` on anything that breaks or falls
    - `check_screen_motion()` on small fast pieces
    - `export_motion_telemetry()` when sound must hit an exact frame
 
 ## 3. Set the look
+0. Put everything seen more than once in the manifest's `subjects` table (handbook section 6).
 1. Paint the first frame over `[clay_f0.png]` alone, and the end frame over `[clay_fend.png, f0]`.
 2. Compare with the anchor using `make_reference_comparison_strip()`.
 3. Write the prompt in the playbook 2.2 order, sound included, and run `validate_hero_sequence()`.
@@ -39,7 +41,7 @@ Follow the steps in order. The reasons and exact rules are in [`HANDBOOK.md`](HA
 The engine table is in handbook section 6. For more than 217 frames, chain beats with `chain_prev_last` and `seamless_chain`.
 
 ## 5. Judge and fix
-1. Check the `tempo_gate.py` verdict, `sheet_beats.png`, `qa/seams_audit.png`, and `qa/review_proxy.mp4` with sound. Look at the fastest frames at full size.
+1. Run `picture_check.py`, then check the `tempo_gate.py` verdict, `sheet_beats.png`, `qa/seams_audit.png`, and `qa/review_proxy.mp4` with sound. Look at the fastest frames at full size.
 2. Fix the worst beat first, one change per retake. Finished beats are cached and cost nothing.
 3. Trim pacing in `edl.json`, then `hero_director.py outputs/hero/edl.json --reassemble --out-dir outputs/hero --qa`.
 

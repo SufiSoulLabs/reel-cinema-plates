@@ -95,11 +95,24 @@ Two approved films set the minimum. New work must match or beat them.
 - **Sound:** keep the engine's own synced 48 kHz track, or layer an ACE-Step score and MOSS effects with [`scripts/soundstage.py`](scripts/soundstage.py) (`--stage score|sfx|mix`, `-14 LUFS`). Never ship synthetic sine tones, and never strip audio with `-an`.
 - **Caching:** finished beats and stems are cached by content, so redoing one beat leaves the others free. After an engine or colour fix, delete the matching manifest to force a re-render.
 
+### Building blocks for any subject
+
+- **Time:** give everything in the scene one `SceneClock` and keep the camera on film frames. That split is what makes slow motion and bullet time.
+- **Travel:** use `travel()` for orbits and spins. `keyed()` stops at every key, which reads as a stutter in a continuous move.
+- **Cloth:** `ClothSheet` covers capes, flags, curtains and sails. **Bodies:** `SkinnedRig` moves anything with bones; `load_human()` fills one with a CC0 person of any age or build.
+- **Before rendering:** `find_camera_hits()` lists whatever passes too close to the lens.
+- **Start from** [`examples/kit_demo`](examples/kit_demo) (no people) or [`examples/monsoon`](examples/monsoon) (a person). Copy the structure, never the subject.
+
+### Keeping a subject the same
+
+Anything seen more than once (person, animal, object, vehicle, place) goes in the manifest's `subjects` table with one fixed description and, ideally, a `sheet` image showing it from several sides. Write `{id}` in a prompt, or list it in the beat's `subjects`, and the same words go into every beat. `look_frame_brief()` lists the images and wording for painting each look frame. Try the subject in cheap stills at its hardest angle and light before any video.
+
 ## 7. Checks before anyone sees it
 
 1. **Before GPU time:** `validate_hero_sequence()` is clean, the clay strip looks right, and look frames sit well beside their anchor. A fresh reviewer who has not seen the reasoning is worth the minute.
 2. **After render:** `tempo_gate.py --require-audio` passes (lurches, freezes, cadence, sound).
-3. **With your own eyes:** every frame on `sheet_beats.png`, the joins on `qa/seams_audit.png`, and `qa/review_proxy.mp4` played with sound. **Passing the numbers is not the same as good:** the gate does not see smearing, so look at the fastest frames at full size.
+   Then `picture_check.py FILM --reference LOOK_FRAME --sheet look_at.png` flags sudden loss of detail, single odd frames and colours drifting from the look frame. It shows where to look; it does not judge anatomy or taste.
+3. **With your own eyes:** every frame on `sheet_beats.png`, the joins on `qa/seams_audit.png`, and `qa/review_proxy.mp4` played with sound. **Passing the numbers is not the same as good:** the checks can miss a bad hand or a soft edge, so look at the fastest frames at full size.
 4. **Look for:** smooth inertia, solid outlines, clean edges, clean darks, impacts in time with sound, and the idea still working with the sound off.
 5. **When something is wrong,** fix the worst beat first and change one thing per retake, so you learn what worked. Pacing trims go through `edl.json --reassemble`, which costs nothing.
 
@@ -136,14 +149,11 @@ Found by studying other people's work. **None of these is proven here yet.** Mov
 
 ### Where the repo is still thin (reviewed December 2026)
 
-Most of what is built serves objects. In order of how much each gap limits the range of hero shots:
+In place now, for any subject: the shot kit (`scripts/shot_kit.py`), bodies (`scripts/human_body.py`), subject locks, the picture check and tests on every push. Still open:
 
-| Gap | What we have | Next step | Source |
-| :--- | :--- | :--- | :--- |
-| **1. People** | Written rules only (playbook 3.6). The body, posing, clothing and cloth code lives in [`examples/monsoon`](examples/monsoon) | Move it into `scripts/` as a tested helper: load body, pose, dress, simulate, export | [MPFB2](https://github.com/makehumancommunity/mpfb2) (CC0 assets) |
-| **2. The same face throughout** | Nothing. WanGP does not run layout control and subject references in one pass, so identity has to come from the look frames | One character sheet (front, three-quarter, profile, back, close-up), one fixed description reused word for word, and cheap stills at the hardest angles before any video | [film-studio-skills](https://github.com/machina-exm/film-studio-skills), [generative-media-skills](https://github.com/calesthio/generative-media-skills) |
-| **3. Large orbits round a person** | Chained beats, each with an end frame | Compare with a model made for 360 degree orbits of one character. Wants about 48 GB, output 480x832 | [WorldCast](https://github.com/PixCtrol/WorldCast) |
-| **4. Water, slow motion and detail** | The layout adapter only | Test the official water, slow-motion and detail adapters one at a time. The official copies need their terms accepted; WanGP hosts the detail one | [Lightricks](https://huggingface.co/Lightricks) |
-| **5. Checks on bodies** | The gate measures tempo, seams and sound. It cannot see a bad hand, a changed face or smearing | Add a per-frame sharpness and face-similarity report, with a human look at hands | [VBench-2.0](https://arxiv.org/abs/2503.21755) |
-| **6. Range** | One example, one kind of shot | A small library of starting scenes: orbit, freeze, near miss, reveal, transformation, chase | none |
-| **7. Safety net** | Tests run by hand | Run them on every push | none |
+| Gap | Next step | Source |
+| :--- | :--- | :--- |
+| **Large orbits round one character** | Compare our chained beats with a model made for 360 degree orbits. Wants about 48 GB, output 480x832 | [WorldCast](https://github.com/PixCtrol/WorldCast) |
+| **Water, slow motion and detail** | Test the official adapters one at a time. The official copies need their terms accepted; WanGP hosts the detail one | [Lightricks](https://huggingface.co/Lightricks) |
+| **Hands and faces** | No automatic check. Look at them at full size; consider a similarity score against the subject sheet | [VBench-2.0](https://arxiv.org/abs/2503.21755) |
+| **Clothes and hair** | MakeHuman's guide shells work as fitted clothes; there is no wardrobe | [MPFB2](https://github.com/makehumancommunity/mpfb2) |
