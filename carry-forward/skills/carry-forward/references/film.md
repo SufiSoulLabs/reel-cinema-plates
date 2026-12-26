@@ -34,6 +34,7 @@ Grey 3D layout in Blender → painted look frames → video model follows the la
 ## Beauty and meaning
 - **Cinematic, never AI slop.** Tells: orange and purple neon everywhere, glow on every edge, airbrushed skin, doll faces, toy-like animals, everything sharp and centred, pointless detail.
 - Cure: one main light, two or three related colours, one small accent, air between near and far, worn surfaces, real skin with small asymmetries, off-centre framing, a reason for everything in shot.
+- People look artificial when the face is tiny in frame, when they do not share the weather (dry in the rain), when hair is one solid shape, and when nothing shows effort. Check a close crop of every face.
 - Beauty comes from describing a specific person. Glamour words ("stunning", "glowing skin", "luminous eyes") give the generic AI face.
 - If a viewer has to ask what a thing is, it has failed.
 - Awe comes from the impossible with something at stake. Objects alone need danger, scale or impossibility of their own.
