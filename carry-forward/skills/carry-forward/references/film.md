@@ -13,6 +13,8 @@ Grey 3D layout in Blender → painted look frames → video model follows the la
 - It paints **exactly the shape it is given.** Teardrop rain became bullets, four bars became a cage, sphere-and-cone people became puppets.
 - It copies the **face and body** of the model. A bland model gives a bland face whatever the prompt says.
 - It paints **film-crew words as objects:** "black flags", "window light", "hangs", "crane", "dolly". Describe what the eye sees.
+- A mannequin pose stays one. Give the grey figure weight on one leg, uneven arms, soft hands and flowing cloth before painting.
+- Build small props near life size, pointing where they travel and touching what stops them. Oversized or badly placed ones are noticed first.
 - Naming something the layout already shows can **double it** (two moons).
 - It may **reassemble** things shown apart. Say how many parts there are, where, and that they are separate.
 - Layout control and subject references do not fit in one WanGP video pass, so fix identity in the look frames, with the same description word for word every time.

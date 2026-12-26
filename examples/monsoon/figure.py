@@ -29,7 +29,7 @@ def jp(e):
     else: q=conv(np.array(e['default_position']))
     return q-[0,0,floor]
 H={b:jp(r['head']) for b,r in rig.items()}; T={b:jp(r['tail']) for b,r in rig.items()}; PAR={b:r['parent'] for b,r in rig.items()}
-keep={'body':groups['body']+groups['helper-l-eye']+groups['helper-r-eye'],'tights':groups['helper-tights'],'hair':groups['helper-hair']}
+keep={'body':groups['body']+groups['helper-l-eye']+groups['helper-r-eye'],'tights':groups['helper-tights'],'hair':groups['helper-hair'],'skirt':groups['helper-skirt']}
 bones=[b for b in rig if b!='Root']; order=[]; 
 while len(order)<len(bones):
     for b in bones:

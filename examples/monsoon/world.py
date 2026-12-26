@@ -2,7 +2,7 @@ import bpy, bmesh, math, os, random, json, sys
 from mathutils import Vector, Matrix
 HERE = os.environ["MONSOON_DIR"].rstrip("/") + "/"   # this folder, after sim.py has run
 sys.path.insert(0, HERE)
-from clock import ramp, scene, sm, dent
+from clock import ramp, scene, sm, dent, swell
 R = RCP_BLENDER; n = NUM_FRAMES; sc = bpy.context.scene; beauty = RENDER_CONFIG["mode"] == "beauty"; rnd = random.Random(11); FIG = json.load(open(HERE + "fig.json"))
 def mat(name, col, rough, **k):
     m = bpy.data.materials.new(name); m.use_nodes = True; b = m.node_tree.nodes["Principled BSDF"]; b.inputs["Base Color"].default_value = (*col, 1); b.inputs["Roughness"].default_value = rough
@@ -31,7 +31,7 @@ def boxes(name, L):
 def keyf(o, *p, f):
     for q in p: o.keyframe_insert(q, frame=f)
 water = mat("Water", (.75, .95, 1), .0, Transmission_Weight=1., IOR=1.33)
-mats = dict(Skin=mat("Skin", (.36, .20, .13), .45), Hair=mat("Hair", (.02, .015, .02), .35), Bun=mat("Bun", (.02, .015, .02), .35), Shirt=mat("Shirt", (.02, .14, .16), .7), Trousers=mat("Trousers", (.02, .16, .18), .7), Cape=mat("Cape", (.95, .42, .03), .35, Coat_Weight=.5), WaterRing=water, StrandA=water, StrandB=water)
+mats = dict(Skin=mat("Skin", (.36, .20, .13), .45), Hair=mat("Hair", (.02, .015, .02), .35), Bun=mat("Bun", (.02, .015, .02), .35), Wisps=mat("Wisps", (.02, .015, .02), .35), Shirt=mat("Shirt", (.02, .14, .16), .7), Trousers=mat("Trousers", (.02, .16, .18), .7), Skirt=mat("Skirt", (.02, .14, .16), .7), Cape=mat("Cape", (.95, .42, .03), .35, Coat_Weight=.5), WaterRing=water, StrandA=water, StrandB=water)
 for nm, d in FIG["mesh"].items():
     me = bpy.data.meshes.new(nm); me.from_pydata([tuple(v) for v in d["v"]], [], d["f"]); me.update()
     for p in me.polygons: p.use_smooth = True
@@ -67,8 +67,8 @@ add("Wires", boxes("Wires", wire), "bg", mats["Hair"])
 # --- one unbroken move round the dancer, turning the same way as the spin ---
 def cam_state(f):
     L, e = 330, 46; g = min(L, max(0, f - 12)); v = 1 / (L - e); u = v * g * g / (2 * e) if g < e else 1 - v * (L - g) ** 2 / (2 * e) if g > L - e else v * (g - e / 2); a = math.radians(-62 + 345 * u)
-    r = ramp(f, [(1, 2.75), (70, 2.6), (120, 2.35), (180, 2.45), (240, 3.0), (290, 2.6), (320, 2.5), (361, 1.75)]); z = ramp(f, [(1, 1.25), (80, .50), (150, .62), (225, 1.55), (286, 1.95), (320, 2.0), (361, 1.46)])
-    tz = ramp(f, [(1, 1.18), (80, .72), (170, .74), (230, 1.05), (286, 1.0), (320, 1.04), (361, 1.36)]); off = ramp(f, [(1, .28), (90, .10), (200, .14), (260, .05), (361, .22)])
+    r = ramp(f, [(1, 2.75), (70, 2.6), (120, 2.35), (180, 2.45), (240, 3.0), (290, 2.6), (320, 2.5), (361, 1.75)]); z = ramp(f, [(1, 1.25), (80, .50), (150, .62), (225, 1.55), (286, 1.62), (320, 1.60), (361, 1.50)])
+    tz = ramp(f, [(1, 1.18), (80, .72), (170, .74), (230, 1.05), (286, 1.06), (320, 1.10), (361, 1.36)]); off = ramp(f, [(1, .28), (90, .10), (200, .14), (260, .05), (361, .22)])
     return Vector((r * math.cos(a), r * math.sin(a), z)), Vector((0, 0, tz)) + Vector((-math.sin(a), math.cos(a), 0)) * off
 cams = [cam_state(i)[0] for i in range(1, n + 1)]
 cam = bpy.data.objects.new("Cam", bpy.data.cameras.new("Cam")); sc.collection.objects.link(cam); sc.camera = cam; cam.data.lens = 25; cam.data.clip_start = .02; cam.data.clip_end = 300; cam.rotation_mode = "QUATERNION"; cam.data.dof.use_dof = beauty; cam.data.dof.aperture_fstop = 4.; lastq = None
@@ -77,8 +77,8 @@ for i in range(1, n + 1):
     if lastq and q.dot(lastq) < 0: q.negate()
     lastq = q; cam.location = p; cam.rotation_quaternion = q; cam.data.dof.focus_distance = max(.6, (Vector((0, 0, 1)) - p).length - .1); keyf(cam, "location", "rotation_quaternion", f=i); cam.data.dof.keyframe_insert("focus_distance", frame=i)
 
-# --- bullets, drawn large enough for a phone. First flight skims over the spin; second dives into the water ring ---
-bm = lathe("Bullet", [(.001, .040), (.007, .034), (.0125, .024), (.0165, .009), (.0175, 0), (.0175, -.022), (.016, -.024), (.016, -.027), (.0175, -.029), (.0175, -.035), (.015, -.037)]); bm.materials.append(mat("Brass", (.95, .55, .16), .16, Metallic=1.))
+# --- bullets, about 4 cm long: a little over life size, so they read on a phone without looking like props. First flight skims over the spin; second dives into the water ring ---
+bm = lathe("Bullet", [(.001, .040), (.007, .034), (.0125, .024), (.0165, .009), (.0175, 0), (.0175, -.022), (.016, -.024), (.016, -.027), (.0175, -.029), (.0175, -.035), (.015, -.037)]); bm.transform(Matrix.Diagonal((.55, .46, .46, 1))); bm.materials.append(mat("Brass", (.95, .55, .16), .16, Metallic=1.))
 def torus(b):
     V = [[b.verts.new((.055 * math.sin(q), (1 + .055 * math.cos(q)) * math.cos(a), (1 + .055 * math.cos(q)) * math.sin(a))) for q in [math.pi * j / 3 for j in range(6)]] for a in [2 * math.pi * i / 36 for i in range(36)]]
     for i in range(36):
@@ -92,23 +92,24 @@ for b, (x, z, y1) in enumerate(FIRST):
     o = add(f"Shot{b}", bm, "hero")
     for i in range(1, n + 1):
         p = Vector((x, y1 + RUN[i] - RUN[124], z)); o.location = p; o.rotation_euler = (RUN[i] * 9, 0, math.pi / 2); o.hide_render = abs(p.y) > 20 or near(p, i) < .32; keyf(o, "location", "rotation_euler", "hide_render", f=i)
-big = add("NearMiss", bm, "hero"); big.scale = (2.7,) * 3   # opens the film: one round tears past the lens and the dancer's ear
+big = add("NearMiss", bm, "hero"); big.scale = (1.5,) * 3   # opens the film: one round tears past the lens and the dancer's ear
 for i in range(1, n + 1):
     u = (i - 6) / 30; p = Vector((1.24, -3.5, 1.16)).lerp(Vector((.30, 0, 1.56)), u); big.location = p; big.rotation_euler = (i * .55, 0, math.pi / 2 + .262); big.hide_render = i > 100; keyf(big, "location", "rotation_euler", "hide_render", f=i)
 for r in range(7):
     q = add(f"Wake{r}", rm, "mid"); u = .12 + r * .13; q.location = Vector((1.24, -3.5, 1.16)).lerp(Vector((.30, 0, 1.56)), u); q.rotation_euler = (0, 0, math.pi / 2 + .262); born = 6 + 30 * u + 3
     for i in range(1, 100, 2): g = i - born; s = (.05 + .13 * (1 - math.exp(-g / 7))) * (1 - sm((g - 8) / 16)) if g > 0 else 0.; q.scale = (s, s, s); keyf(q, "scale", f=i)
 SEC = []
-while len(SEC) < 34:
-    a = 2 * math.pi * (len(SEC) + rnd.uniform(-.25, .25)) / 34; SEC.append((a, rnd.uniform(-.035, .035), (rnd.uniform(279, 288) if math.cos(a + math.pi / 2) > .8 else rnd.uniform(258, 284)), rnd.uniform(-1, 1), rnd.random()))
+while len(SEC) < 46:
+    a = 2 * math.pi * (len(SEC) + rnd.uniform(-.45, .45)) / 46; SEC.append((a, rnd.uniform(-.014, .014), (rnd.uniform(279, 288) if math.cos(a + math.pi / 2) > .8 else rnd.uniform(258, 284)), rnd.uniform(-1, 1), rnd.random()))
 def fall(z, t):
     t0 = math.sqrt(2 * (z - .02) / 9.8); return z - 4.9 * t * t if t < t0 else .02
 for b, (a, dz, stop, tw, d) in enumerate(SEC):
+    # nose in the water, each a few degrees off
     o = add(f"Dive{b}", bm, "hero"); q = add(f"Ripple{b}", rm, "hero"); u = Vector((math.cos(a), math.sin(a), 0)); rel = 324 + 7 * d; q.rotation_euler = (0, 0, a)
     for i in range(1, n + 1):
-        t = scene(i) * 6; r0 = 1.16 - dent(a, i) + .035 * math.sin(3 * a + t) + .02 * math.sin(7 * a - 1.7 * t); z0 = 1.06 + .05 * math.sin(2 * a + .8 * t) + .018 * math.sin(5 * a - 2 * t) + dz; back = 8. * max(0., (stop - i) / 42) ** 2.3; tt = max(0., (i - rel) / 24); p = u * (r0 + .055 + back); p.z = fall(z0, tt) if tt else z0
-        o.location = p; o.rotation_euler = (back * 6, tt * 3 * tw, a + math.pi); o.hide_render = back > 9 or i < 214 or near(p, i) < .32; keyf(o, "location", "rotation_euler", "hide_render", f=i)
-        if i % 2: g = i - stop + 8; s = (.02 + .055 * (1 - math.exp(-g / 9))) * (1 - sm((g - 16) / 22)) if g > 0 else 0.; q.location = (u.x * (r0 + .07), u.y * (r0 + .07), z0); q.scale = (s, s, s); keyf(q, "location", "scale", f=i)
+        t = scene(i) * 6; r0 = 1.16 - dent(a, i) + .035 * math.sin(3 * a + t) + .02 * math.sin(7 * a - 1.7 * t); z0 = 1.06 + .05 * math.sin(2 * a + .8 * t) + .018 * math.sin(5 * a - 2 * t) + dz; back = 8. * max(0., (stop - i) / 42) ** 2.3; tt = max(0., (i - rel) / 24); p = u * (r0 + float(swell(a, t)) + .010 + back); p.z = fall(z0, tt) if tt else z0
+        o.location = p; o.rotation_euler = (back * 6, tt * 3 * tw + .16 * tw, a + math.pi + .22 * math.sin(9 * d)); o.hide_render = back > 9 or i < 214 or near(p, i) < .32; keyf(o, "location", "rotation_euler", "hide_render", f=i)
+        if i % 2: g = i - stop + 8; s = (.014 + .034 * (1 - math.exp(-g / 9))) * (1 - sm((g - 16) / 22)) if g > 0 else 0.; q.location = (u.x * (r0 + .07), u.y * (r0 + .07), z0); q.scale = (s, s, s); keyf(q, "location", "scale", f=i)
 
 # --- rain hangs, is swept into the ring, and falls again when the ring lets go ---
 dm = bm_mesh("Drop", lambda b: bmesh.ops.create_icosphere(b, subdivisions=2, radius=1)); dm.materials.append(water)
