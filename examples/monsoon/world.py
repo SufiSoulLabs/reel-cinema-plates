@@ -77,8 +77,8 @@ for i in range(1, n + 1):
     if lastq and q.dot(lastq) < 0: q.negate()
     lastq = q; cam.location = p; cam.rotation_quaternion = q; cam.data.dof.focus_distance = max(.6, (Vector((0, 0, 1)) - p).length - .1); keyf(cam, "location", "rotation_quaternion", f=i); cam.data.dof.keyframe_insert("focus_distance", frame=i)
 
-# --- bullets, about 4 cm long: a little over life size, so they read on a phone without looking like props. First flight skims over the spin; second dives into the water ring ---
-bm = lathe("Bullet", [(.001, .040), (.007, .034), (.0125, .024), (.0165, .009), (.0175, 0), (.0175, -.022), (.016, -.024), (.016, -.027), (.0175, -.029), (.0175, -.035), (.015, -.037)]); bm.transform(Matrix.Diagonal((.55, .46, .46, 1))); bm.materials.append(mat("Brass", (.95, .55, .16), .16, Metallic=1.))
+# --- bullets at life size, about 3.4 cm by 1 cm. Bigger ones were noticed at once. First flight skims over the spin; second dives into the water ring ---
+bm = lathe("Bullet", [(.001, .040), (.007, .034), (.0125, .024), (.0165, .009), (.0175, 0), (.0175, -.022), (.016, -.024), (.016, -.027), (.0175, -.029), (.0175, -.035), (.015, -.037)]); bm.transform(Matrix.Diagonal((.45, .29, .29, 1))); bm.materials.append(mat("Brass", (.95, .55, .16), .16, Metallic=1.))
 def torus(b):
     V = [[b.verts.new((.055 * math.sin(q), (1 + .055 * math.cos(q)) * math.cos(a), (1 + .055 * math.cos(q)) * math.sin(a))) for q in [math.pi * j / 3 for j in range(6)]] for a in [2 * math.pi * i / 36 for i in range(36)]]
     for i in range(36):
@@ -92,7 +92,7 @@ for b, (x, z, y1) in enumerate(FIRST):
     o = add(f"Shot{b}", bm, "hero")
     for i in range(1, n + 1):
         p = Vector((x, y1 + RUN[i] - RUN[124], z)); o.location = p; o.rotation_euler = (RUN[i] * 9, 0, math.pi / 2); o.hide_render = abs(p.y) > 20 or near(p, i) < .32; keyf(o, "location", "rotation_euler", "hide_render", f=i)
-big = add("NearMiss", bm, "hero"); big.scale = (1.5,) * 3   # opens the film: one round tears past the lens and the dancer's ear
+big = add("NearMiss", bm, "hero"); big.scale = (1.3,) * 3   # opens the film: one round tears past the lens and the dancer's ear
 for i in range(1, n + 1):
     u = (i - 6) / 30; p = Vector((1.24, -3.5, 1.16)).lerp(Vector((.30, 0, 1.56)), u); big.location = p; big.rotation_euler = (i * .55, 0, math.pi / 2 + .262); big.hide_render = i > 100; keyf(big, "location", "rotation_euler", "hide_render", f=i)
 for r in range(7):
@@ -107,8 +107,8 @@ for b, (a, dz, stop, tw, d) in enumerate(SEC):
     # nose in the water, each a few degrees off
     o = add(f"Dive{b}", bm, "hero"); q = add(f"Ripple{b}", rm, "hero"); u = Vector((math.cos(a), math.sin(a), 0)); rel = 324 + 7 * d; q.rotation_euler = (0, 0, a)
     for i in range(1, n + 1):
-        t = scene(i) * 6; r0 = 1.16 - dent(a, i) + .035 * math.sin(3 * a + t) + .02 * math.sin(7 * a - 1.7 * t); z0 = 1.06 + .05 * math.sin(2 * a + .8 * t) + .018 * math.sin(5 * a - 2 * t) + dz; back = 8. * max(0., (stop - i) / 42) ** 2.3; tt = max(0., (i - rel) / 24); p = u * (r0 + float(swell(a, t)) + .010 + back); p.z = fall(z0, tt) if tt else z0
-        o.location = p; o.rotation_euler = (back * 6, tt * 3 * tw + .16 * tw, a + math.pi + .22 * math.sin(9 * d)); o.hide_render = back > 9 or i < 214 or near(p, i) < .32; keyf(o, "location", "rotation_euler", "hide_render", f=i)
+        t = scene(i) * 6; r0 = 1.16 - dent(a, i) + .035 * math.sin(3 * a + t) + .02 * math.sin(7 * a - 1.7 * t); z0 = 1.06 + .05 * math.sin(2 * a + .8 * t) + .018 * math.sin(5 * a - 2 * t) + dz; back = 8. * max(0., (stop - i) / 42) ** 2.3; tt = max(0., (i - rel) / 24); p = u * (r0 + float(swell(a, t)) + .007 + back); p.z = fall(z0, tt) if tt else z0
+        o.location = p; o.rotation_euler = (back * 6, tt * 3 * tw + .16 * tw, a + math.pi + .22 * math.sin(9 * d)); o.hide_render = back > 9 or i < 214 or near(p, i) < .6; keyf(o, "location", "rotation_euler", "hide_render", f=i)   # a wide lens balloons anything closer
         if i % 2: g = i - stop + 8; s = (.014 + .034 * (1 - math.exp(-g / 9))) * (1 - sm((g - 16) / 22)) if g > 0 else 0.; q.location = (u.x * (r0 + .07), u.y * (r0 + .07), z0); q.scale = (s, s, s); keyf(q, "location", "scale", f=i)
 
 # --- rain hangs, is swept into the ring, and falls again when the ring lets go ---

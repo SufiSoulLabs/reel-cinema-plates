@@ -15,6 +15,7 @@ Grey 3D layout in Blender → painted look frames → video model follows the la
 - It paints **film-crew words as objects:** "black flags", "window light", "hangs", "crane", "dolly". Describe what the eye sees.
 - A mannequin pose stays one. Give the grey figure weight on one leg, uneven arms, soft hands and flowing cloth before painting.
 - Build small props near life size, pointing where they travel and touching what stops them. Oversized or badly placed ones are noticed first.
+- It paints **comparisons** literally: "a rope of water" became real rope. Name the material itself.
 - Naming something the layout already shows can **double it** (two moons).
 - It may **reassemble** things shown apart. Say how many parts there are, where, and that they are separate.
 - Layout control and subject references do not fit in one WanGP video pass, so fix identity in the look frames, with the same description word for word every time.

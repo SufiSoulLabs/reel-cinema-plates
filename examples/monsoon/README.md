@@ -9,4 +9,6 @@ Set `MPFB_DATA` to `src/mpfb/data` in a clone of makehumancommunity/mpfb2 (body 
 
 Fixed after the first stills: the cape stays below the collar, the ring is a thin main stream with two coiling strands, the opening is closer and the ending faces the dancer. After the first colour still: rain is beads or threads, never bullet-shaped, and the cape no longer cuts through the hips.
 
+After the second: a dancer's stance, knee-length cape, wrap dress, bullets at life size (3.4 cm) and nose-first in the water. Her settled face is in `stills/her_face.jpg`; wording is in `look_briefs.json`.
+
 Next: choose the look frames, then the AI render.
