@@ -30,7 +30,7 @@ rest=np.array([ringpts(.80*L*r/(Rw-1))+[0,0,-.6*L*r/(Rw-1)] for r in range(Rw)])
 X=rest+nk; Xo=X.copy()
 def cap(X,a,b,r):
     d=b-a; t=np.clip(((X-a)@d)/(d@d),0,1)[...,None]; c=a+t*d; w=X-c; l=np.linalg.norm(w,axis=-1,keepdims=True); return np.where(l<r,c+w/np.maximum(l,1e-6)*r,X)
-def step(X,Xo,top,caps,dt,t):
+def step(X,Xo,top,caps,dt,t,up):
     vel=(X-Xo)*.990; Xn=X+vel+(A(0,0,-9.8)+A(.5*math.sin(2*t),.6,0))*dt*dt; Xo=X; X=Xn
     for _ in range(14):
         X[0]=top[0]; X[1]=top[1]
@@ -39,15 +39,16 @@ def step(X,Xo,top,caps,dt,t):
                 w=b-a; l=np.linalg.norm(w,axis=2); c=(w*((l-d)/np.maximum(l,1e-6)*.5)[...,None]); a+=c; b-=c
         w=X[2:]-X[:-2]; l=np.linalg.norm(w,axis=2); m=np.minimum(0,l-db*.82); c=w*(m/np.maximum(l,1e-6)*.25)[...,None]; X[:-2]+=c; X[2:]-=c
         for q in caps: X=cap(X,*q)
+        o,ax=up; h=(X-o)@ax; X=X-np.maximum(0,h-.015)[...,None]*ax   # the cape never flies above the collar
         X[...,2]=np.maximum(X[...,2],.012)
     return X,Xo
 def rig_at(f):
     R,Q=F.pose(pose_at(f)); z=Z(f); S=R['spine_03']; top=[((rest[r]+nk-F.H['spine_03'])@S.T+Q['spine_03'])@z.T for r in(0,1)]
     q={k:z@v for k,v in Q.items()}; caps=[(q['pelvis'],q['spine_03'],.145),(q['spine_03'],q['neck_01'],.10),(q['upperarm_l'],q['upperarm_r'],.085),(q['neck_01'],q['head'],.066)]
     for s in 'lr': caps+=[(q['upperarm_'+s],q['lowerarm_'+s],.066),(q['lowerarm_'+s],q['hand_'+s],.052),(q['thigh_'+s],q['calf_'+s],.10)]
-    return top,caps
-top,caps=rig_at(1)
-for i in range(420): X,Xo=step(X,Xo,top,caps,1/150,i/150)
+    return top,caps,(q['neck_01'],z@S@A(0,0,1))
+top,caps,up=rig_at(1)
+for i in range(420): X,Xo=step(X,Xo,top,caps,1/150,i/150,up)
 out={m:[] for m in M}; cape=[]; bun=[]; info=[]; tS=0; last=1/150
 import itertools
 u,v=np.meshgrid(np.linspace(0,2*np.pi,16,endpoint=False),np.linspace(.15,np.pi-.15,9)); ball=np.stack([np.sin(v)*np.cos(u),np.sin(v)*np.sin(u),np.cos(v)],-1).reshape(-1,3)
@@ -56,7 +57,7 @@ for i in range(N):
     f=1+i
     if i:
         dT=scene(f)-scene(f-1); ns=max(2,math.ceil(dT*220)); dt=dT/ns
-        for j in range(ns): top,caps=rig_at(f-1+(j+1)/ns); Xo=X-(X-Xo)*(dt/last); X,Xo=step(X,Xo,top,caps,dt,tS); last=dt; tS+=dt
+        for j in range(ns): top,caps,up=rig_at(f-1+(j+1)/ns); Xo=X-(X-Xo)*(dt/last); X,Xo=step(X,Xo,top,caps,dt,tS,up); last=dt; tS+=dt
     p=pose_at(f); z=Z(f)
     for m,(idx,fs) in M.items():
         w,R,Q=F.skin(p,idx)
@@ -65,13 +66,17 @@ for i in range(N):
     bun.append(((ball*[.05,.045,.05]+[0,.085,top_-.05]-F.H['head'])@R['head'].T+Q['head'])@z.T); cape.append(X.reshape(-1,3).copy())
     info.append(float(out['Skin'][-1][:,2].max()))
 # the ring of water: a wavering tube that closes round the dancer behind the sweeping arm
-U,Sg=150,12; ring=[]; aa=np.arange(U)*2*np.pi/U; bb=np.arange(Sg)*2*np.pi/Sg
+U,Sg=260,10; ring=[]; thin=[[],[]]; aa=np.arange(U)*2*np.pi/U; bb=np.arange(Sg)*2*np.pi/Sg
 for i in range(N):
     f=1+i; t=scene(f)*6; lag=((aa-math.radians(yaw(212)))%(2*np.pi))/(2*np.pi); g=np.array([sm((f-206-40*l)/20) for l in lag])*(1-sm((f-322)/9))
-    rad=1.0+.035*np.sin(3*aa+t)+.02*np.sin(7*aa-1.7*t); hz=1.06+.05*np.sin(2*aa+.8*t)+.018*np.sin(5*aa-2*t); k=g*.060*(1+.28*np.sin(4*aa+1.3*t)+.18*np.sin(11*aa-2.2*t))+1e-4
+    rad=1.16+.035*np.sin(3*aa+t)+.02*np.sin(7*aa-1.7*t); hz=1.06+.05*np.sin(2*aa+.8*t)+.018*np.sin(5*aa-2*t); k=g*.036*(1+.38*np.sin(4*aa+1.3*t)+.26*np.sin(11*aa-2.2*t)+.20*np.sin(23*aa+3*t))+1e-4
     ring.append(np.stack([(rad[:,None]+k[:,None]*np.cos(bb))*np.cos(aa)[:,None],(rad[:,None]+k[:,None]*np.cos(bb))*np.sin(aa)[:,None],hz[:,None]+k[:,None]*np.sin(bb)*1.25],-1).reshape(-1,3))
-out.update(Cape=cape,Bun=bun,WaterRing=ring); fc={m:M[m][1] for m in M}
+    for s_,(w,q0) in enumerate(((9,0.),(7,2.4))):   # thin ribbons of water coiling round the main one
+        q=w*aa+q0+1.6*t; rr=rad+.085*np.cos(q); hh=hz+.095*np.sin(q); kk=g*.0085*(1+.7*np.sin(13*aa+q0-2*t))*(np.sin(3*aa+q0+.7*t)>-.75)+1e-4
+        thin[s_].append(np.stack([(rr[:,None]+kk[:,None]*np.cos(bb))*np.cos(aa)[:,None],(rr[:,None]+kk[:,None]*np.cos(bb))*np.sin(aa)[:,None],hh[:,None]+kk[:,None]*np.sin(bb)],-1).reshape(-1,3))
+out.update(Cape=cape,Bun=bun,WaterRing=ring,StrandA=thin[0],StrandB=thin[1]); fc={m:M[m][1] for m in M}
 fc['Cape']=[[r*C+c,r*C+c+1,(r+1)*C+c+1,(r+1)*C+c] for r in range(Rw-1) for c in range(C-1)]; fc['Bun']=bf; fc['WaterRing']=[[a*Sg+b,((a+1)%U)*Sg+b,((a+1)%U)*Sg+(b+1)%Sg,a*Sg+(b+1)%Sg] for a in range(U) for b in range(Sg)]
+fc['StrandA']=fc['StrandB']=fc['WaterRing']
 for m in out: F.pc2(m+'.pc2',out[m])
 json.dump(dict(mesh={m:dict(v=np.asarray(out[m][0]).tolist(),f=fc[m]) for m in out},top=info),open('fig.json','w'))
 print('OK',round(time.time()-t0),'s; top',[round(info[i],2) for i in range(0,361,24)],'cape',np.array(cape).min((0,1)).round(2),np.array(cape).max((0,1)).round(2),'finite',np.isfinite(np.array(cape)).all())
