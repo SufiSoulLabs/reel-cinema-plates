@@ -107,7 +107,7 @@ Two approved films set the minimum. New work must match or beat them.
 
 ### Keeping a subject the same
 
-Anything seen more than once (person, animal, object, vehicle, place) goes in the manifest's `subjects` table with one fixed description and, ideally, a `sheet` image showing it from several sides. Write `{id}` in a prompt, or list it in the beat's `subjects`, and the same words go into every beat. `look_frame_brief()` lists the images and wording for painting each look frame. Try the subject in cheap stills at its hardest angle and light before any video.
+Anything seen more than once (person, animal, object, vehicle, place) goes in the manifest's `subjects` table with one fixed description and, ideally, a `sheet` image showing it from several sides. Write `{id}` in a prompt, or list it in the beat's `subjects`, and the same words go into every beat. `look_frame_brief()` lists the images and wording for painting each look frame. Every brief ends with `CINEMATIC_FINISH`, our recipe for light, colour, depth and texture; set `finish` to replace it for a drawn or graphic film. Do not name something the clay already shows as if it were extra: a sphere plus "a pale moon" gave two moons. Try the subject in cheap stills at its hardest angle and light before any video.
 
 ## 7. Checks before anyone sees it
 

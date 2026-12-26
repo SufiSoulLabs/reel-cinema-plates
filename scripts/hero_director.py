@@ -261,10 +261,19 @@ def apply_subject_locks(spec: dict[str, Any]) -> dict[str, Any]:
     return out
 
 
+CINEMATIC_FINISH = (
+    "Finish it like a frame from a big-screen film: one clear main light with a direction, answered by one contrasting colour in the shadows. "
+    "Shadows are deep but still show colour and shape. Haze and distance soften each layer behind the last. "
+    "The subject has the strongest contrast in the frame and a clean edge of light. "
+    "Real textures with small imperfections, a gentle glow on the highlights, fine film grain. Nothing plastic, nothing evenly lit."
+)
+
+
 def look_frame_brief(spec: dict[str, Any], beat_key: str, clay_frame: str) -> dict[str, Any]:
     """Prompt and ordered reference images for painting one look frame with an image-edit model.
 
     WanGP cannot combine layout control with subject references in one video pass, so a subject's identity is fixed here.
+    `finish` on the beat or the manifest replaces `CINEMATIC_FINISH`, for example for an illustrated film; an empty string drops it.
     """
     beat = next((b for b in apply_subject_locks(spec)["beats"] if b.get("key") == beat_key), None)
     raw = next((b for b in spec["beats"] if b.get("key") == beat_key), None)
@@ -278,7 +287,7 @@ def look_frame_brief(spec: dict[str, Any], beat_key: str, clay_frame: str) -> di
         if subs.get(sid, {}).get("sheet"):
             refs.append(str(subs[sid]["sheet"]))
             lines.append(f"Image {len(refs)} shows the {sid.replace('_', ' ')}: copy its shape, materials, colours and marks, never its pose, angle or background.")
-    return {"beat": beat_key, "refs": refs, "prompt": " ".join([*lines, beat["prompt"]])}
+    return {"beat": beat_key, "refs": refs, "prompt": " ".join(filter(None, [*lines, beat["prompt"], raw.get("finish", spec.get("finish", CINEMATIC_FINISH))]))}
 
 
 NATIVE_24FPS_ENGINES = frozenset({"ltx25_layout", "i2v_ti2v_5b"})

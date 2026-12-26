@@ -5,7 +5,7 @@ from pathlib import Path
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-from scripts.hero_director import apply_subject_locks, check_subject_locks, find_set_words, lint_antislop_prompts, look_frame_brief
+from scripts.hero_director import CINEMATIC_FINISH, apply_subject_locks, check_subject_locks, find_set_words, lint_antislop_prompts, look_frame_brief
 
 THINGS = {
     "dancer": "an adult dancer with a small topknot, a short saffron cape and wide teal trousers",
@@ -66,3 +66,12 @@ def test_crew_words_are_warned_about(text):
 @pytest.mark.parametrize("text", ["Red flags snap in the wind.", "Light falls through a window.", "Lanterns hang over the street.", "It floats, lit softly from the left."])
 def test_ordinary_scenes_are_not(text):
     assert find_set_words(text) == []
+
+
+def test_cinematic_finish_is_the_default_and_can_be_replaced():
+    spec = _spec("valley", ["{valley} at dawn."])
+    assert look_frame_brief(spec, "b0", "c.png")["prompt"].endswith(CINEMATIC_FINISH)
+    assert look_frame_brief({**spec, "finish": "Flat ink print."}, "b0", "c.png")["prompt"].endswith("Flat ink print.")
+    spec["beats"][0]["finish"] = ""
+    assert "big-screen" not in look_frame_brief(spec, "b0", "c.png")["prompt"]
+    assert find_set_words(CINEMATIC_FINISH) == []
