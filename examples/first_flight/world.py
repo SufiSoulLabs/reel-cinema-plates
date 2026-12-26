@@ -31,7 +31,7 @@ def drop(p, r, long=1.0, way=(0, 0, 1)):
     bpy.ops.mesh.primitive_uv_sphere_add(segments=10, ring_count=7, radius=r, location=p)
     o = bpy.context.object
     o.scale, o.rotation_euler = (1, 1, long), Vector(way).to_track_quat("Z", "Y").to_euler()
-    tag(o, "hero")
+    tag(o, "hero", (.62, .78, .92))
 
 
 def scarf(at, along, side):     # her long cotton headscarf, pulled straight by the speed
@@ -46,19 +46,26 @@ if MOMENT == "launch":
         r = math.hypot(x, y)
         return x, y, -.05 * (r < 1.5) + .035 * math.sin(5 * (r - 1.5)) * math.exp(-max(0, r - 1.5) / 1.6) * (r > 1.5)
 
-    def crown(u, v):            # the splash itself: one thin sheet leaning outward, drawn up into fingers
-        a = 2 * math.pi * u
-        n = noise.noise(Vector((2.2 * math.cos(a), 2.2 * math.sin(a), 4)))
-        finger = max(0, math.sin(19 * a + 5 * n)) ** 3
-        h = (.52 + .34 * n + .42 * finger * v ** 2) * v
-        r = 1.5 + .75 * v ** 1.7 + .10 * n + .05 * math.sin(9 * a + 6 * v)
-        return r * math.cos(a), r * math.sin(a), h
-    grid("Crown", crown, 720, 40, "hero", .006)
-    grid("Water", flat, 420, 420, "mid")
-    for k in range(420):        # spray torn off the top of the swell
-        a, h = rnd.uniform(0, 6.283), rnd.random() ** 1.9
-        r = 2.1 + rnd.uniform(-.15, .4) + .9 * h
-        drop((r * math.cos(a), r * math.sin(a), .45 + 1.3 * h), rnd.uniform(.006, .026) * (1.2 - .7 * h), rnd.uniform(1, 2.2), (math.cos(a), math.sin(a), 1.2))
+    vs, fs = [], []             # thrown water: thousands of drops and short threads, dense at the foot, ragged above. A smooth skin is painted as glass
+
+    def bead(p, r, way, long):
+        b, w = len(vs), Vector(way).normalized()
+        a = w.orthogonal().normalized()
+        c = w.cross(a)
+        for q in range(1, 6):
+            t = math.pi * q / 6
+            vs.extend(tuple(Vector(p) + w * (r * long * math.cos(t)) + (a * math.cos(f) + c * math.sin(f)) * r * math.sin(t)) for f in [2 * math.pi * k / 8 for k in range(8)])
+        fs.extend([b + q * 8 + k, b + (q + 1) * 8 + k, b + (q + 1) * 8 + (k + 1) % 8, b + q * 8 + (k + 1) % 8] for q in range(4) for k in range(8))
+        fs.extend(([b + k for k in range(8)][::-1], [b + 32 + k for k in range(8)]))
+    for k in range(5200):
+        a, u = rnd.uniform(0, 6.283), rnd.random() ** 1.7
+        n = noise.noise(Vector((2.2 * math.cos(a), 2.2 * math.sin(a), 4))) + .6 * noise.noise(Vector((7 * math.cos(a), 7 * math.sin(a), 9)))
+        top = max(.12, .75 + 1.1 * n)
+        h = top * u
+        r = 1.45 + .55 * h + .12 * n + rnd.gauss(0, .03 + .16 * u)
+        out = (math.cos(a) * .7, math.sin(a) * .7, 1.3 - 1.4 * u)
+        bead((r * math.cos(a), r * math.sin(a), h + .01), rnd.uniform(.004, .012) * (1.5 - u) * (2.2 if rnd.random() < .05 else 1), out, rnd.choice((1, 1, 1.4, 3, 6)) * (1.2 - .5 * u))
+    tag(mesh("Splash", vs, fs, "hero"), "hero", (.62, .78, .92))
     for k in range(90):         # water dragged up beneath her feet
         h = rnd.random()
         drop((rnd.gauss(0, .05 + .10 * (1 - h)), rnd.gauss(0, .05 + .10 * (1 - h)), .1 + 1.75 * h), rnd.uniform(.006, .02), rnd.uniform(2, 6))

@@ -1,12 +1,12 @@
 import numpy as np,math,json,sys,time; from pathlib import Path; sys.path.insert(0,str(Path(__file__).resolve().parents[2])); import scripts.posed_figure as F
 from clock import *
 t0=time.time(); A=lambda *a:np.array(a,float)
-stand=dict(pel=A(.035,0,.895),pit=2,yaw=0,roll=4,sp=1,tw=5,hp=-9,hy=-10,hl=A(.30,-.03,.90),hr=A(-.25,-.10,.90),el=A(.4,1,0),er=A(-.4,1,0),fl=A(.07,.02,.075,10,0),fr=A(-.13,-.13,.075,-24,0),kl=A(.1,-1,0),kr=A(-.25,-1,0),al=A(.10,-.15,-1),ar=A(-.05,-.25,-1),cl=24,cr=28)
+stand=dict(pel=A(.035,0,.895),pit=2,yaw=0,roll=4,sp=1,tw=5,hp=-9,hy=-10,hl=A(.30,-.03,.90),hr=A(-.25,-.10,.90),el=A(.4,1,0),er=A(-.4,1,0),fl=A(.07,.02,.075,10,0),fr=A(-.13,-.13,.075,-24,0),kl=A(.1,-1,0),kr=A(-.25,-1,0),al=A(.10,-.15,-1),ar=A(-.05,-.25,-1),cl=24,cr=28,nl=A(0,0,0))
 P=lambda **q:{**stand,**q}
 low=P(pel=A(.02,.10,.50),pit=-50,roll=8,sp=-5,tw=14,hp=10,hl=A(.72,-.30,1.02),hr=A(-.60,-.42,.42),el=A(.2,1,.3),er=A(-.2,.6,1),al=A(1,-.2,.35),ar=A(-1,-.3,-.2),cl=5,cr=5,fl=A(.10,-.02,.075,20,0),fr=A(-.80,.20,.075,-50,0),kl=A(.5,-1,.2),kr=A(-.2,-.5,1))
 low2={**low,'pel':A(.02,.08,.54),'roll':-6,'tw':-14,'hl':A(.74,-.28,.62),'hr':A(-.66,-.34,.86)}
 rise=P(pel=A(.05,.02,.84),pit=-10,roll=-5,sp=-1,tw=-10,hp=-4,hl=A(.64,-.26,1.20),hr=A(-.62,-.12,1.02),al=A(1,-.2,.2),ar=A(-1,-.1,.1),cl=5,cr=5,fl=A(.08,0,.075,10,0),fr=A(-.30,.22,.16,-20,-20),kr=A(-.5,-1,0))
-hold=P(pel=A(.03,.01,.89),pit=5,roll=5,sp=2.5,tw=-9,hp=-10,hy=10,hl=A(.60,-.20,1.40),hr=A(-.58,.02,1.00),el=A(.5,.8,-.3),er=A(-.4,1,.1),al=A(1,-.25,.45),ar=A(-1,.05,-.25),cl=12,cr=16,fl=A(.07,-.04,.075,14,0),fr=A(-.17,.20,.10,-34,-18))
+hold=P(pel=A(.03,.01,.89),pit=5,roll=5,sp=2.5,tw=-9,hp=-10,hy=10,hl=A(.52,-.36,1.33),hr=A(-.56,.06,.98),el=A(.4,.6,-.8),er=A(-.4,1,.1),al=A(.16,-.10,1),nl=A(.87,-.50,0),ar=A(-1,.05,-.25),cl=12,cr=16,fl=A(.07,-.04,.075,14,0),fr=A(-.17,.20,.10,-34,-18))
 end={**stand,'hp':-4,'hy':-6}
 KEY=[(1,stand),(14,stand),(66,low),(168,low2),(222,rise),(262,hold),(322,hold),(350,end),(361,end)]
 LIFT=float(F.H['pelvis'][2]+F.H['thigh_l'][2])/2-.880   # keeps the legs long and nearly straight when the body changes
@@ -76,18 +76,8 @@ for i in range(N):
         out[m].append(w@z.T)
     bun.append(((ball*[.05,.045,.05]+[0,.085,top_-.05]-F.H['head'])@R['head'].T+Q['head'])@z.T); cape.append(X.reshape(-1,3).copy()); wisp.append(((WISP-F.H['head'])@R['head'].T+Q['head'])@z.T)
     info.append(float(out['Skin'][-1][:,2].max()))
-# the ring of water: a wavering tube that closes round the dancer behind the sweeping arm
-U,Sg=260,10; ring=[]; thin=[[],[]]; aa=np.arange(U)*2*np.pi/U; bb=np.arange(Sg)*2*np.pi/Sg
-for i in range(N):
-    f=1+i; t=scene(f)*6; lag=((aa-math.radians(yaw(212)))%(2*np.pi))/(2*np.pi); g=np.array([sm((f-206-40*l)/20) for l in lag])*(1-sm((f-322)/9))
-    rad=1.16-np.array([dent(x,f) for x in aa])+.035*np.sin(3*aa+t)+.02*np.sin(7*aa-1.7*t); hz=1.06+.05*np.sin(2*aa+.8*t)+.018*np.sin(5*aa-2*t); k=g*swell(aa,t)+1e-4   # swelling and pinching, so it reads as liquid and not as a hoop
-    ring.append(np.stack([(rad[:,None]+k[:,None]*np.cos(bb))*np.cos(aa)[:,None],(rad[:,None]+k[:,None]*np.cos(bb))*np.sin(aa)[:,None],hz[:,None]+k[:,None]*np.sin(bb)*1.25],-1).reshape(-1,3))
-    for s_,(w,q0) in enumerate(((9,0.),(7,2.4))):   # thin ribbons of water coiling round the main one
-        q=w*aa+q0+1.6*t; rr=rad+.085*np.cos(q); hh=hz+.095*np.sin(q); kk=g*.0085*(1+.7*np.sin(13*aa+q0-2*t))*np.clip(2.5*np.sin(3*aa+q0+.7*t)-.8,0,1.3)+1e-4   # short ribbons, never a closed coil
-        thin[s_].append(np.stack([(rr[:,None]+kk[:,None]*np.cos(bb))*np.cos(aa)[:,None],(rr[:,None]+kk[:,None]*np.cos(bb))*np.sin(aa)[:,None],hh[:,None]+kk[:,None]*np.sin(bb)],-1).reshape(-1,3))
-out.update(Cape=cape,Bun=bun,Wisps=wisp,WaterRing=ring,StrandA=thin[0],StrandB=thin[1]); fc={m:M[m][1] for m in M}
-fc['Cape']=[[r*C+c,r*C+c+1,(r+1)*C+c+1,(r+1)*C+c] for r in range(Rw-1) for c in range(C-1)]; fc['Bun']=bf; fc['Wisps']=wf; fc['WaterRing']=[[a*Sg+b,((a+1)%U)*Sg+b,((a+1)%U)*Sg+(b+1)%Sg,a*Sg+(b+1)%Sg] for a in range(U) for b in range(Sg)]
-fc['StrandA']=fc['StrandB']=fc['WaterRing']
+out.update(Cape=cape,Bun=bun,Wisps=wisp); fc={m:M[m][1] for m in M}
+fc['Cape']=[[r*C+c,r*C+c+1,(r+1)*C+c+1,(r+1)*C+c] for r in range(Rw-1) for c in range(C-1)]; fc['Bun']=bf; fc['Wisps']=wf
 for m in out: F.pc2(m+'.pc2',out[m])
 json.dump(dict(mesh={m:dict(v=np.asarray(out[m][0]).tolist(),f=fc[m]) for m in out},top=info),open('fig.json','w'))
 print('OK',round(time.time()-t0),'s; top',[round(info[i],2) for i in range(0,361,24)],'cape',np.array(cape).min((0,1)).round(2),np.array(cape).max((0,1)).round(2),'finite',np.isfinite(np.array(cape)).all())

@@ -3,6 +3,7 @@
 `import scripts.posed_figure as F`, then `F.skin(pose, vertex_indices)`. The body is chosen when the module loads, from the environment:
 MPFB_DATA (<clone of makehumancommunity/mpfb2>/src/mpfb/data), HERO_SEX ("female" or "male") or BODY_SHAPE (JSON for `load_human`).
 Signs: `pit`, `sp` and `hp` above zero lean BACK; a foot's fifth number above zero points the toes DOWN.
+Optional `nl` / `nr` turn a palm to face a direction; their length (0 to 1) is how far, so a pose can ease into it.
 """
 import json,math,os,struct,numpy as np
 from scripts.human_body import hero_shape,load_human
@@ -40,8 +41,8 @@ def pose(p):
             s=b[-1]; r=align(r@(T['middle_01_'+s]-H[b]),np.array(p['a'+s],float))@r
             c=p.get('n'+s)          # palm normal wanted
             if c is not None:
-                ax=r@(T['middle_01_'+s]-H[b]); ax/=np.linalg.norm(ax); n0=np.cross(H['index_01_'+s]-H[b],H['pinky_01_'+s]-H[b])*(1 if s=='l' else -1); n0=r@n0; n0-=(n0@ax)*ax; c=np.array(c,float); c=c-(c@ax)*ax
-                if np.linalg.norm(c)>1e-6: r=rot(ax,math.degrees(math.atan2(np.cross(n0,c)@ax,n0@c)))@r
+                ax=r@(T['middle_01_'+s]-H[b]); ax/=np.linalg.norm(ax); n0=np.cross(H['index_01_'+s]-H[b],H['pinky_01_'+s]-H[b])*(1 if s=='l' else -1); n0=r@n0; n0-=(n0@ax)*ax; c=np.array(c,float); k=np.linalg.norm(c); c=c-(c@ax)*ax
+                if np.linalg.norm(c)>1e-6: r=rot(ax,min(1.,k)*math.degrees(math.atan2(np.cross(n0,c)@ax,n0@c)))@r
         elif b[:-2]=='foot': r=rot((0,0,1),p['f'+b[-1]][3])@rot((1,0,0),p['f'+b[-1]][4])
         elif b[:2] in('in','mi','ri','pi'):
             s=b[-1]; w=np.cross(H['middle_01_'+s]-H['hand_'+s],np.cross(H['index_01_'+s]-H['hand_'+s],H['pinky_01_'+s]-H['hand_'+s])); r=r@rot(w,p['c'+s]*(1 if s=='l' else -1))

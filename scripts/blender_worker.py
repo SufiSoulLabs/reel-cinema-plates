@@ -972,15 +972,69 @@ def _make_rcp_blender_helpers(bpy_mod: Any, *, work_dir: Path | None = None) -> 
 
     _CLAY_ROLE_INDEX = {"default": 0, "hero": 1, "mid": 2, "bg": 3}
 
-    def tag_clay_role(obj: Any, role: str = "hero") -> int:
-        """Assign neutral clay value tier via pass_index (hero=1 bright, mid=2 medium, bg=3 dark) for LTX-2.5 silhouette clarity."""
+    def tag_clay_role(obj: Any, role: str = "hero", tint: tuple[float, float, float] | None = None) -> int:
+        """Assign neutral clay value tier via pass_index (hero=1 bright, mid=2 medium, bg=3 dark) for LTX-2.5 silhouette clarity.
+
+        `tint` colours a small thing the painter would otherwise have to guess at (copper bullets, pale blue water). Name the thing in
+        the brief as well. Set RCP_CLAY_TINT=0 to render the same scene in plain grey.
+        """
         r = str(role or "default").strip().lower()
         if r not in _CLAY_ROLE_INDEX:
             raise ValueError(f"Invalid clay role {role!r}; allowed={sorted(_CLAY_ROLE_INDEX)}")
         idx = _CLAY_ROLE_INDEX[r]
+        if tint is not None and os.environ.get("RCP_CLAY_TINT", "1") != "0":
+            idx = 4
+            if obj is not None:
+                obj.color = (*tint, 1.0)
         if obj is not None:
             obj.pass_index = idx
         return idx
+
+    def check_props(groups: dict[str, list[Any]], frame: int, *, min_px: float = 12.0, min_seen: float = 0.75, min_side: float = 0.5) -> dict[str, Any]:
+        """Can the camera really see each small thing at `frame`? Run it on every key moment before painting.
+
+        Per object: length on screen in pixels, the share of its near side that nothing covers, and how side-on it is (1 = full length,
+        near 0 = pointing at the lens). A buried, tiny or end-on prop gets painted as something else. `crop` is the box to look at.
+        """
+        from bpy_extras.object_utils import world_to_camera_view
+
+        sc = bpy_mod.context.scene
+        sc.frame_set(frame)
+        dg = bpy_mod.context.evaluated_depsgraph_get()
+        cam = sc.camera
+        eye = cam.evaluated_get(dg).matrix_world.translation
+        rw, rh = float(sc.render.resolution_x), float(sc.render.resolution_y)
+        out: dict[str, Any] = {"ok": True, "frame": int(frame), "groups": {}}
+        for name, objs in groups.items():
+            rows = []
+            for o in objs:
+                if o.hide_render:
+                    continue
+                ev = o.evaluated_get(dg)
+                pts = [ev.matrix_world @ v.co for v in ev.data.vertices]
+                scr = [world_to_camera_view(sc, cam, p) for p in pts]
+                x, y = [q.x * rw for q in scr], [(1 - q.y) * rh for q in scr]
+                if min(q.z for q in scr) <= 0 or max(x) < 0 or min(x) > rw or max(y) < 0 or min(y) > rh:
+                    continue
+                far = max(range(len(pts)), key=lambda k: (pts[k] - pts[0]).length)
+                end = max(range(len(pts)), key=lambda k: (pts[k] - pts[far]).length)
+                axis = pts[end] - pts[far]
+                side = axis.normalized().cross((pts[far] - eye).normalized()).length if axis.length else 1.0
+                seen = near_side = 0
+                for p in pts[:: max(1, len(pts) // 60)]:
+                    d = p - eye
+                    hit, at, _, _, who, _ = sc.ray_cast(dg, eye, d.normalized(), distance=d.length + 0.001)
+                    if hit and who.name == o.name and (at - p).length > 0.0015:
+                        continue        # its own far side
+                    near_side += 1
+                    seen += (not hit) or who.name == o.name
+                rows.append({"name": o.name, "px": round(max(max(x) - min(x), max(y) - min(y)), 1), "seen": round(seen / max(1, near_side), 2),
+                             "side": round(side, 2), "crop": [round(v) for v in (min(x), min(y), max(x), max(y))]})
+            bad = [r["name"] for r in rows if r["px"] < min_px or r["seen"] < min_seen or r["side"] < min_side]
+            ok = bool(rows) and len(bad) <= 0.25 * len(rows)
+            out["groups"][name] = {"ok": ok, "in_frame": len(rows), "bad": bad, "objects": rows}
+            out["ok"] = out["ok"] and ok
+        return out
 
     def check_scene_obb_overlaps(objs: list[Any], *, tol: float = 1e-4) -> list[dict[str, Any]]:
         """Run exact 15-axis SAT OBB overlap checks on Blender mesh objects (catches aligned overlaps BVHTree misses)."""
@@ -1121,6 +1175,7 @@ def _make_rcp_blender_helpers(bpy_mod: Any, *, work_dir: Path | None = None) -> 
         "enable_caustics": enable_caustics,
         "mark_ttm_mask": mark_ttm_mask,
         "tag_clay_role": tag_clay_role,
+        "check_props": check_props,
         "check_scene_obb_overlaps": check_scene_obb_overlaps,
         "validate_baked_rigidbodies": validate_baked_rigidbodies,
         "export_motion_telemetry": export_motion_telemetry,
@@ -1944,7 +1999,16 @@ def _render_blender_chunk_impl(
             e3.color = (0.28, 0.28, 0.28, 1.0)
             cnt.links.new(c_info.outputs["Object Index"], c_div.inputs[0])
             cnt.links.new(c_div.outputs["Value"], c_ramp.inputs["Fac"])
-            cnt.links.new(c_ramp.outputs["Color"], c_bsdf.inputs["Base Color"])
+            c_mark = cnt.nodes.new("ShaderNodeMath")       # index 4: use the object's own marker colour
+            c_mark.operation = "GREATER_THAN"
+            c_mark.inputs[1].default_value = 3.5
+            c_mix = cnt.nodes.new("ShaderNodeMix")
+            c_mix.data_type = "RGBA"
+            cnt.links.new(c_info.outputs["Object Index"], c_mark.inputs[0])
+            cnt.links.new(c_mark.outputs["Value"], c_mix.inputs[0])
+            cnt.links.new(c_ramp.outputs["Color"], c_mix.inputs[6])
+            cnt.links.new(c_info.outputs["Color"], c_mix.inputs[7])
+            cnt.links.new(c_mix.outputs[2], c_bsdf.inputs["Base Color"])
             c_bsdf.inputs["Roughness"].default_value = 0.82
             if "Specular IOR Level" in c_bsdf.inputs:
                 c_bsdf.inputs["Specular IOR Level"].default_value = 0.18

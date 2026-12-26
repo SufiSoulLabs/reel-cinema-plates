@@ -14,6 +14,8 @@ Grey 3D layout in Blender → painted look frames → video model follows the la
 - It copies the **face and body** of the model. A bland model gives a bland face whatever the prompt says.
 - It paints **film-crew words as objects:** "black flags", "window light", "hangs", "crane", "dolly". Describe what the eye sees.
 - A mannequin pose stays one. Give the grey figure weight on one leg, uneven arms, soft hands and flowing cloth before painting.
+- The stranger test: crop each key thing in the grey frame; if a stranger could not name it, fix the shape, angle or size before painting. Give small things a marker colour and say it is only a marker.
+- Build water from thousands of drops and torn threads. Any smooth water shape is painted as glass.
 - Never repaint a painted picture: go back to the layout and put every wish in one brief.
 - Crop in on hands and feet in the grey model before painting, and film contact from the side where it shows.
 - Build small props near life size, pointing where they travel and touching what stops them. Oversized or badly placed ones are noticed first.

@@ -28,3 +28,6 @@
 | Lenses | Distance sets perspective, the lens only crops it. For compression, move the camera back first | same |
 | Moving bodies, animals, hands | Mark foot contacts on a real clip first, then animate. Per-subject motion notes for people, animals, hands and mechanisms | [cgPilot](https://github.com/viamindev/cgPilot) (MIT) |
 | Distant shapes | Soft and irregular. Flat blocks and hard stripes on rock get painted literally | [blockbuster-studio](https://github.com/kilo-loco/blockbuster-studio) |
+| Checking a scene before rendering | Sweep it in zoomed tiles and ask of each part: recognisable, right way round, touching what it should, physically plausible? Became our `check_props` and the stranger test | [blender-qa](https://github.com/nonsenseblue/blender-qa) (no licence stated: ideas only) |
+| Judging your own work | A separate reviewer who only looks for faults, given close crops one feature at a time, and no verdict words like "looks right" | [claude-modeling-skills](https://github.com/colinurbs/claude-modeling-skills) (MIT) |
+| Two similar characters or objects | One marker colour each in the grey model, worded as "only a marker, never its colour"; say exactly how many there are | [One Pair](https://higgsfield.ai/@khaledelrefay/blogs/one-pair-behind-the-film) |

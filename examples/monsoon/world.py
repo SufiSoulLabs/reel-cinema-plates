@@ -2,14 +2,14 @@ import bpy, bmesh, math, os, random, json, sys
 from mathutils import Vector, Matrix
 HERE = os.environ["MONSOON_DIR"].rstrip("/") + "/"   # this folder, after sim.py has run
 sys.path.insert(0, HERE)
-from clock import ramp, scene, sm, dent, swell
+from clock import ramp, scene, sm, yaw
 R = RCP_BLENDER; n = NUM_FRAMES; sc = bpy.context.scene; beauty = RENDER_CONFIG["mode"] == "beauty"; rnd = random.Random(11); FIG = json.load(open(HERE + "fig.json"))
 def mat(name, col, rough, **k):
     m = bpy.data.materials.new(name); m.use_nodes = True; b = m.node_tree.nodes["Principled BSDF"]; b.inputs["Base Color"].default_value = (*col, 1); b.inputs["Roughness"].default_value = rough
     for a, v in k.items(): b.inputs[a.replace("_", " ")].default_value = v
     return m
-def add(name, me, role, m=None, loc=(0, 0, 0)):
-    o = bpy.data.objects.new(name, me); sc.collection.objects.link(o); o.location = loc; R["tag_clay_role"](o, role)
+def add(name, me, role, m=None, loc=(0, 0, 0), tint=None):
+    o = bpy.data.objects.new(name, me); sc.collection.objects.link(o); o.location = loc; R["tag_clay_role"](o, role, tint)
     if m and not me.materials: me.materials.append(m)
     return o
 def bm_mesh(name, fn, smooth=True):
@@ -30,16 +30,15 @@ def boxes(name, L):
     return bm_mesh(name, fn, False)
 def keyf(o, *p, f):
     for q in p: o.keyframe_insert(q, frame=f)
+COPPER, WATER = (.72, .34, .16), (.60, .76, .92)   # marker colours, so the painter need not guess
 water = mat("Water", (.75, .95, 1), .0, Transmission_Weight=1., IOR=1.33)
-mats = dict(Skin=mat("Skin", (.36, .20, .13), .45), Hair=mat("Hair", (.02, .015, .02), .35), Bun=mat("Bun", (.02, .015, .02), .35), Wisps=mat("Wisps", (.02, .015, .02), .35), Shirt=mat("Shirt", (.02, .14, .16), .7), Trousers=mat("Trousers", (.02, .16, .18), .7), Skirt=mat("Skirt", (.02, .14, .16), .7), Cape=mat("Cape", (.95, .42, .03), .35, Coat_Weight=.5), WaterRing=water, StrandA=water, StrandB=water)
+mats = dict(Skin=mat("Skin", (.36, .20, .13), .45), Hair=mat("Hair", (.02, .015, .02), .35), Bun=mat("Bun", (.02, .015, .02), .35), Wisps=mat("Wisps", (.02, .015, .02), .35), Shirt=mat("Shirt", (.02, .14, .16), .7), Trousers=mat("Trousers", (.02, .16, .18), .7), Skirt=mat("Skirt", (.02, .14, .16), .7), Cape=mat("Cape", (.95, .42, .03), .35, Coat_Weight=.5))
 for nm, d in FIG["mesh"].items():
     me = bpy.data.meshes.new(nm); me.from_pydata([tuple(v) for v in d["v"]], [], d["f"]); me.update()
     for p in me.polygons: p.use_smooth = True
     o = add(nm, me, "hero", mats[nm]); c = o.modifiers.new("Cache", "MESH_CACHE"); c.cache_format = "PC2"; c.filepath = HERE + nm + ".pc2"; c.frame_start = 1
     if nm == "Cape": s = o.modifiers.new("Thick", "SOLIDIFY"); s.thickness = .008; s.offset = 0
     s = o.modifiers.new("Sub", "SUBSURF"); s.levels = s.render_levels = 1
-    if nm in ("WaterRing", "StrandA", "StrandB"):   # no hairline hoop before the ring forms or after it bursts
-        for f, h in ((1, True), (205, False), (332, True)): o.hide_render = h; o.keyframe_insert("hide_render", frame=f)
 
 # --- flooded lantern street running along y ---
 bpy.ops.mesh.primitive_plane_add(size=160); fl = bpy.context.object; fl.name = "Flood"; R["tag_clay_role"](fl, "mid"); fl.data.materials.append(mat("Flood", (.004, .03, .045), .04))
@@ -67,8 +66,8 @@ add("Wires", boxes("Wires", wire), "bg", mats["Hair"])
 # --- one unbroken move round the dancer, turning the same way as the spin ---
 def cam_state(f):
     L, e = 330, 46; g = min(L, max(0, f - 12)); v = 1 / (L - e); u = v * g * g / (2 * e) if g < e else 1 - v * (L - g) ** 2 / (2 * e) if g > L - e else v * (g - e / 2); a = math.radians(-62 + 345 * u)
-    r = ramp(f, [(1, 2.75), (70, 2.6), (120, 2.35), (180, 2.45), (240, 3.0), (290, 2.6), (320, 2.5), (361, 1.75)]); z = ramp(f, [(1, 1.25), (80, .50), (150, .62), (225, 1.55), (286, 1.62), (320, 1.60), (361, 1.50)])
-    tz = ramp(f, [(1, 1.18), (80, .72), (170, .74), (230, 1.05), (286, 1.06), (320, 1.10), (361, 1.36)]); off = ramp(f, [(1, .28), (90, .10), (200, .14), (260, .05), (361, .22)])
+    r = ramp(f, [(1, 2.75), (70, 2.6), (120, 2.35), (180, 2.45), (240, 2.9), (284, 1.78), (320, 1.62), (361, 1.12)]); z = ramp(f, [(1, 1.25), (80, .50), (150, .62), (225, 1.40), (286, 1.24), (320, 1.28), (361, 1.52)])
+    tz = ramp(f, [(1, 1.18), (80, .72), (170, .74), (230, 1.05), (286, 1.20), (320, 1.20), (361, 1.50)]); off = ramp(f, [(1, .28), (90, .10), (200, .14), (240, .20), (286, .42), (322, .40), (361, .08)])
     return Vector((r * math.cos(a), r * math.sin(a), z)), Vector((0, 0, tz)) + Vector((-math.sin(a), math.cos(a), 0)) * off
 cams = [cam_state(i)[0] for i in range(1, n + 1)]
 cam = bpy.data.objects.new("Cam", bpy.data.cameras.new("Cam")); sc.collection.objects.link(cam); sc.camera = cam; cam.data.lens = 25; cam.data.clip_start = .02; cam.data.clip_end = 300; cam.rotation_mode = "QUATERNION"; cam.data.dof.use_dof = beauty; cam.data.dof.aperture_fstop = 4.; lastq = None
@@ -77,59 +76,69 @@ for i in range(1, n + 1):
     if lastq and q.dot(lastq) < 0: q.negate()
     lastq = q; cam.location = p; cam.rotation_quaternion = q; cam.data.dof.focus_distance = max(.6, (Vector((0, 0, 1)) - p).length - .1); keyf(cam, "location", "rotation_quaternion", f=i); cam.data.dof.keyframe_insert("focus_distance", frame=i)
 
-# --- bullets, slim and about 4 cm long. Bigger was noticed at once; under about 12 pixels the painter cannot see them. First flight skims over the spin; second dives into the water ring ---
-bm = lathe("Bullet", [(.001, .040), (.007, .034), (.0125, .024), (.0165, .009), (.0175, 0), (.0175, -.022), (.016, -.024), (.016, -.027), (.0175, -.029), (.0175, -.035), (.015, -.037)]); bm.transform(Matrix.Diagonal((.53, .39, .39, 1))); bm.materials.append(mat("Brass", (.95, .55, .16), .16, Metallic=1.))
+# --- bullets: life size (4 cm), one smooth pointed shape. Grooves and rims get painted as screws and shell casings ---
+bm = lathe("Bullet", [(.0004, .0215), (.0018, .0185), (.0034, .0135), (.0049, .007), (.0060, -.001), (.0062, -.006), (.0062, -.0135), (.0052, -.0195), (.0008, -.0197)]); bm.materials.append(mat("Copper", (.85, .42, .22), .2, Metallic=1.))
 RUN = [0.]
 for i in range(1, n + 1): RUN.append(RUN[-1] + ramp(i, [(1, .06), (22, .07), (56, .017), (176, .017), (206, .20), (240, .3)]))
 near = lambda p, i: (p - cams[i - 1]).length
 FIRST = [(-.10, 1.20, .10), (.22, 1.31, -.30), (-.34, 1.36, -.55), (.42, 1.18, .45), (.06, 1.50, .70), (-.50, 1.22, .85), (.30, 1.58, -.95), (-.18, 1.66, -1.25), (.55, 1.42, -1.5), (-.02, 1.28, -1.75), (-.42, 1.52, 1.35), (.14, 1.40, 1.6)]   # x, z, y at frame 124
 for b, (x, z, y1) in enumerate(FIRST):
-    o = add(f"Shot{b}", bm, "hero")
+    o = add(f"Shot{b}", bm, "hero", tint=COPPER)
     for i in range(1, n + 1):
         p = Vector((x, y1 + RUN[i] - RUN[124], z)); o.location = p; o.rotation_euler = (RUN[i] * 9, 0, math.pi / 2); o.hide_render = abs(p.y) > 20 or near(p, i) < .32; keyf(o, "location", "rotation_euler", "hide_render", f=i)
-big = add("NearMiss", bm, "hero"); big.scale = (1.3,) * 3   # opens the film: one round tears past the lens and the dancer's ear
+big = add("NearMiss", bm, "hero", tint=COPPER); # opens the film: one round tears past the lens and the dancer's ear
 for i in range(1, n + 1):
     u = (i - 6) / 30; p = Vector((1.24, -3.5, 1.16)).lerp(Vector((.30, 0, 1.56)), u); big.location = p; big.rotation_euler = (i * .55, 0, math.pi / 2 + .262); big.hide_render = i > 100; keyf(big, "location", "rotation_euler", "hide_render", f=i)
 def trail(name, at, back, hide, m=16):   # raindrops strung out behind a bullet, finer with distance. Never rings: they read as hoops
     for k in range(m):
-        q = add(f"{name}{k}", dm, "mid"); u = (k + 1) / m; s0 = .0052 * (1 - .75 * u) * rnd.uniform(.7, 1.3); w = Vector((rnd.uniform(-1, 1), rnd.uniform(-1, 1), rnd.uniform(-1, 1))) * .012 * u
+        q = add(f"{name}{k}", dm, "mid", tint=WATER); u = (k + 1) / m; s0 = .0052 * (1 - .75 * u) * rnd.uniform(.7, 1.3); w = Vector((rnd.uniform(-1, 1), rnd.uniform(-1, 1), rnd.uniform(-1, 1))) * .012 * u
         for i in range(1, n + 1, 2): q.location = at(i) + back * (.028 + .30 * u ** 1.3) + w; q.scale = (s0,) * 3; q.hide_render = hide(i); keyf(q, "location", "scale", "hide_render", f=i)
 dm = bm_mesh("Drop", lambda b: bmesh.ops.create_icosphere(b, subdivisions=2, radius=1)); dm.materials.append(water)
 path = lambda i: Vector((1.24, -3.5, 1.16)).lerp(Vector((.30, 0, 1.56)), (i - 6) / 30)
 trail("NearTrail", path, (path(1) - path(2)).normalized(), lambda i: i > 100)
 # slow time explains them: the camera glides past three life-size rounds, close enough to see each one turn
 for b, (f0, side, up, dist) in enumerate(((88, -.02, .045, .36), (118, .10, .05, .75), (150, .04, .10, .80))):
-    c, t = cam_state(f0); v = (t - c).normalized(); r_ = v.cross(Vector((0, 0, 1))).normalized(); p0 = c + v * dist + r_ * side + Vector((0, 0, up)); o = add(f"Drift{b}", bm, "hero"); o.scale = (.85, .74, .74); at = lambda i, p0=p0, f0=f0: p0 + Vector((0, RUN[i] - RUN[f0], 0)); hid = lambda i, at=at: abs(at(i).y) > 6 or near(at(i), i) < .22 or i < 52 or i > 200
+    c, t = cam_state(f0); v = (t - c).normalized(); r_ = v.cross(Vector((0, 0, 1))).normalized(); p0 = c + v * dist + r_ * side + Vector((0, 0, up)); o = add(f"Drift{b}", bm, "hero", tint=COPPER); at = lambda i, p0=p0, f0=f0: p0 + Vector((0, RUN[i] - RUN[f0], 0)); hid = lambda i, at=at: abs(at(i).y) > 6 or near(at(i), i) < .22 or i < 52 or i > 200
     for i in range(1, n + 1): o.location = at(i); o.rotation_euler = (RUN[i] * 9, 0, math.pi / 2); o.hide_render = hid(i); keyf(o, "location", "rotation_euler", "hide_render", f=i)
     trail(f"DriftTrail{b}_", at, Vector((0, -1, 0)), hid)
-SEC = []
-while len(SEC) < 46:
-    a = 2 * math.pi * (len(SEC) + rnd.uniform(-.45, .45)) / 46; SEC.append((a, rnd.uniform(-.014, .014), (rnd.uniform(279, 288) if math.cos(a + math.pi / 2) > .8 else rnd.uniform(258, 284)), rnd.uniform(-1, 1), rnd.random()))
+# --- the stop: a flock from her left, halted in open air before her raised palm. Seen from the side, noses toward her, nothing covering them ---
 def fall(z, t):
     t0 = math.sqrt(2 * (z - .02) / 9.8); return z - 4.9 * t * t if t < t0 else .02
-for b, (a, dz, stop, tw, d) in enumerate(SEC):
-    # nose in the water, each a few degrees off
-    o = add(f"Dive{b}", bm, "hero"); u = Vector((math.cos(a), math.sin(a), 0)); rel = 324 + 7 * d;
+PALM, GUN, STOP = Vector((.55, -.40, 1.36)), Vector((11.3, -6.6, 1.5)), []
+OUT = (GUN - PALM).normalized(); ACROSS = OUT.cross(Vector((0, 0, 1))).normalized()
+while len(STOP) < 32:
+    far = .09 + .62 * rnd.random() ** 1.2; wide = .035 + .42 * far; p = PALM + OUT * far + ACROSS * rnd.gauss(0, wide) + Vector((0, 0, rnd.gauss(0, wide * 1.2)))
+    if .5 < p.z < 2.0 and all((p - q).length > .075 for q in STOP) and (p - cams[307]).length > .55: STOP.append(p)
+STOP.sort(key=lambda p: -(p - PALM).length)
+for b, p0 in enumerate(STOP):   # the outer ones stop first, the last one stops a hand's width away
+    o = add(f"Stop{b}", bm, "hero", tint=COPPER); aim = (PALM + (p0 - PALM) * .25 - GUN).normalized(); q0 = aim.to_track_quat("X", "Z"); stop, rel, tw = 262 + 32 * b / len(STOP), 323 + 6 * rnd.random(), rnd.uniform(-1, 1); o.rotation_mode = "QUATERNION"
+    at = lambda i, p0=p0, aim=aim, stop=stop: p0 - aim * 9. * max(0., (stop - i) / 44) ** 2.3
+    hid = lambda i, at=at: i < 216 or near(at(i), i) < .40 or i > 322
     for i in range(1, n + 1):
-        t = scene(i) * 6; r0 = 1.16 - dent(a, i) + .035 * math.sin(3 * a + t) + .02 * math.sin(7 * a - 1.7 * t); z0 = 1.06 + .05 * math.sin(2 * a + .8 * t) + .018 * math.sin(5 * a - 2 * t) + dz; back = 8. * max(0., (stop - i) / 42) ** 2.3; tt = max(0., (i - rel) / 24); p = u * (r0 + float(swell(a, t)) + .007 + back); p.z = fall(z0, tt) if tt else z0
-        o.location = p; o.rotation_euler = (back * 6, tt * 3 * tw + .16 * tw, a + math.pi + .22 * math.sin(9 * d)); o.hide_render = back > 9 or i < 214 or near(p, i) < .6; keyf(o, "location", "rotation_euler", "hide_render", f=i)   # a wide lens balloons anything closer
+        tt = max(0., (i - rel) / 24); p = at(i); roll = 40 * max(0., (stop - i) / 44) ** 2.3; o.location = (p.x, p.y, fall(p.z, tt)) if tt else p
+        o.rotation_quaternion = q0 @ Matrix.Rotation(roll, 3, "X").to_quaternion() @ Matrix.Rotation(-tt * 3 * tw, 3, "Y").to_quaternion(); o.hide_render = i < 216 or near(p, i) < .40; keyf(o, "location", "rotation_quaternion", "hide_render", f=i)
+    if b % 2 == 0: trail(f"StopTrail{b}_", at, -aim, hid, 9)
 
-# --- rain hangs, is swept into the ring, and falls again when the ring lets go ---
-for b in range(620):
-    a = rnd.uniform(0, 2 * math.pi); h = .35 + 4.4 * rnd.random() ** .8; z = rnd.uniform(0, 3.4); s = rnd.uniform(.005, .0105); pull = h < 2.0
-    if not pull and min((Vector((h * math.cos(a), h * math.sin(a))) - c.xy).length for c in cams[::9]) < .4: continue
-    o = add(f"Rain{b}", dm, "mid"); last = None; t0 = rnd.uniform(200, 236)
+# --- rain: threads when time runs, hanging beads when it slows ---
+for b in range(760):
+    a = rnd.uniform(0, 2 * math.pi); h = .45 + 4.4 * rnd.random() ** .8; z = rnd.uniform(0, 3.4); s = rnd.uniform(.004, .0085)
+    if min((Vector((h * math.cos(a), h * math.sin(a))) - c.xy).length for c in cams[::9]) < .35: continue
+    o = add(f"Rain{b}", dm, "mid", tint=WATER); last = None
     for i in range(1, n + 1, 2):
-        zz = (z - 5.2 * scene(i)) % 3.4; v = ramp(i, [(1, 1), (64, .15), (200, .15), (225, .5), (270, 0), (318, 0), (332, 1)]); w = sm((i - t0) / 30) if pull and i < 322 else 0.; hh = h + (1.16 - h) * w; aa = a + 1.5 * w; zp = zz + (1.06 - zz) * w; k = 1 - sm((w - .85) / .15)
-        if i >= 322 and pull: k = sm((i - 322) / 6)
+        zz = (z - 5.2 * scene(i)) % 3.4; v = ramp(i, [(1, 1), (64, .15), (200, .15), (225, .5), (270, 0), (318, 0), (332, 1)]); k = 1
         if last is not None and zz > last + .4: k = 0; keyf(o, "scale", f=i - 1) if o.scale.x == 0 else (setattr(o, "scale", (0, 0, 0)), keyf(o, "scale", f=i - 1))
-        # beads when time is slow, threads when it runs: never bullet-shaped
-        o.scale = (s * (1 - .72 * v) * k, s * (1 - .72 * v) * k, s * (1 + 4.5 * v) * k); o.location = (hh * math.cos(aa), hh * math.sin(aa), zp); keyf(o, "scale", "location", f=i); last = zz
-for b in range(170):   # the ring breaking up
-    a = rnd.uniform(0, 2 * math.pi); r0 = 1.16 - dent(a, 322) + rnd.uniform(-.05, .05); z = 1.06 + rnd.uniform(-.07, .07); s = rnd.uniform(.008, .022); rel = rnd.uniform(322, 330); out = rnd.uniform(.2, 1.9); o = add(f"Break{b}", dm, "hero")
-    for i in (1, 320): o.scale = (0, 0, 0); o.location = (r0 * math.cos(a), r0 * math.sin(a), z); keyf(o, "scale", "location", f=i)
-    for i in range(322, n + 1):
-        t = max(0., (i - rel) / 24); zz = fall(z, t); k = 0 if zz <= .02 else sm((i - 321) / 5); h = r0 + out * t; o.scale = (s * k,) * 3; o.location = (h * math.cos(a), h * math.sin(a), zz); keyf(o, "scale", "location", f=i)
+        o.scale = (s * (1 - .72 * v) * k, s * (1 - .72 * v) * k, s * (1 + 4.5 * v) * k); o.location = (h * math.cos(a), h * math.sin(a), zz); keyf(o, "scale", "location", f=i); last = zz
+# --- spray: water flung off the hem of the spinning cape, leaving along the spin and falling like thrown water ---
+for b in range(300):
+    f0 = 168 + 72 * rnd.random() ** .7; lane = b % 7; a = math.radians(yaw(f0)) + lane * 2 * math.pi / 7 + rnd.gauss(0, .05); s = .0035 + .0075 * rnd.random() ** 3; o = add(f"Spray{b}", dm, "mid", tint=WATER)
+    p0 = Vector((.60 * math.cos(a), .60 * math.sin(a), rnd.gauss(.86, .05))); vel = Vector((-math.sin(a), math.cos(a), 0)) * rnd.uniform(1.3, 2.3) + Vector((math.cos(a), math.sin(a), 0)) * rnd.uniform(.3, 1.0) + Vector((0, 0, rnd.uniform(.6, 1.7)))
+    for i in range(1, n + 1, 2):
+        t = scene(i) - scene(f0); p = p0 + vel * max(0., t) - Vector((0, 0, 4.9 * max(0., t) ** 2)); on = t > 0 and p.z > .02 and near(p, i) > .35; w = vel - Vector((0, 0, 9.8 * max(0., t))); long = 1 + .5 * min(1.5, w.length / 2)
+        o.location = p; o.rotation_euler = w.to_track_quat("Z", "Y").to_euler(); o.scale = (s, s, s * long) if on else (0, 0, 0); keyf(o, "location", "rotation_euler", "scale", f=i)
 for ac in bpy.data.actions:
     for fc in ac.fcurves:
         for kp in fc.keyframe_points: kp.interpolation = "CONSTANT" if fc.data_path == "hide_render" else "LINEAR"
+
+# would a stranger see what these are? Printed for every key moment
+for f in (124, 300, 308):
+    r = R["check_props"]({"bullets": [o for o in sc.objects if o.name.startswith("Shot" if f < 200 else "Stop")]}, f)["groups"]["bullets"]; q = sorted(o["px"] for o in r["objects"]); print("PROPS", f, "ok" if r["ok"] else "LOOK", "in frame", r["in_frame"], "bad", len(r["bad"]), "px", q[:1] + q[len(q) // 2:len(q) // 2 + 1] + q[-1:], "seen", [o["seen"] for o in r["objects"]][:8], flush=True)

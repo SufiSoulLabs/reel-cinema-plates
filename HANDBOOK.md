@@ -78,6 +78,13 @@ Two approved films set the minimum. New work must match or beat them.
 7. **Check cheaply, in this order:** a few close-up frames of the hero (about 15 s), then the full clay strip, then frame-1 overlaps and baked physics. Only then paint look frames.
 8. **Always pass explicit `--frames N --chunk-size N`** (the default is 75).
 
+9. **The stranger test, before any painting.** Crop each key thing in the grey frame. If a stranger could not name it, the painter will guess, and guess differently each time. The bullets, the water ring, the feet and the splash were all this one mistake. Do three things:
+   - Run `RCP_BLENDER["check_props"]({"bullets": [...]}, frame)`: it flags anything too small, covered up or pointing at the lens.
+   - Give small things a marker colour, `tag_clay_role(obj, "hero", tint=(.72, .34, .16))`, and tell the painter "the blue is only a marker, never its colour".
+   - Show a thing from the side where its shape reads, in clear air. Half-buried bullets seen from behind became screws and shell casings.
+10. **Water is drops, never a skin.** Any smooth closed water shape is painted as glass: a tube became a pipe, a splash sheet became a glass crown. Build it from thousands of drops and short torn threads, dense at the foot and ragged above (`examples/first_flight`).
+11. **Cause and effect in one look.** An open palm facing a flock of stopped bullets needs no explaining; a ring of water did.
+
 ## 5. Look frames and prompts
 
 **Look frames**
@@ -120,7 +127,7 @@ Two approved films set the minimum. New work must match or beat them.
 - **Travel:** use `travel()` for orbits and spins. `keyed()` stops at every key, which reads as a stutter in a continuous move.
 - **Cloth:** `ClothSheet` covers capes, flags, curtains and sails. Give it a capsule for every solid part it can touch, hips included, or it cuts through. **Bodies:** `SkinnedRig` moves anything with bones; `load_human()` fills one with a CC0 person of any age or build. **Casting:** the default is `hero_shape()`, a fit adult with clear, expressive features. The painter copies the face it is given, so set the look in the model and the description both; "calm narrow face" on an in-between model came out plain.
 - **Breaking things:** `shatter()` in `scripts/shatter.py` turns any closed solid into pieces that fly on the scene clock, so a break can slow or freeze while the camera travels round it.
-- **Water:** let its thickness swell and pinch, and hide it before it forms and after it bursts. An even tube reads as a hoop.
+- **Water:** drops and torn threads, never one smooth skin (section 4).
 - **Before rendering:** `find_camera_hits()` lists whatever passes too close to the lens.
 - **Quick first stills:** `scripts/stage_kit.py` (with `scripts/posed_figure.py` for the body) has people in fitted clothes, ground, rods, rubble and a camera. Build two key moments as single grey frames before animating anything.
 - **Start from** [`examples/kit_demo`](examples/kit_demo) (no people), [`examples/shatter`](examples/shatter) (a break) or [`examples/monsoon`](examples/monsoon) (a person). Copy the structure, never the subject.
