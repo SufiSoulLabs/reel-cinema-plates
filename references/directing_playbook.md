@@ -115,6 +115,14 @@ For any moving 3D hero (fly-bys, chases, impacts, orbits), export per-frame came
 - Check raw Blender logs for any `Traceback` line — drivers/handlers can print tracebacks without failing an outer wrapper.
 - Verify framing, silhouettes, and contacts on fast clay/matte frames *before* painting keyframes or running full GPU renders.
 
+### 3.6 Real Sculpted CC0 Human Actors & 15-Second Close-Up Previz (`v8.4`)
+Whenever a shot includes a visible human actor in 3D clay layout:
+1. **Never sculpt faces or hands from basic primitives:** LTX-2.5 preserves clay geometry literally, so sphere/cone heads force a cartoon look. Load a real anatomically sculpted **CC0-1.0** human mesh (e.g., MakeHuman MPFB2 `base.obj` + `male_young.target.gz` + `rig.game_engine.json` + `weights.game_engine.json`).
+2. **Filter MakeHuman `base.obj` strictly to `{"body", "helper-l-eye", "helper-r-eye"}`:** Raw `base.obj` bundles hidden `helper-skirt`, `helper-hair`, `helper-tights`, and `joint-*` cubes that ruin renders if imported unfiltered; keeping the two eye groups prevents hollow sockets.
+3. **Pose limbs via aim vectors, not guessed Eulers:** Skeleton bones carry non-zero `roll`, so rotate pose bones by matching `(pb.tail - pb.head).normalized()` to your desired armature-space aim vector (`cur_dir.rotation_difference(tgt_dir)`), then snap the actor's root so the posed hand lands dead-on the held prop.
+4. **Account for Blender's `BONE`-tail parenting offset:** `parent_type="BONE"` anchors children at the bone **tail**, not head — compute `matrix_parent_inverse` from `arm_obj.matrix_world @ Matrix.Translation(pb.tail - pb.head) @ pb.matrix` so hats, collars, and held bases seat millimeter-accurately instead of floating.
+5. **Run a 15-second close-up check first:** Before rendering all 169–193 clay frames, render just 2–8 close-up actor frames (`--frame-start` / `--frame-end`), inspect face/hat/coat/hand via `view_file`, and only then launch the full clay pass (always passing explicit `--frames N --chunk-size N`) and video render.
+
 ---
 
-*Craft principles synthesized and written natively for `reel-cinema-plates`, informed by public cinematography and headless Blender workflows including MIT-licensed `aaddrick/scripting-blender-scenes` & `authrain-cloud-abdullahformuli/claude-blender-skills`, `benjiyaya/LTX-2.5-Agent-Prompt-Skill`, and CC BY 4.0 `smixs/visual-skills`.*
+*Craft principles synthesized and written natively for `reel-cinema-plates`, informed by public cinematography and headless Blender workflows including MIT-licensed `aaddrick/scripting-blender-scenes` & `authrain-cloud-abdullahformuli/claude-blender-skills`, `benjiyaya/LTX-2.5-Agent-Prompt-Skill`, CC0-1.0 MakeHuman/MPFB2 assets, and CC BY 4.0 `smixs/visual-skills`.*
