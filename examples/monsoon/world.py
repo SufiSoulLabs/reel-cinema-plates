@@ -1,7 +1,7 @@
 import bpy, bmesh, math, random, json, sys
 from mathutils import Vector, Matrix
 HERE = "/tmp/claude-0/s/432104957396/scratchpad/monsoon/"; sys.path.insert(0, HERE)
-from clock import ramp, scene, sm
+from clock import ramp, scene, sm, dent
 R = RCP_BLENDER; n = NUM_FRAMES; sc = bpy.context.scene; beauty = RENDER_CONFIG["mode"] == "beauty"; rnd = random.Random(11); FIG = json.load(open(HERE + "fig.json"))
 def mat(name, col, rough, **k):
     m = bpy.data.materials.new(name); m.use_nodes = True; b = m.node_tree.nodes["Principled BSDF"]; b.inputs["Base Color"].default_value = (*col, 1); b.inputs["Roughness"].default_value = rough
@@ -63,9 +63,9 @@ add("Wires", boxes("Wires", wire), "bg", mats["Hair"])
 
 # --- one unbroken move round the dancer, turning the same way as the spin ---
 def cam_state(f):
-    L, e = 316, 46; g = min(L, max(0, f - 24)); v = 1 / (L - e); u = v * g * g / (2 * e) if g < e else 1 - v * (L - g) ** 2 / (2 * e) if g > L - e else v * (g - e / 2); a = math.radians(-62 + 345 * u)
-    r = ramp(f, [(1, 2.75), (70, 2.6), (120, 2.35), (180, 2.45), (240, 3.0), (312, 2.7), (361, 1.75)]); z = ramp(f, [(1, 1.25), (80, .50), (150, .62), (225, 1.55), (290, 1.42), (361, 1.46)])
-    tz = ramp(f, [(1, 1.18), (80, .72), (170, .74), (230, 1.05), (312, 1.12), (361, 1.36)]); off = ramp(f, [(1, .28), (90, .10), (200, .14), (260, .05), (361, .22)])
+    L, e = 330, 46; g = min(L, max(0, f - 12)); v = 1 / (L - e); u = v * g * g / (2 * e) if g < e else 1 - v * (L - g) ** 2 / (2 * e) if g > L - e else v * (g - e / 2); a = math.radians(-62 + 345 * u)
+    r = ramp(f, [(1, 2.75), (70, 2.6), (120, 2.35), (180, 2.45), (240, 3.0), (290, 2.6), (320, 2.5), (361, 1.75)]); z = ramp(f, [(1, 1.25), (80, .50), (150, .62), (225, 1.55), (286, 1.95), (320, 2.0), (361, 1.46)])
+    tz = ramp(f, [(1, 1.18), (80, .72), (170, .74), (230, 1.05), (286, 1.0), (320, 1.04), (361, 1.36)]); off = ramp(f, [(1, .28), (90, .10), (200, .14), (260, .05), (361, .22)])
     return Vector((r * math.cos(a), r * math.sin(a), z)), Vector((0, 0, tz)) + Vector((-math.sin(a), math.cos(a), 0)) * off
 cams = [cam_state(i)[0] for i in range(1, n + 1)]
 cam = bpy.data.objects.new("Cam", bpy.data.cameras.new("Cam")); sc.collection.objects.link(cam); sc.camera = cam; cam.data.lens = 25; cam.data.clip_start = .02; cam.data.clip_end = 300; cam.rotation_mode = "QUATERNION"; cam.data.dof.use_dof = beauty; cam.data.dof.aperture_fstop = 4.; lastq = None
@@ -82,22 +82,28 @@ def torus(b):
         for j in range(6): b.faces.new((V[i][j], V[(i + 1) % 36][j], V[(i + 1) % 36][(j + 1) % 6], V[i][(j + 1) % 6]))
 rm = bm_mesh("Ripple", torus); rm.materials.append(water)
 RUN = [0.]
-for i in range(1, n + 1): RUN.append(RUN[-1] + ramp(i, [(1, .05), (36, .07), (70, .017), (176, .017), (206, .20), (240, .3)]))
+for i in range(1, n + 1): RUN.append(RUN[-1] + ramp(i, [(1, .06), (22, .07), (56, .017), (176, .017), (206, .20), (240, .3)]))
 near = lambda p, i: (p - cams[i - 1]).length
 FIRST = [(-.10, 1.20, .10), (.22, 1.31, -.30), (-.34, 1.36, -.55), (.42, 1.18, .45), (.06, 1.50, .70), (-.50, 1.22, .85), (.30, 1.58, -.95), (-.18, 1.66, -1.25), (.55, 1.42, -1.5), (-.02, 1.28, -1.75), (-.42, 1.52, 1.35), (.14, 1.40, 1.6)]   # x, z, y at frame 124
 for b, (x, z, y1) in enumerate(FIRST):
     o = add(f"Shot{b}", bm, "hero")
     for i in range(1, n + 1):
         p = Vector((x, y1 + RUN[i] - RUN[124], z)); o.location = p; o.rotation_euler = (RUN[i] * 9, 0, math.pi / 2); o.hide_render = abs(p.y) > 20 or near(p, i) < .32; keyf(o, "location", "rotation_euler", "hide_render", f=i)
+big = add("NearMiss", bm, "hero"); big.scale = (2.7,) * 3   # opens the film: one round tears past the lens and the dancer's ear
+for i in range(1, n + 1):
+    u = (i - 6) / 30; p = Vector((1.24, -3.5, 1.16)).lerp(Vector((.30, 0, 1.56)), u); big.location = p; big.rotation_euler = (i * .55, 0, math.pi / 2 + .262); big.hide_render = i > 100; keyf(big, "location", "rotation_euler", "hide_render", f=i)
+for r in range(7):
+    q = add(f"Wake{r}", rm, "mid"); u = .12 + r * .13; q.location = Vector((1.24, -3.5, 1.16)).lerp(Vector((.30, 0, 1.56)), u); q.rotation_euler = (0, 0, math.pi / 2 + .262); born = 6 + 30 * u + 3
+    for i in range(1, 100, 2): g = i - born; s = (.05 + .13 * (1 - math.exp(-g / 7))) * (1 - sm((g - 8) / 16)) if g > 0 else 0.; q.scale = (s, s, s); keyf(q, "scale", f=i)
 SEC = []
 while len(SEC) < 34:
-    a = 2 * math.pi * (len(SEC) + rnd.uniform(-.25, .25)) / 34; SEC.append((a, rnd.uniform(-.035, .035), rnd.uniform(262, 292), rnd.uniform(-1, 1), rnd.random()))
+    a = 2 * math.pi * (len(SEC) + rnd.uniform(-.25, .25)) / 34; SEC.append((a, rnd.uniform(-.035, .035), (rnd.uniform(279, 288) if math.cos(a + math.pi / 2) > .8 else rnd.uniform(258, 284)), rnd.uniform(-1, 1), rnd.random()))
 def fall(z, t):
     t0 = math.sqrt(2 * (z - .02) / 9.8); return z - 4.9 * t * t if t < t0 else .02
 for b, (a, dz, stop, tw, d) in enumerate(SEC):
     o = add(f"Dive{b}", bm, "hero"); q = add(f"Ripple{b}", rm, "hero"); u = Vector((math.cos(a), math.sin(a), 0)); rel = 324 + 7 * d; q.rotation_euler = (0, 0, a)
     for i in range(1, n + 1):
-        t = scene(i) * 6; r0 = 1.16 + .035 * math.sin(3 * a + t) + .02 * math.sin(7 * a - 1.7 * t); z0 = 1.06 + .05 * math.sin(2 * a + .8 * t) + .018 * math.sin(5 * a - 2 * t) + dz; back = 8. * max(0., (stop - i) / 42) ** 2.3; tt = max(0., (i - rel) / 24); p = u * (r0 + .055 + back); p.z = fall(z0, tt) if tt else z0
+        t = scene(i) * 6; r0 = 1.16 - dent(a, i) + .035 * math.sin(3 * a + t) + .02 * math.sin(7 * a - 1.7 * t); z0 = 1.06 + .05 * math.sin(2 * a + .8 * t) + .018 * math.sin(5 * a - 2 * t) + dz; back = 8. * max(0., (stop - i) / 42) ** 2.3; tt = max(0., (i - rel) / 24); p = u * (r0 + .055 + back); p.z = fall(z0, tt) if tt else z0
         o.location = p; o.rotation_euler = (back * 6, tt * 3 * tw, a + math.pi); o.hide_render = back > 9 or i < 214 or near(p, i) < .32; keyf(o, "location", "rotation_euler", "hide_render", f=i)
         if i % 2: g = i - stop + 8; s = (.02 + .055 * (1 - math.exp(-g / 9))) * (1 - sm((g - 16) / 22)) if g > 0 else 0.; q.location = (u.x * (r0 + .07), u.y * (r0 + .07), z0); q.scale = (s, s, s); keyf(q, "location", "scale", f=i)
 
@@ -113,7 +119,7 @@ for b in range(620):
         if last is not None and zz > last + .4: k = 0; keyf(o, "scale", f=i - 1) if o.scale.x == 0 else (setattr(o, "scale", (0, 0, 0)), keyf(o, "scale", f=i - 1))
         o.scale = (s * (1 - .3 * v) * k, s * (1 - .3 * v) * k, s * (1 + 2.2 * v) * k); o.location = (hh * math.cos(aa), hh * math.sin(aa), zp); keyf(o, "scale", "location", f=i); last = zz
 for b in range(170):   # the ring breaking up
-    a = rnd.uniform(0, 2 * math.pi); r0 = 1.16 + rnd.uniform(-.05, .05); z = 1.06 + rnd.uniform(-.07, .07); s = rnd.uniform(.008, .022); rel = rnd.uniform(322, 330); out = rnd.uniform(-.1, .35); o = add(f"Break{b}", dm, "hero")
+    a = rnd.uniform(0, 2 * math.pi); r0 = 1.16 - dent(a, 322) + rnd.uniform(-.05, .05); z = 1.06 + rnd.uniform(-.07, .07); s = rnd.uniform(.008, .022); rel = rnd.uniform(322, 330); out = rnd.uniform(.2, 1.9); o = add(f"Break{b}", dm, "hero")
     for i in (1, 320): o.scale = (0, 0, 0); o.location = (r0 * math.cos(a), r0 * math.sin(a), z); keyf(o, "scale", "location", f=i)
     for i in range(322, n + 1):
         t = max(0., (i - rel) / 24); zz = fall(z, t); k = 0 if zz <= .02 else sm((i - 321) / 5); h = r0 + out * t; o.scale = (s * k,) * 3; o.location = (h * math.cos(a), h * math.sin(a), zz); keyf(o, "scale", "location", f=i)

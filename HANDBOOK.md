@@ -133,3 +133,17 @@ Found by studying other people's work. **None of these is proven here yet.** Mov
 | Physika for fracture and liquid in Blender 4.5 | Stable large breakages and real water | [physika](https://github.com/voyager-so/physika) |
 | Soft, irregular distant shapes; no hard stripes on rock | Flat blocks and stripes get painted literally | [blockbuster-studio](https://github.com/kilo-loco/blockbuster-studio) |
 | Shimmer and odd-frame checks, compared outside the repaired area | Catches flicker the current gate misses | [blender-skills](https://github.com/EL4CTEO/blender-skills), [video-director](https://github.com/win4r/video-director) |
+
+### Where the repo is still thin (reviewed December 2026)
+
+Most of what is built serves objects. In order of how much each gap limits the range of hero shots:
+
+| Gap | What we have | Next step | Source |
+| :--- | :--- | :--- | :--- |
+| **1. People** | Written rules only (playbook 3.6). The body, posing, clothing and cloth code lives in [`examples/monsoon`](examples/monsoon) | Move it into `scripts/` as a tested helper: load body, pose, dress, simulate, export | [MPFB2](https://github.com/makehumancommunity/mpfb2) (CC0 assets) |
+| **2. The same face throughout** | Nothing. WanGP does not run layout control and subject references in one pass, so identity has to come from the look frames | One character sheet (front, three-quarter, profile, back, close-up), one fixed description reused word for word, and cheap stills at the hardest angles before any video | [film-studio-skills](https://github.com/machina-exm/film-studio-skills), [generative-media-skills](https://github.com/calesthio/generative-media-skills) |
+| **3. Large orbits round a person** | Chained beats, each with an end frame | Compare with a model made for 360 degree orbits of one character. Wants about 48 GB, output 480x832 | [WorldCast](https://github.com/PixCtrol/WorldCast) |
+| **4. Water, slow motion and detail** | The layout adapter only | Test the official water, slow-motion and detail adapters one at a time. The official copies need their terms accepted; WanGP hosts the detail one | [Lightricks](https://huggingface.co/Lightricks) |
+| **5. Checks on bodies** | The gate measures tempo, seams and sound. It cannot see a bad hand, a changed face or smearing | Add a per-frame sharpness and face-similarity report, with a human look at hands | [VBench-2.0](https://arxiv.org/abs/2503.21755) |
+| **6. Range** | One example, one kind of shot | A small library of starting scenes: orbit, freeze, near miss, reveal, transformation, chase | none |
+| **7. Safety net** | Tests run by hand | Run them on every push | none |

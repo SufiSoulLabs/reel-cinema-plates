@@ -8,7 +8,7 @@ low2={**low,'pel':A(.02,.08,.54),'roll':-6,'tw':-14,'hl':A(.74,-.28,.62),'hr':A(
 rise=P(pel=A(.05,.02,.84),pit=-10,roll=-5,sp=-1,tw=-10,hp=-4,hl=A(.64,-.26,1.20),hr=A(-.62,-.12,1.02),al=A(1,-.2,.2),ar=A(-1,-.1,.1),cl=5,cr=5,fl=A(.08,0,.075,10,0),fr=A(-.30,.22,.16,-20,-20),kr=A(-.5,-1,0))
 hold=P(pel=A(.02,0,.895),pit=4,sp=1.5,hp=-16,hl=A(.66,-.16,1.12),hr=A(-.66,-.10,1.05),al=A(1,-.1,.25),ar=A(-1,-.1,.2),cl=5,cr=5,fl=A(.10,-.05,.075,12,0),fr=A(-.12,.12,.075,-18,0))
 end={**hold,'pit':0,'sp':0,'hp':-2,'hl':A(.33,-.10,.88),'hr':A(-.33,-.08,.88),'al':A(.2,-.1,-1),'ar':A(-.2,-.1,-1),'cl':14,'cr':14}
-KEY=[(1,stand),(36,stand),(86,low),(168,low2),(222,rise),(262,hold),(322,hold),(350,end),(361,end)]
+KEY=[(1,stand),(14,stand),(66,low),(168,low2),(222,rise),(262,hold),(322,hold),(350,end),(361,end)]
 def pose_at(f):
     for (a,p),(b,q) in zip(KEY,KEY[1:]):
         if f<=b: u=sm((f-a)/(b-a)); return {x:p[x]*(1-u)+q[x]*u for x in p}
@@ -69,7 +69,7 @@ for i in range(N):
 U,Sg=260,10; ring=[]; thin=[[],[]]; aa=np.arange(U)*2*np.pi/U; bb=np.arange(Sg)*2*np.pi/Sg
 for i in range(N):
     f=1+i; t=scene(f)*6; lag=((aa-math.radians(yaw(212)))%(2*np.pi))/(2*np.pi); g=np.array([sm((f-206-40*l)/20) for l in lag])*(1-sm((f-322)/9))
-    rad=1.16+.035*np.sin(3*aa+t)+.02*np.sin(7*aa-1.7*t); hz=1.06+.05*np.sin(2*aa+.8*t)+.018*np.sin(5*aa-2*t); k=g*.036*(1+.38*np.sin(4*aa+1.3*t)+.26*np.sin(11*aa-2.2*t)+.20*np.sin(23*aa+3*t))+1e-4
+    rad=1.16-np.array([dent(x,f) for x in aa])+.035*np.sin(3*aa+t)+.02*np.sin(7*aa-1.7*t); hz=1.06+.05*np.sin(2*aa+.8*t)+.018*np.sin(5*aa-2*t); k=g*.036*(1+.38*np.sin(4*aa+1.3*t)+.26*np.sin(11*aa-2.2*t)+.20*np.sin(23*aa+3*t))+1e-4
     ring.append(np.stack([(rad[:,None]+k[:,None]*np.cos(bb))*np.cos(aa)[:,None],(rad[:,None]+k[:,None]*np.cos(bb))*np.sin(aa)[:,None],hz[:,None]+k[:,None]*np.sin(bb)*1.25],-1).reshape(-1,3))
     for s_,(w,q0) in enumerate(((9,0.),(7,2.4))):   # thin ribbons of water coiling round the main one
         q=w*aa+q0+1.6*t; rr=rad+.085*np.cos(q); hh=hz+.095*np.sin(q); kk=g*.0085*(1+.7*np.sin(13*aa+q0-2*t))*(np.sin(3*aa+q0+.7*t)>-.75)+1e-4
