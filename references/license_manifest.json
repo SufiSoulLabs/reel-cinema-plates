@@ -1,6 +1,12 @@
 {
   "schema_version": 5,
-  "allowed_spdx": ["Apache-2.0", "MIT", "BSD-3-Clause", "CC0-1.0", "OFL-1.1"],
+  "allowed_spdx": [
+    "Apache-2.0",
+    "MIT",
+    "BSD-3-Clause",
+    "CC0-1.0",
+    "OFL-1.1"
+  ],
   "models": [
     {
       "id": "Wan-AI/Wan2.2-I2V-A14B-Diffusers",
@@ -113,13 +119,6 @@
       "spdx": "CC0-1.0",
       "commercial_ok": true,
       "url": "https://docs.ambientcg.com/license/"
-    },
-    {
-      "id": "Smithsonian 3D Open Access API (3d-api.si.edu)",
-      "role": "100% CC0-1.0 museum photogrammetry .glb sculptures and vessels fetched zero-key into Blender 4.5",
-      "spdx": "CC0-1.0",
-      "commercial_ok": true,
-      "url": "https://www.si.edu/openaccess"
     }
   ],
   "optional_community_models": [

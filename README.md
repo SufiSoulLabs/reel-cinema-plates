@@ -60,4 +60,4 @@ python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
 
 **Tests:** `test_cinema_plates.py` (units and integration), `test_delivery.py` (frames, joins, sound), `test_render.py` (camera, colour, caching; also real Blender when `bpy==4.5.0` is installed on Python 3.11), `test_wangp_env.py` (the WanGP installer).
 
-**Licence note:** the 17 core components are `Apache-2.0`, `MIT` or `CC0-1.0`. The main engine, LTX-2.5, is optional and free only for companies under $10M a year; see handbook section 9.
+**Licence note:** the 16 core components are `Apache-2.0`, `MIT` or `CC0-1.0`. The main engine, LTX-2.5, is optional and free only for companies under $10M a year; see handbook section 9.

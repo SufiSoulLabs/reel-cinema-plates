@@ -92,7 +92,7 @@ def load_cinematography_patterns() -> dict[str, Any]:
 
 
 STATIC_CAMERA_CUES = ("static", "locked", "fixed", "unmoving", "stationary", "tripod", "still camera", "still frame")
-REAL_3D_ASSET_CUES = ("fetch_polyhaven_cc0", "fetch_smithsonian_cc0", "import_scene.gltf", ".glb", ".gltf", "import_mesh")
+REAL_3D_ASSET_CUES = ("fetch_polyhaven_cc0", "import_scene.gltf", ".glb", ".gltf", "import_mesh")
 
 
 def check_blender_primitive_slop(script_src: str) -> str | None:
@@ -100,7 +100,7 @@ def check_blender_primitive_slop(script_src: str) -> str | None:
     src = str(script_src or "")
     if "primitive_" in src and not any(cue in src for cue in REAL_3D_ASSET_CUES):
         return (
-            "Raw primitive-only Blender scene detected (no CC0 Poly Haven / Smithsonian / .glb asset imports). "
+            "Raw primitive-only Blender scene detected (no CC0 Poly Haven / .glb asset imports). "
             "Use this script as a 'clay_layout'/'depth_canny' 3D director for ltx25_layout or vace_depth_style, "
             "or load real scanned/sculpted 3D assets before shipping blender_native beauty."
         )
@@ -858,14 +858,11 @@ def assemble_edl(
     fps: int = 30,
     width: int = 1080,
     height: int = 1920,
-    paper_finish: bool = False,
     look: str = "graphic_twilight",
-    palette: str = "graphic_twilight_vermilion",
     backend: str = "modal",
 ) -> dict[str, Any]:
-    """Assemble editable Rough/Fine Cut EDL (trim, speed, speed_ramp, 4-frame optical bridges, cadence, optional paper finish) -> 1080x1920 @ 30fps CFR BT.709 MP4."""
+    """Assemble editable Rough/Fine Cut EDL (trim, speed, speed_ramp, 4-frame optical bridges, cadence) -> 1080x1920 @ 30fps CFR BT.709 MP4."""
     import numpy as np
-    from scripts.cinema_optics import apply_painted_canvas_finish
     from scripts.soundstage import mux_video_audio, run_soundstage
 
     if not edl:
@@ -927,7 +924,6 @@ def assemble_edl(
                 (speed_ramp != "linear")
                 or (in_bridge is not None)
                 or (out_bridge is not None)
-                or bool(paper_finish)
             )
             src_rate = _probe_video_fps_and_dur(src)[0]
             if speed_ramp == "linear" and abs(speed - 1.0) <= 1e-3 and cadence != "on_twos_15":
@@ -1016,14 +1012,6 @@ def assemble_edl(
                     out_arr = _apply_optical_bridge_np(out_arr, in_bridge, "head")
                 if out_bridge is not None:
                     out_arr = _apply_optical_bridge_np(out_arr, out_bridge, "tail")
-                if paper_finish:
-                    finished = apply_painted_canvas_finish(
-                        [out_arr[fi] for fi in range(len(out_arr))],
-                        look=look,
-                        palette=palette,
-                    )
-                    out_arr = np.stack(finished, axis=0)
-
                 ff_ramp = [
                     "ffmpeg", "-y", "-v", "error",
                     "-f", "rawvideo", "-vcodec", "rawvideo", "-pix_fmt", "rgb24",
@@ -1230,7 +1218,7 @@ def direct_hero_sequence(
                 chunk_size=int(b.get("chunk_size", 24)),
                 look=look,
                 mode="beauty",
-                stylize=str(b.get("stylize") or "graphic_ink"),
+                stylize=str(b.get("stylize") or "none"),
                 assets_paths={k: v for k, v in assets_p.items() if v is not None},
                 out_mp4=mp4_p,
             )
@@ -1403,14 +1391,12 @@ def direct_hero_sequence(
         edl.append(entry)
 
     edl_path = out_dir / "edl.json"
-    paper_finish = bool(spec.get("paper_finish", False))
     palette = str(spec.get("palette") or "graphic_twilight_vermilion").strip()
     edl_payload: dict[str, Any] = {
         "title": spec.get("title", "hero"),
         "fps": target_fps,
         "look": look,
         "palette": palette,
-        "paper_finish": paper_finish,
         "compute_backend": eff_backend,
         "single_take_override": bool(spec.get("single_take_override", False)),
         "audio_wav": str(audio_wav) if audio_wav else None,
@@ -1428,9 +1414,7 @@ def direct_hero_sequence(
         audio_wav=audio_wav,
         soundstage_spec=sound_spec,
         audio_dir=(out_dir / "audio") if sound_spec else None,
-        paper_finish=paper_finish,
         look=look,
-        palette=palette,
         backend=eff_backend,
     )
 
@@ -1478,9 +1462,7 @@ def main() -> int:
             audio_wav=Path(data["audio_wav"]) if data.get("audio_wav") else None,
             soundstage_spec=data.get("soundstage"),
             audio_dir=Path(data["audio_dir"]) if data.get("audio_dir") else None,
-            paper_finish=bool(data.get("paper_finish", False)),
             look=str(data.get("look") or "graphic_twilight"),
-            palette=str(data.get("palette") or "graphic_twilight_vermilion"),
             backend=str(args.backend or data.get("compute_backend") or "modal"),
         )
         if args.qa:

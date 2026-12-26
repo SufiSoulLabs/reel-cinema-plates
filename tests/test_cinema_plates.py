@@ -502,9 +502,8 @@ def test_v62_ttm_lora_presets_blender_npr_and_jcut_sync(tmp_path: Path, monkeypa
     assert resolve_motion_amplitude({**i2v_s, "lora_preset": "base_hq"}) == 1.0
     assert shot_sha256(i2v_s, ["h1"]) != shot_sha256({**i2v_s, "lora_preset": "base_hq"}, ["h1"])
 
-    # 2. Gold #3: Blender 4.5 GPU NPR stylize & ttm_guide dual RGB+Mask config + cache
-    cfg_ink = build_cycles_gpu_config(mode="beauty", stylize="graphic_ink")
-    assert cfg_ink["stylize"] == "graphic_ink" and cfg_ink["enable_caustics"] is False
+    # 2. Gold #3: Blender 4.5 GPU caustics & ttm_guide dual RGB+Mask config + cache
+    assert build_cycles_gpu_config(mode="beauty")["enable_caustics"] is False
     cfg_cau = build_cycles_gpu_config(mode="beauty", stylize="optical_caustics")
     assert cfg_cau["enable_caustics"] is True
     cfg_ttm = build_cycles_gpu_config(mode="ttm_guide", samples=48)
@@ -595,7 +594,7 @@ def test_v62_ttm_lora_presets_blender_npr_and_jcut_sync(tmp_path: Path, monkeypa
     assert shot_sha256(ttm_base, ["h1", "h2"]) != shot_sha256({**ttm_base, "ttm_mask_dilate": 0}, ["h1", "h2"])
 
 
-def test_v64_true_3d_rigs_gouache_npr_speed_ramps_and_6f_review_gate(tmp_path: Path, monkeypatch) -> None:
+def test_v64_true_3d_rigs_speed_ramps_and_6f_review_gate(tmp_path: Path, monkeypatch) -> None:
     import math
     from scripts.blender_worker import ALLOWED_CAMERA_RIGS, _make_rcp_blender_helpers, compute_camera_rig_keyframes
     from scripts.cinema_worker import shot_sha256, validate_shots
@@ -619,10 +618,9 @@ def test_v64_true_3d_rigs_gouache_npr_speed_ramps_and_6f_review_gate(tmp_path: P
     assert validate_shots([base_ttm]) == []
     assert shot_sha256(base_ttm, ["h1"]) != shot_sha256({**base_ttm, "out_fps": 60}, ["h1"])
 
-    # 1. Blender 4.5 True-3D Gouache/Liquid/Freestyle NPR helpers + 5-Rig Pure-Python Math Invariants
+    # 1. Blender 4.5 True-3D 5-Rig Pure-Python Math Invariants
     helpers = _make_rcp_blender_helpers(None)
     for req_h in (
-        "make_gouache_material", "make_translucent_liquid_material", "configure_freestyle_ink",
         "rig_keyhole_portal", "rig_pano_360_pan", "rig_bullet_time_orbit", "rig_dolly_zoom", "rig_fpv_spline",
     ):
         assert req_h in helpers and callable(helpers[req_h])
@@ -732,16 +730,13 @@ def test_v64_true_3d_rigs_gouache_npr_speed_ramps_and_6f_review_gate(tmp_path: P
     assert sw >= 6 * 72
 
 
-def test_v65_graphic_toon_palettes_brushstroke_maps_paper_finish_and_cc0_loader(tmp_path: Path) -> None:
+def test_v65_taste_anchors_comparison_strip_and_cc0_loader(tmp_path: Path) -> None:
     from scripts.blender_worker import (
         _make_rcp_blender_helpers,
         fetch_polyhaven_cc0_asset,
-        generate_brushstroke_maps,
-        generate_painted_sky_canvas,
     )
     from scripts.cinema_optics import (
         ART_PRINT_PALETTES,
-        apply_painted_canvas_finish,
         get_art_print_palette,
         make_reference_comparison_strip,
     )
@@ -777,13 +772,6 @@ def test_v65_graphic_toon_palettes_brushstroke_maps_paper_finish_and_cc0_loader(
         anchor_file = ROOT / str(pal["anchor_image"])
         assert anchor_file.is_file(), f"Missing pinned visual taste anchor: {anchor_file}"
 
-    # 2. Fast cold-press paper-tooth & jewel shadow-floor print finish preserves vivid highlights & runs fast
-    sample_fr = np.full((128, 72, 3), (220, 120, 60), dtype=np.uint8)
-    finished = apply_painted_canvas_finish([sample_fr, sample_fr], palette="eyvind_earle_terracotta")
-    assert len(finished) == 2 and finished[0].shape == sample_fr.shape
-    assert float(finished[0].std()) > 0.5  # paper tooth adds crisp subtle texture
-    assert float(finished[0][..., 0].mean()) > 195.0  # never darkens/crushes vivid sunlit tones
-
     # 3. Mechanical side-by-side Target Anchor comparison strip stitches anchor directly next to renders
     r_stub = tmp_path / "render_stub.png"
     Image.new("RGB", (108, 192), (50, 110, 120)).save(r_stub)
@@ -794,38 +782,12 @@ def test_v65_graphic_toon_palettes_brushstroke_maps_paper_finish_and_cc0_loader(
     cw, ch = Image.open(strip_out).size
     assert cw > 260 and ch > 240  # Target Anchor + Render side by side
 
-    # 4. Seamless flat-bristle brushstroke height/normal maps & painted sky canvas generate cleanly offline
-    hp, np_ = generate_brushstroke_maps(tmp_path / "brushes", size=128, seed=7)
-    assert hp.is_file() and np_.is_file()
-    h_arr = np.array(Image.open(hp))
-    n_arr = np.array(Image.open(np_))
-    assert h_arr.shape == (128, 128) and float(h_arr.std()) > 10.0
-    assert n_arr.shape == (128, 128, 3) and float(n_arr[..., 2].mean()) > 170.0  # tangent-space +Z normal
-
-    sky_p = generate_painted_sky_canvas(
-        tmp_path / "sky.png", (0.045, 0.085, 0.155), (0.94, 0.74, 0.48), width=256, height=128
-    )
-    assert sky_p.is_file() and Image.open(sky_p).size == (256, 128)
-
-    # 5. All new v6.5 Blender helpers are exposed & Blender 4.5 Freestyle thickness_min fix + Toon BSDF are present
-    helpers = _make_rcp_blender_helpers(None, work_dir=tmp_path)
-    for h_name in ("make_painted_sky_world", "setup_graphic_light_rig", "fetch_polyhaven_cc0", "apply_painterly_reskin"):
-        assert h_name in helpers and callable(helpers[h_name])
-    bw_src = (ROOT / "scripts" / "blender_worker.py").read_text(encoding="utf-8")
-    assert "ShaderNodeBsdfToon" in bw_src and "thickness_min" in bw_src and "Is Camera Ray" in bw_src
+    # 5. The Poly Haven helper is exposed to scene scripts
+    assert callable(_make_rcp_blender_helpers(None, work_dir=tmp_path)["fetch_polyhaven_cc0"])
 
     # 6. Poly Haven CC0 loader degrades gracefully (returns None, never crashes) when slug invalid / offline
     assert fetch_polyhaven_cc0_asset("", cache_dir=tmp_path / "cc0") is None
     assert fetch_polyhaven_cc0_asset("nonexistent_slug_xyz_9999", cache_dir=tmp_path / "cc0", timeout_s=1.0) is None
-
-    # 7. assemble_edl(paper_finish=True) runs end-to-end cleanly
-    c_in = _make_synthetic_mp4(tmp_path / "c_in.mp4", w=72, h=128, fps=30, frames=[sample_fr] * 24)
-    out_pf = tmp_path / "paper_finished.mp4"
-    asm_pf = assemble_edl(
-        [{"key": "b1", "mp4": str(c_in), "duration_s": 0.7}],
-        out_pf, width=72, height=128, paper_finish=True, palette="shin_hanga_indigo_lantern",
-    )
-    assert out_pf.is_file() and asm_pf["total_duration_s"] >= 0.65
 
     # 8. Commercial-clean SPDX includes Poly Haven CC0-1.0
     mf = json.loads((ROOT / "references" / "license_manifest.json").read_text(encoding="utf-8"))
@@ -858,7 +820,6 @@ def test_v70_host_agnostic_optical_cc0_and_spdx(tmp_path: Path, monkeypatch) -> 
         "add_dynamic_paint_water",
         "fetch_polyhaven_hdri_cc0",
         "fetch_ambientcg_cc0",
-        "fetch_smithsonian_cc0",
     ):
         assert h_name in helpers and callable(helpers[h_name])
 
@@ -872,7 +833,6 @@ def test_v70_host_agnostic_optical_cc0_and_spdx(tmp_path: Path, monkeypatch) -> 
     # 3. Zero-key CC0 fetchers degrade gracefully (None, never crash) on empty/invalid inputs
     assert bw.fetch_polyhaven_hdri_cc0_asset("", cache_dir=tmp_path / "cc0") is None
     assert bw.fetch_ambientcg_cc0_asset("", cache_dir=tmp_path / "cc0") is None
-    assert bw.fetch_smithsonian_cc0_asset("", cache_dir=tmp_path / "cc0") is None
 
     # 4. i2v_ti2v_5b & compute_backend="colab" validation
     ti2v_shot = {"key": "t5b", "mode": "i2v_ti2v_5b", "role": "hero_full", "hero_image": "a.png", "prompt": "translucent lotus bowl"}
@@ -931,14 +891,13 @@ def test_v70_host_agnostic_optical_cc0_and_spdx(tmp_path: Path, monkeypatch) -> 
     r_mx = ss.run_soundstage(sp, out_iso, backend="local", stage="mix")
     assert r_mx["stage"] == "mix" and order == ["score", "sfx"] and (out_iso / "master_cinema_audio.wav").is_file()
 
-    # 6. Commercial-clean SPDX manifest includes Wan2.2-TI2V-5B, AmbientCG, and Smithsonian 3D
+    # 6. Commercial-clean SPDX manifest includes Wan2.2-TI2V-5B, and AmbientCG
     mf = json.loads((ROOT / "references" / "license_manifest.json").read_text(encoding="utf-8"))
     ids = {e["id"] for e in mf["models"]}
     assert len(mf["models"]) >= 16
     for req_id in (
         "Wan-AI/Wan2.2-TI2V-5B-Diffusers",
         "AmbientCG Public API v3",
-        "Smithsonian 3D Open Access API (3d-api.si.edu)",
     ):
         assert req_id in ids
 
@@ -1235,7 +1194,7 @@ def test_v80_3d_directed_cinema_clay_depth_vace_hq_and_ltx25(tmp_path: Path) -> 
     assert hd.check_blender_primitive_slop("bpy.ops.mesh.primitive_plane_add(); RCP_BLENDER['fetch_polyhaven_cc0']('vase')") is None
 
     mf = json.loads((ROOT / "references" / "license_manifest.json").read_text(encoding="utf-8"))
-    assert len(mf["models"]) == 17
+    assert len(mf["models"]) == 16
     assert "Wan-AI/Wan2.1-VACE-1.3B-diffusers" in {e["id"] for e in mf["models"]}
     opt_ids = {e["id"] for e in mf.get("optional_community_models") or []}
     assert "Lightricks/LTX-2.5" in opt_ids and "Lightricks/LTX-2.5-22b-IC-LoRA-Layout-To-Render" in opt_ids

@@ -48,7 +48,7 @@ Two approved films set the minimum. New work must match or beat them.
 5. **Materials with a past:** oxidation, damp, veins, wear, paper or ink tooth. Fine grain goes on last.
 6. **Recognisable things** (a ship's bell, a lantern, an orchid, a rowboat), never vague "mystical floating rings".
 7. **Contrast of energy:** a quiet tight trigger, a tactile turn, then a wide payoff.
-8. **Graphic-print worlds** use the toon-gouache materials, painted sky and freestyle ink in `blender_worker.py`.
+8. **Graphic-print worlds** (woodblock, gouache, enamel): keep the grey layout plain and let the look-frame painter make the style, with the anchor as reference and its own `finish`. Brush filters in Blender were removed.
 
 **Look presets** live in [`scripts/cinema_optics.py`](scripts/cinema_optics.py): `graphic_twilight` (default), `optical_nocturne`, `noir_painted`, and `custom`, which leaves your look alone. With `exhibit_b_safe=True`, the bans for `exhibit-b` apply automatically (`venetian_drift`, room-tone hiss, stacked whooshes, hands, cute props). Render in linear, finish through AgX, and never crush highlights or subtract blues.
 
@@ -150,7 +150,7 @@ Anything seen more than once (person, animal, object, vehicle, place) goes in th
 
 ## 9. Licences and boundaries
 
-- All 17 core entries in [`license_manifest.json`](references/license_manifest.json) stay `commercial_ok: true` (today `Apache-2.0`, `MIT` and `CC0-1.0`; `BSD-3-Clause` and `OFL-1.1` are also allowed).
+- All 16 core entries in [`license_manifest.json`](references/license_manifest.json) stay `commercial_ok: true` (today `Apache-2.0`, `MIT` and `CC0-1.0`; `BSD-3-Clause` and `OFL-1.1` are also allowed).
 - `LTX-2.5` (free under $10M a year) and `WanGP` (credit on commercial resale, no reselling as a service) stay separate in `optional_community_models`. `MiniMax-H3` stays out: its licence excludes the US, EU and UK.
 - The repo stays independent of `exhibit-b` and `editorial-dossier-studio`; they may use its output.
 
