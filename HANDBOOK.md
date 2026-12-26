@@ -147,6 +147,19 @@ Found by studying other people's work. **None of these is proven here yet.** Mov
 | Soft, irregular distant shapes; no hard stripes on rock | Flat blocks and stripes get painted literally | [blockbuster-studio](https://github.com/kilo-loco/blockbuster-studio) |
 | Shimmer and odd-frame checks, compared outside the repaired area | Catches flicker the current gate misses | [blender-skills](https://github.com/EL4CTEO/blender-skills), [video-director](https://github.com/win4r/video-director) |
 
+### Borrowed craft (reviewed December 2026)
+
+Ideas studied and restated here; no text or code was copied.
+
+| For | Practice | Source |
+| :--- | :--- | :--- |
+| Products | Longer lens from further back for form, macro for one iconic detail. Dark flags beside bright metal give it edges. Prove a moving light on three moments, never one still | [blender-commercial-director](https://github.com/Dalizi2026/blender-commercial-director) |
+| Mechanisms | Parts leave and arrive in overlapping waves, never all at once. Muted, a viewer should be able to point at the frame where it locks | same |
+| Passing through things | Open the gap as the camera reaches it. Keep the dark middle under half a second | same |
+| Any camera move | Write the start frame, trigger, path, end frame and what becomes newly visible. No new information means no move | [generative-media-skills](https://github.com/calesthio/generative-media-skills) |
+| Lenses | Distance sets perspective, the lens only crops it. For compression, move the camera back first | same |
+| Several small things in one shot | Give each its own silhouette in the clay. Teardrop rain beside bullets was painted as bullets | our *Monsoon* stills |
+
 ### Where the repo is still thin (reviewed December 2026)
 
 In place now, for any subject: the shot kit (`scripts/shot_kit.py`), bodies (`scripts/human_body.py`), subject locks, the picture check and tests on every push. Still open:

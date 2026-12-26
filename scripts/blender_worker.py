@@ -2741,7 +2741,7 @@ def _encode_png_seq_to_mp4(
             "-start_number", str(max(1, int(start_number))),
             "-i", str(frames_dir / pattern),
             "-an", "-vf", RGB_TO_BT709, "-c:v", "libx264", "-preset", "medium", "-crf", "16",
-            "-pix_fmt", "yuv420p", "-r", str(int(fps)), "-vsync", "cfr",
+            "-pix_fmt", "yuv420p", "-r", str(int(fps)),
             "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709",
             "-movflags", "+faststart", str(out_mp4),
         ],

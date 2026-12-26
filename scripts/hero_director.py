@@ -910,8 +910,11 @@ def assemble_edl(
                     )
             if not use_frame_engine:
                 vf_parts = [
-                    f"scale={width}:{height}:force_original_aspect_ratio=increase",
+                    # AI clips carry no colour label: convert here, or labelling them bt709 below would shift every hue
+                    f"scale={width}:{height}:force_original_aspect_ratio=increase"
+                    ":out_color_matrix=bt709:out_range=tv:flags=bicubic+accurate_rnd+full_chroma_int,format=yuv420p",
                     f"crop={width}:{height}",
+                    "setparams=colorspace=bt709:color_primaries=bt709:color_trc=bt709",
                 ]
                 if abs(speed - 1.0) > 1e-3:
                     vf_parts.append(f"setpts=PTS/{speed:.4f}")
@@ -929,7 +932,7 @@ def assemble_edl(
                     "-map", "0:v:0", "-an",
                     "-vf", ",".join(vf_parts),
                     "-c:v", "libx264", "-preset", "fast", "-crf", "15",
-                    "-pix_fmt", "yuv420p", "-r", str(fps), "-vsync", "cfr",
+                    "-pix_fmt", "yuv420p", "-r", str(fps),
                     "-video_track_timescale", "30000",
                     "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709",
                 ])
@@ -998,7 +1001,7 @@ def assemble_edl(
                     "-s", f"{width}x{height}", "-r", str(fps), "-i", "-", "-an",
                     "-vf", "scale=out_color_matrix=bt709:out_range=tv",  # Match the plain-cut beats' colours exactly
                     "-c:v", "libx264", "-preset", "fast", "-crf", "15",
-                    "-pix_fmt", "yuv420p", "-r", str(fps), "-vsync", "cfr",
+                    "-pix_fmt", "yuv420p", "-r", str(fps),
                     "-video_track_timescale", "30000",
                     "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709",
                 ]

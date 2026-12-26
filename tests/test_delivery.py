@@ -41,8 +41,8 @@ def _clip(path: Path, n: int, *, fps: int = 24, tone: int | None = 440, step: in
 
 
 def _levels(path: Path) -> np.ndarray:
-    raw = subprocess.check_output(["ffmpeg", "-v", "error", "-i", str(path), "-f", "rawvideo", "-pix_fmt", "gray", "-"])
-    return np.frombuffer(raw, np.uint8).reshape(-1, W * H).mean(1)
+    raw = subprocess.check_output(["ffmpeg", "-v", "error", "-i", str(path), "-f", "rawvideo", "-pix_fmt", "yuv420p", "-"])
+    return np.frombuffer(raw, np.uint8).reshape(-1, W * H * 3 // 2)[:, : W * H].mean(1)
 
 
 def _pcm(path: Path) -> np.ndarray:
@@ -119,6 +119,25 @@ def test_seamless_join_keeps_every_frame_length_and_sound(tmp_path: Path) -> Non
     assert idx == [*range(49), *range(1, 49)]
     x = _pcm(out)
     assert _rms(x, 3.9, 4.0) > 0.04  # sound reaches the final frame
+
+
+@pytest.mark.parametrize("labelled", [False, True])
+@pytest.mark.parametrize("cut", [{}, {"speed_ramp": "whip_accel"}], ids=["plain", "ramp"])
+def test_colours_survive_assembly_with_or_without_a_colour_label(tmp_path: Path, labelled: bool, cut: dict) -> None:
+    patches, w, h = np.array([(200, 40, 30), (30, 170, 60), (30, 60, 200), (230, 150, 40)]), 128, 96
+    frame = np.repeat(np.repeat(patches[None], 32, axis=1), h, axis=0).astype(np.uint8)
+    label = ["-vf", "scale=out_color_matrix=bt709:out_range=tv", "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709"]
+    src, out = tmp_path / "a.mp4", tmp_path / "o.mp4"
+    subprocess.run(
+        ["ffmpeg", "-y", "-v", "error", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{w}x{h}", "-r", "24", "-i", "-",
+         *(label if labelled else []), "-c:v", "libx264", "-crf", "1", "-pix_fmt", "yuv420p", str(src)],
+        input=frame.tobytes() * 30, check=True,
+    )
+    hd.assemble_edl([{"key": "a", "mp4": str(src), "duration_s": 1.0, **cut}], out, fps=24, width=w, height=h)
+    raw = subprocess.check_output(["ffmpeg", "-v", "error", "-i", str(out), "-f", "rawvideo", "-pix_fmt", "rgb24", "-"])
+    got = np.frombuffer(raw, np.uint8).reshape(-1, h, w, 3)[5]
+    for i, want in enumerate(patches):
+        assert np.abs(got[20:70, i * 32 + 8 : i * 32 + 24].mean((0, 1)) - want).max() < 6
 
 
 @pytest.mark.parametrize("second", [{"transition_in": "zoom_punch"}, {"speed": 2.0}, {"speed_ramp": "whip_accel"}])
