@@ -1,0 +1,10 @@
+[
+ {
+  "name": "whale",
+  "refs": [
+   "whale_clay.png"
+  ],
+  "prompt": "Repaint image 1, a plain 3D layout, as a finished film frame. Keep its camera, framing, and the position, pose, size and separation of everything in it. Add no new objects and join nothing that is apart. a full-grown humpback whale the length of a city block, dark slate-grey skin scarred and mottled with pale scratches and patches of barnacle, long narrow white-edged flippers, a small dark eye low behind the corner of the mouth, pleated pale throat glides silently between old stone and glass towers, seen from street level far below. Its body dwarfs the buildings beside it and its underside is in shadow. An overcast early morning just after rain; the only bright light is a pale break in the cloud at the far end of the avenue, catching one edge of the whale. Low cloud hides the tops of the towers and softens the whale's tail. A few office windows are lit warm. The empty wet street is dark, with worn lane markings and puddles. Finish it like an unretouched frame from a feature film shot on location with one camera. One main light with a clear direction and source; everything it misses falls away into soft, coloured shadow. A restrained palette of two or three related colours, natural saturation, with the strongest colour kept for one small area. Air between near and far. Surfaces show use: wear, damp, dust, uneven edges. Skin keeps its pores, fine hairs and small asymmetries. Focus falls off as it does through a real lens, highlights roll off gently, fine film grain.",
+  "seed": 7
+ }
+]

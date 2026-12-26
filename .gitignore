@@ -10,3 +10,4 @@ outputs/
 !docs/*.png
 !references/taste_anchors/*.jpg
 !references/floor_*.jpg
+!examples/*/stills/*.jpg
