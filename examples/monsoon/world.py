@@ -38,6 +38,8 @@ for nm, d in FIG["mesh"].items():
     o = add(nm, me, "hero", mats[nm]); c = o.modifiers.new("Cache", "MESH_CACHE"); c.cache_format = "PC2"; c.filepath = HERE + nm + ".pc2"; c.frame_start = 1
     if nm == "Cape": s = o.modifiers.new("Thick", "SOLIDIFY"); s.thickness = .008; s.offset = 0
     s = o.modifiers.new("Sub", "SUBSURF"); s.levels = s.render_levels = 1
+    if nm in ("WaterRing", "StrandA", "StrandB"):   # no hairline hoop before the ring forms or after it bursts
+        for f, h in ((1, True), (205, False), (332, True)): o.hide_render = h; o.keyframe_insert("hide_render", frame=f)
 
 # --- flooded lantern street running along y ---
 bpy.ops.mesh.primitive_plane_add(size=160); fl = bpy.context.object; fl.name = "Flood"; R["tag_clay_role"](fl, "mid"); fl.data.materials.append(mat("Flood", (.004, .03, .045), .04))
@@ -76,7 +78,7 @@ for i in range(1, n + 1):
     lastq = q; cam.location = p; cam.rotation_quaternion = q; cam.data.dof.focus_distance = max(.6, (Vector((0, 0, 1)) - p).length - .1); keyf(cam, "location", "rotation_quaternion", f=i); cam.data.dof.keyframe_insert("focus_distance", frame=i)
 
 # --- bullets, drawn large enough for a phone. First flight skims over the spin; second dives into the water ring ---
-bm = lathe("Bullet", [(.001, .062), (.006, .054), (.0115, .038), (.016, .016), (.017, 0), (.017, -.040), (.0155, -.043), (.0155, -.048), (.017, -.051), (.017, -.060), (.0145, -.063)]); bm.materials.append(mat("Brass", (.95, .55, .16), .16, Metallic=1.))
+bm = lathe("Bullet", [(.001, .040), (.007, .034), (.0125, .024), (.0165, .009), (.0175, 0), (.0175, -.022), (.016, -.024), (.016, -.027), (.0175, -.029), (.0175, -.035), (.015, -.037)]); bm.materials.append(mat("Brass", (.95, .55, .16), .16, Metallic=1.))
 def torus(b):
     V = [[b.verts.new((.055 * math.sin(q), (1 + .055 * math.cos(q)) * math.cos(a), (1 + .055 * math.cos(q)) * math.sin(a))) for q in [math.pi * j / 3 for j in range(6)]] for a in [2 * math.pi * i / 36 for i in range(36)]]
     for i in range(36):

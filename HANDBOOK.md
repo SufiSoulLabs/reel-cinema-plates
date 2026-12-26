@@ -99,8 +99,9 @@ Two approved films set the minimum. New work must match or beat them.
 
 - **Time:** give everything in the scene one `SceneClock` and keep the camera on film frames. That split is what makes slow motion and bullet time.
 - **Travel:** use `travel()` for orbits and spins. `keyed()` stops at every key, which reads as a stutter in a continuous move.
-- **Cloth:** `ClothSheet` covers capes, flags, curtains and sails. Give it a capsule for every solid part it can touch, hips included, or it cuts through. **Bodies:** `SkinnedRig` moves anything with bones; `load_human()` fills one with a CC0 person of any age or build.
+- **Cloth:** `ClothSheet` covers capes, flags, curtains and sails. Give it a capsule for every solid part it can touch, hips included, or it cuts through. **Bodies:** `SkinnedRig` moves anything with bones; `load_human()` fills one with a CC0 person of any age or build. **Casting:** the default is `hero_shape()`, a fit adult with clear, expressive features. The painter copies the face it is given, so set the look in the model and the description both; "calm narrow face" on an in-between model came out plain.
 - **Breaking things:** `shatter()` in `scripts/shatter.py` turns any closed solid into pieces that fly on the scene clock, so a break can slow or freeze while the camera travels round it.
+- **Water:** let its thickness swell and pinch, and hide it before it forms and after it bursts. An even tube reads as a hoop.
 - **Before rendering:** `find_camera_hits()` lists whatever passes too close to the lens.
 - **Start from** [`examples/kit_demo`](examples/kit_demo) (no people) [`examples/shatter`](examples/shatter) (a break) or [`examples/monsoon`](examples/monsoon) (a person). Copy the structure, never the subject.
 

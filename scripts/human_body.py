@@ -15,18 +15,41 @@ from scripts.shot_kit import SkinnedRig
 SKIN = ("body", "helper-l-eye", "helper-r-eye")     # the raw file also holds guide cubes that ruin a render
 
 
+def hero_shape(sex: str = "female", *, features: float = 1.0) -> dict[str, float]:
+    """Default casting: a fit adult with clear, expressive, camera-friendly features. The painted face follows this one,
+    so a bland or in-between model gives a bland face whatever the prompt says. `features=0` gives the plain average adult."""
+    if sex not in ("female", "male"):
+        raise ValueError("sex must be 'female' or 'male'; for anyone else pass your own shape to load_human")
+    shape = {f"macrodetails/universal-{sex}-young-averagemuscle-averageweight": 1.0}
+    shape |= {f"macrodetails/{e}-{sex}-young": 1 / 3 for e in ("african", "asian", "caucasian")}
+    shape[f"macrodetails/proportions/{sex}-young-averagemuscle-averageweight-idealproportions"] = 0.8 * features
+    shape[f"macrodetails/height/{sex}-young-averagemuscle-averageweight-maxheight"] = 0.12 * features
+    face = {"head/head-oval": 0.4, "eyes/{side}-eye-scale-incr": 0.35, "cheek/{side}-cheek-bones-incr": 0.35, "mouth/mouth-angles-up": 0.25}
+    face |= {
+        "female": {"chin/chin-width-decr": 0.4, "chin/chin-jaw-drop-decr": 0.2, "eyes/{side}-eye-corner2-up": 0.3, "nose/nose-scale-horiz-decr": 0.35,
+                   "nose/nose-point-width-decr": 0.3, "mouth/mouth-upperlip-volume-incr": 0.4, "mouth/mouth-lowerlip-volume-incr": 0.4,
+                   "neck/neck-scale-horiz-decr": 0.35, "neck/neck-scale-depth-decr": 0.25},
+        "male": {"chin/chin-bones-incr": 0.35, "chin/chin-prominent-incr": 0.2, "nose/nose-scale-horiz-decr": 0.15},
+    }[sex]
+    for name, amount in face.items():
+        for side in ("l", "r") if "{side}" in name else ("",):
+            shape[name.replace("{side}", side)] = amount * features
+    return shape
+
+
 def _to_scene(p: np.ndarray) -> np.ndarray:
     """MakeHuman's Y-up decimetres to Blender's Z-up metres, facing -Y."""
     return np.stack([p[..., 0], -p[..., 2], p[..., 1]], -1) * 0.1
 
 
-def load_human(data_dir: Path | str, shape: dict[str, float]) -> tuple[SkinnedRig, dict[str, list[list[int]]]]:
-    """Return the rig and its face groups. `shape` maps target files under targets/ to amounts, for example
+def load_human(data_dir: Path | str, shape: dict[str, float] | None = None) -> tuple[SkinnedRig, dict[str, list[list[int]]]]:
+    """Return the rig and its face groups. `shape` (default: `hero_shape()`) maps target files under targets/ to amounts, for example
     {"macrodetails/universal-female-old-averagemuscle-averageweight": 1.0, "macrodetails/african-female-old": 1.0}.
 
     Groups: "skin", plus "helper-tights", "helper-skirt" and "helper-hair", ready-made shells to turn into fitted clothes and hair.
     """
     d = Path(data_dir)
+    shape = hero_shape() if shape is None else shape
     verts, groups, g = [], {}, ""
     for line in (d / "3dobjs/base.obj").read_text().splitlines():
         if line.startswith("v "):

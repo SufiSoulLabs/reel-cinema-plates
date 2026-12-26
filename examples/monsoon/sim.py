@@ -9,6 +9,9 @@ rise=P(pel=A(.05,.02,.84),pit=-10,roll=-5,sp=-1,tw=-10,hp=-4,hl=A(.64,-.26,1.20)
 hold=P(pel=A(.02,0,.895),pit=4,sp=1.5,hp=-16,hl=A(.66,-.16,1.12),hr=A(-.66,-.10,1.05),al=A(1,-.1,.25),ar=A(-1,-.1,.2),cl=5,cr=5,fl=A(.10,-.05,.075,12,0),fr=A(-.12,.12,.075,-18,0))
 end={**hold,'pit':0,'sp':0,'hp':-2,'hl':A(.33,-.10,.88),'hr':A(-.33,-.08,.88),'al':A(.2,-.1,-1),'ar':A(-.2,-.1,-1),'cl':14,'cr':14}
 KEY=[(1,stand),(14,stand),(66,low),(168,low2),(222,rise),(262,hold),(322,hold),(350,end),(361,end)]
+LIFT=float(F.H['pelvis'][2]+F.H['thigh_l'][2])/2-.880   # keeps the legs long and nearly straight when the body changes
+for q_ in (stand,rise,hold,end):
+    for k_ in ('pel','hl','hr'): q_[k_]=np.array(q_[k_],float)+[0,0,LIFT]
 def pose_at(f):
     for (a,p),(b,q) in zip(KEY,KEY[1:]):
         if f<=b: u=sm((f-a)/(b-a)); return {x:p[x]*(1-u)+q[x]*u for x in p}
@@ -69,10 +72,10 @@ for i in range(N):
 U,Sg=260,10; ring=[]; thin=[[],[]]; aa=np.arange(U)*2*np.pi/U; bb=np.arange(Sg)*2*np.pi/Sg
 for i in range(N):
     f=1+i; t=scene(f)*6; lag=((aa-math.radians(yaw(212)))%(2*np.pi))/(2*np.pi); g=np.array([sm((f-206-40*l)/20) for l in lag])*(1-sm((f-322)/9))
-    rad=1.16-np.array([dent(x,f) for x in aa])+.035*np.sin(3*aa+t)+.02*np.sin(7*aa-1.7*t); hz=1.06+.05*np.sin(2*aa+.8*t)+.018*np.sin(5*aa-2*t); k=g*.036*(1+.38*np.sin(4*aa+1.3*t)+.26*np.sin(11*aa-2.2*t)+.20*np.sin(23*aa+3*t))+1e-4
+    rad=1.16-np.array([dent(x,f) for x in aa])+.035*np.sin(3*aa+t)+.02*np.sin(7*aa-1.7*t); hz=1.06+.05*np.sin(2*aa+.8*t)+.018*np.sin(5*aa-2*t); k=g*.034*np.clip(1+.55*np.sin(4*aa+1.3*t)+.45*np.sin(11*aa-2.2*t)+.42*np.sin(23*aa+3*t)+.25*np.sin(41*aa-2*t),.10,2.6)+1e-4   # swelling and pinching, so it reads as liquid and not as a hoop
     ring.append(np.stack([(rad[:,None]+k[:,None]*np.cos(bb))*np.cos(aa)[:,None],(rad[:,None]+k[:,None]*np.cos(bb))*np.sin(aa)[:,None],hz[:,None]+k[:,None]*np.sin(bb)*1.25],-1).reshape(-1,3))
     for s_,(w,q0) in enumerate(((9,0.),(7,2.4))):   # thin ribbons of water coiling round the main one
-        q=w*aa+q0+1.6*t; rr=rad+.085*np.cos(q); hh=hz+.095*np.sin(q); kk=g*.0085*(1+.7*np.sin(13*aa+q0-2*t))*(np.sin(3*aa+q0+.7*t)>-.75)+1e-4
+        q=w*aa+q0+1.6*t; rr=rad+.085*np.cos(q); hh=hz+.095*np.sin(q); kk=g*.0085*(1+.7*np.sin(13*aa+q0-2*t))*np.clip(2.5*np.sin(3*aa+q0+.7*t)-.8,0,1.3)+1e-4   # short ribbons, never a closed coil
         thin[s_].append(np.stack([(rr[:,None]+kk[:,None]*np.cos(bb))*np.cos(aa)[:,None],(rr[:,None]+kk[:,None]*np.cos(bb))*np.sin(aa)[:,None],hh[:,None]+kk[:,None]*np.sin(bb)],-1).reshape(-1,3))
 out.update(Cape=cape,Bun=bun,WaterRing=ring,StrandA=thin[0],StrandB=thin[1]); fc={m:M[m][1] for m in M}
 fc['Cape']=[[r*C+c,r*C+c+1,(r+1)*C+c+1,(r+1)*C+c] for r in range(Rw-1) for c in range(C-1)]; fc['Bun']=bf; fc['WaterRing']=[[a*Sg+b,((a+1)%U)*Sg+b,((a+1)%U)*Sg+(b+1)%Sg,a*Sg+(b+1)%Sg] for a in range(U) for b in range(Sg)]
