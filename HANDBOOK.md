@@ -118,6 +118,7 @@ Two approved films set the minimum. New work must match or beat them.
 - **Breaking things:** `shatter()` in `scripts/shatter.py` turns any closed solid into pieces that fly on the scene clock, so a break can slow or freeze while the camera travels round it.
 - **Water:** let its thickness swell and pinch, and hide it before it forms and after it bursts. An even tube reads as a hoop.
 - **Before rendering:** `find_camera_hits()` lists whatever passes too close to the lens.
+- **Quick first stills:** `scripts/stage_kit.py` has people in fitted clothes, ground, rods, rubble and a camera. Build two key moments as single grey frames before animating anything.
 - **Start from** [`examples/kit_demo`](examples/kit_demo) (no people), [`examples/shatter`](examples/shatter) (a break) or [`examples/monsoon`](examples/monsoon) (a person). Copy the structure, never the subject.
 
 ### Keeping a subject the same
@@ -204,7 +205,7 @@ Update this section at the end of every working session.
   - Done: movement, camera, moving grey preview, first colour still. Her face is settled (see the description in the look briefs: a specific woman, freckles, uneven fringe, unpainted lips). The still of her stopping the bullets works: knee-length cape, wrap dress, a floating stream of clear water. Now being painted with life-size bullets.
   - Next: choose colour stills for the four key moments (frames 24, 104, 308, 361), show them, then render the video in chained beats on Colab.
 - **Next film: *Iron Kick*** ([`examples/iron_kick`](examples/iron_kick)). The owner asked for a scene with the spirit of *Shaolin Soccer*: impossible kung fu football, awe and then a laugh. Two grey key moments are built and being painted.
-- **After that: *First Flight*.** The owner asked for the spirit of Superman's first flight. Ours: a salt farmer on a mirror-like salt flat at dawn crouches, fails once, then the shallow water leaps away around her and she tears up through the cloud into silence and sunlight, laughing. No cape, no emblem. Not started.
+- **After that: *First Flight*.** The owner asked for the spirit of Superman's first flight. Ours: a salt farmer on a mirror-like salt flat at dawn crouches, fails once, then the shallow water leaps away around her and she tears up through the cloud into silence and sunlight, laughing. No cape, no emblem. Two grey moments are built and being painted ([`examples/first_flight`](examples/first_flight)).
 - **Range test:** the same tools gave strong first stills of a whale over a city, floating islands and a dune jump. The exploded watch works once the prompt lists each layer in order; its numerals are still scrambled. Scenes and stills are in [`examples/range`](examples/range). The owner cares about the whale: a leaner, larger version is being painted.
 - **Unfinished comparison:** decoder and frame-rate options for sharper fast motion. One of four clips is done.
 - **Budget:** the owner approved up to 1,000 Colab units for improving the work. Always stop the GPU afterwards.

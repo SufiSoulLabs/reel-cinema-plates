@@ -1,0 +1,93 @@
+"""Stage kit: quick grey scenes for a first still (Blender only). People in fitted clothes, ground, rods, rubble and a camera.
+
+    import scripts.stage_kit as stage
+    stage.tag = RCP_BLENDER["tag_clay_role"]
+"""
+from __future__ import annotations
+
+import bpy
+import numpy as np
+from mathutils import Vector, noise
+
+
+def tag(obj, role):     # replaced by the world script with blender_worker's own
+    return obj
+
+
+def mesh(name, v, f, role, sub=0):
+    me = bpy.data.meshes.new(name)
+    me.from_pydata([tuple(map(float, p)) for p in v], [], f)
+    for p in me.polygons:
+        p.use_smooth = True
+    o = bpy.data.objects.new(name, me)
+    bpy.context.scene.collection.objects.link(o)
+    if sub:
+        m = o.modifiers.new("Sub", "SUBSURF")
+        m.levels = m.render_levels = sub
+    tag(o, role)
+    return o
+
+
+def grid(name, fn, nu, nv, role, thick=0.0):
+    v = [fn(i / nu, j / nv) for j in range(nv + 1) for i in range(nu + 1)]
+    o = mesh(name, v, [[j * (nu + 1) + i, j * (nu + 1) + i + 1, (j + 1) * (nu + 1) + i + 1, (j + 1) * (nu + 1) + i] for j in range(nv) for i in range(nu)], role)
+    if thick:
+        o.modifiers.new("T", "SOLIDIFY").thickness = thick
+    return o
+
+
+def rod(a, b, r, role):
+    a, b = Vector(a), Vector(b)
+    bpy.ops.mesh.primitive_cylinder_add(radius=r, depth=(b - a).length, location=(a + b) / 2, vertices=16)
+    o = bpy.context.object
+    o.rotation_euler = (b - a).to_track_quat("Z", "Y").to_euler()
+    tag(o, role)
+    return o
+
+
+def box(x, y, z, sx, sy, sz, role, rz=0.0):
+    bpy.ops.mesh.primitive_cube_add(size=1, location=(x, y, z), rotation=(0, 0, rz))
+    bpy.context.object.scale = (sx, sy, sz)
+    tag(bpy.context.object, role)
+
+
+def clod(p, r, rnd, role="mid"):     # a torn lump of earth
+    bpy.ops.mesh.primitive_ico_sphere_add(subdivisions=2, radius=r, location=p)
+    o, k = bpy.context.object, rnd.uniform(0, 50)
+    for q in o.data.vertices:
+        q.co *= 1 + 0.75 * noise.noise(q.co / r * 1.3 + Vector((k, 0, 0)))
+    o.scale = (rnd.uniform(0.8, 1.5), rnd.uniform(0.7, 1.2), rnd.uniform(0.5, 0.9))
+    tag(o, role)
+
+
+def dress(F, pose, tunic=0.0):
+    """Pose a body from `examples/monsoon/figure.py` with fitted shirt and trousers; return its turns, joints and height.
+    `tunic` adds a loose skirt from the waist down to that fraction of the body height (0.4 is mid-thigh)."""
+    V, ti, top = F.V, F.keep["tights"], max(F.V[i][2] for f in F.keep["body"] for i in f)
+    span = lambda f: (min(V[i][2] for i in f), max(V[i][2] for i in f), max(abs(V[i][0]) for i in f))
+    waist, hem = 0.60 * top, 0.075 * top
+    parts = {"Skin": (F.keep["body"], 0.0, "hero"), "Hair": ([f for f in F.keep["hair"] if span(f)[0] > top - 0.12], 0.004, "hero"),
+             "Shirt": ([f for f in ti if span(f)[0] > waist - 0.05 and span(f)[2] < 0.42], 0.016, "hero"),
+             "Trousers": ([f for f in ti if span(f)[1] < waist + 0.02 and span(f)[0] > hem and span(f)[2] < 0.31], 0.024, "hero")}
+    if tunic:
+        parts["Tunic"] = ([f for f in F.keep["skirt"] if span(f)[0] > tunic * top], 0.032, "hero")
+    for name, (faces, off, role) in parts.items():
+        idx = np.array(sorted({i for f in faces for i in f}))
+        at = {x: j for j, x in enumerate(idx)}
+        fs = [[at[x] for x in f] for f in faces]
+        w, R, P = F.skin(pose, idx)
+        if off:
+            q = np.array([f[:4] if len(f) > 3 else f + [f[-1]] for f in fs])
+            nn, o = np.cross(w[q[:, 2]] - w[q[:, 0]], w[q[:, 3]] - w[q[:, 1]]), np.zeros_like(w)
+            for c in range(4):
+                np.add.at(o, q[:, c], nn)
+            w = w + off * o / np.maximum(1e-9, np.linalg.norm(o, axis=1, keepdims=True))
+        mesh(name, w, fs, role, sub=1)
+    return R, P, top
+
+
+def shoot(at, to, lens):
+    cam = bpy.data.objects.new("Cam", bpy.data.cameras.new("Cam"))
+    bpy.context.scene.collection.objects.link(cam)
+    bpy.context.scene.camera, cam.location, cam.data.lens = cam, at, lens
+    cam.rotation_euler = (Vector(to) - Vector(at)).to_track_quat("-Z", "Y").to_euler()
