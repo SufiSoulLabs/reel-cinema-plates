@@ -26,6 +26,7 @@ Blender directs the camera and physics in grey clay → look frames set the styl
 | `scripts/shatter.py` | Breaks any solid object, with pieces that can freeze mid-air. |
 | **Paint and render** | |
 | `scripts/look_frames.py` | Paints clay frames into finished look frames on Colab. |
+| `scripts/close_pass.py` | Repaints a small face large and sets it back, so people look real. |
 | `scripts/hero_director.py` | Validates a sequence, runs every stage, assembles the film. |
 | `scripts/cinema_worker.py` | AI video engines on T4, L4, A100 or H100. |
 | `scripts/soundstage.py` | Score, sound effects and the mix. |

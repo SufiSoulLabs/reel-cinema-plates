@@ -34,7 +34,7 @@ Paint look frames with `scripts/look_frames.py` from `look_frame_brief()` output
 
 0. Put everything seen more than once in the manifest's `subjects` table (handbook section 6).
 1. Paint the first frame over `[clay_f0.png]` alone, and the end frame over `[clay_fend.png, f0]`.
-2. Compare with the anchor using `make_reference_comparison_strip()`.
+2. Is there a person? Give the face a close pass with `scripts/close_pass.py` (handbook section 3), then compare with the anchor using `make_reference_comparison_strip()`.
 3. Write the prompt in the playbook 2.2 order, sound included, and run `validate_hero_sequence()`.
 
 ## 4. Render

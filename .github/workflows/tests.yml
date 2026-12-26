@@ -15,7 +15,7 @@ jobs:
           - tests/test_cinema_plates.py
           - tests/test_delivery.py tests/test_wangp_env.py
           - tests/test_render.py
-          - tests/test_shot_kit.py tests/test_picture_check.py tests/test_subjects.py tests/test_shatter.py tests/test_stage_kit.py tests/test_human_body.py tests/test_carry_forward.py
+          - tests/test_shot_kit.py tests/test_picture_check.py tests/test_subjects.py tests/test_shatter.py tests/test_stage_kit.py tests/test_human_body.py tests/test_carry_forward.py tests/test_close_pass.py
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5

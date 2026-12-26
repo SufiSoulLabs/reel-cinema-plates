@@ -6,7 +6,7 @@
 
 | Gap or idea | Next step | Source |
 | :--- | :--- | :--- |
-| **Real faces and hands** | A separate close pass on head and shoulders, set back into the frame, is being tested on *Monsoon*. No automatic check exists yet; consider a similarity score against the subject sheet | our stills, [VBench-2.0](https://arxiv.org/abs/2503.21755) |
+| **Real faces and hands** | The close pass (`scripts/close_pass.py`) fixes stills; whether it survives the video render is not known yet. There is no automatic check; consider a similarity score against the subject sheet | our stills, [VBench-2.0](https://arxiv.org/abs/2503.21755) |
 | **Large orbits round one character** | Compare our chained beats with a model made for 360 degree orbits. Wants about 48 GB, output 480x832 | [WorldCast](https://github.com/PixCtrol/WorldCast) |
 | **Water, slow motion and detail** | Test the official adapters one at a time. The official copies need their terms accepted; WanGP hosts the detail one | [Lightricks](https://huggingface.co/Lightricks) |
 | **A detail pass after the main render** | Reported 1.4 to 2.4 times more fine detail; needs 24 GB or more | [redetail](https://github.com/Bambushu/redetail) |
