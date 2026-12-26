@@ -1,0 +1,44 @@
+# Tools, models and repos already studied
+
+As of December 2026. **Check here before searching.** Search again only for something missing, or newer than this date. Verify a licence before shipping, since they change.
+
+## In use
+| What | For | Licence |
+| :--- | :--- | :--- |
+| [reel-cinema-plates](https://github.com/SufiSoulLabs/reel-cinema-plates) | Our own film tools: shot kit, breakable solids, look frames, director, checks | own |
+| [WanGP](https://github.com/deepbeepmeep/WanGP) | Runs large video and image models on small GPUs | own licence: credit, no reselling as a service |
+| [LTX-2.5](https://huggingface.co/Lightricks) | Video with synced sound, follows a 3D layout | free under $10M a year |
+| Qwen-Image-Edit-2511 | Look frames from grey layouts, with reference pictures | Apache-2.0 |
+| Wan 2.2, VACE, [TTM](https://github.com/time-to-move/TTM) | Fallback engines | Apache-2.0 for the core |
+| [ACE-Step 1.5](https://github.com/ace-step/ACE-Step-1.5), [MOSS](https://github.com/OpenMOSS/MOSS-TTS) | Music and sound effects | see the manifest in reel-cinema-plates |
+| [MPFB2 / MakeHuman](https://github.com/makehumancommunity/mpfb2) | Real human bodies, any age or build | assets CC0 |
+
+## Good, not tested here yet
+| What | For | Note |
+| :--- | :--- | :--- |
+| [Physika](https://github.com/voyager-so/physika) | Collapses, liquids, cloth, smoke for Blender 4.5+ | MIT or Apache engine, GPL add-on. First to try for big destruction |
+| [WorldCast](https://github.com/PixCtrol/WorldCast) | 360 degree orbit round one character | Apache-2.0, about 48 GB, output 480x832 |
+| [redetail](https://github.com/Bambushu/redetail) | Detail pass after rendering | MIT, 24 GB or more |
+| LTX add-ons: water, slow motion, refine details | Specialised motion | Official copies are gated |
+
+## Read for craft
+| What | Best part |
+| :--- | :--- |
+| [cgPilot](https://github.com/viamindev/cgPilot) (MIT) | How people, animals, hands and mechanisms move |
+| [generative-media-skills](https://github.com/calesthio/generative-media-skills) (MIT) | Shot direction, lenses, product films, effects |
+| [blender-commercial-director](https://github.com/Dalizi2026/blender-commercial-director) (restricted licence: ideas only) | Product films, mechanisms, critic checklist |
+| [cinematic-city-blender](https://github.com/Prithvi-Web/cinematic-city-blender) (MIT) | Low sun, haze, scale |
+| [fight-kit](https://github.com/rogygt/fight-kit) (MIT) | Weight of a hit, holding attention |
+| [blockbuster-studio](https://github.com/kilo-loco/blockbuster-studio) (MIT) | Layout shapes that paint well |
+| [video-director](https://github.com/win4r/video-director), [blender-skills](https://github.com/EL4CTEO/blender-skills) (MIT) | Shimmer and odd-frame checks |
+| [ai-film-skills](https://github.com/RICKY556677/ai-film-skills), [film-studio-skills](https://github.com/machina-exm/film-studio-skills) (no licence: ideas only) | Acting, lighting |
+
+## Tried or judged, and rejected
+| What | Why |
+| :--- | :--- |
+| MiniMax-H3 | Licence excludes the US, EU and UK |
+| Depth-warping a single picture for camera moves | Flattens the hero on real orbits |
+| MMAudio, Hunyuan3D, Apple SHARP, DA3 | Licences do not allow commercial work freely |
+| SkyReels, Uni3C, ReCamMaster, Wan2.2-Fun, Helios, LongCat and similar | Too heavy, drift, or restricted; beaten by the Blender layout method |
+| Fractional frame-rate conversion (24 to 30) | Visible chug. Only exact doubling is clean |
+| Raw code-made shapes as the final picture | Look like cheap plastic. Fine as a grey layout |

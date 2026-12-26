@@ -262,10 +262,10 @@ def apply_subject_locks(spec: dict[str, Any]) -> dict[str, Any]:
 
 
 CINEMATIC_FINISH = (
-    "Finish it like a frame from a big-screen film: one clear main light with a direction, answered by one contrasting colour in the shadows. "
-    "Shadows are deep but still show colour and shape. Haze and distance soften each layer behind the last. "
-    "The subject has the strongest contrast in the frame and a clean edge of light. "
-    "Real textures with small imperfections, a gentle glow on the highlights, fine film grain. Nothing plastic, nothing evenly lit."
+    "Finish it like an unretouched frame from a feature film shot on location with one camera. One main light with a clear direction and source; "
+    "everything it misses falls away into soft, coloured shadow. A restrained palette of two or three related colours, natural saturation, "
+    "with the strongest colour kept for one small area. Air between near and far. Surfaces show use: wear, damp, dust, uneven edges. "
+    "Skin keeps its pores, fine hairs and small asymmetries. Focus falls off as it does through a real lens, highlights roll off gently, fine film grain."
 )
 
 

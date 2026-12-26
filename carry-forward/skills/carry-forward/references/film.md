@@ -1,0 +1,40 @@
+# Film, 3D and AI pictures: settled lessons
+
+As of December 2026. Working tools and full rules: <https://github.com/SufiSoulLabs/reel-cinema-plates> (`HANDBOOK.md`, `references/directing_playbook.md`, `references/history.md`).
+
+## The method that works
+Grey 3D layout in Blender → painted look frames → video model follows the layout → joined and checked. Blender decides camera, timing and physics; the AI only paints.
+- **Photo-to-video alone gives gentle wobble,** never real orbits or bullet time. Do not go back to it for hero shots.
+- **Order of spending:** a few grey stills, moving grey preview, colour stills, then video. Fix story and motion while it is still grey and free.
+- **First free choice:** a Colab T4 with LTX-2.5 layout-to-render through WanGP, and Qwen-Image-Edit-2511 for look frames (about 4 minutes a still). Neither needs a token.
+- **Long shots:** chain beats, each starting from the last frame of the one before. Stay at 24 fps throughout.
+
+## What the painter does with your layout
+- It paints **exactly the shape it is given.** Teardrop rain became bullets, four bars became a cage, sphere-and-cone people became puppets.
+- It copies the **face and body** of the model. A bland model gives a bland face whatever the prompt says.
+- It paints **film-crew words as objects:** "black flags", "window light", "hangs", "crane", "dolly". Describe what the eye sees.
+- Naming something the layout already shows can **double it** (two moons).
+- It may **reassemble** things shown apart. Say how many parts there are, where, and that they are separate.
+- Layout control and subject references do not fit in one WanGP video pass, so fix identity in the look frames, with the same description word for word every time.
+
+## Motion and physics
+- **Bullet time** = the scene runs on its own clock, the camera on film time.
+- Ease-in/ease-out at every key makes an orbit stutter. Use one ramp up, steady travel, one ramp down.
+- Drive breaks, water and cloth from formulas or caches on that clock, so they can slow, freeze or reverse.
+- Give cloth something solid to hit at every body part, hips included.
+- Small things crossing more than about 4% of the picture width per frame smear.
+- Water needs uneven thickness. An even tube looks like a hoop. Hide it before it forms and after it bursts.
+- Never start a video beat on a frozen splash; the model invents things.
+
+## Beauty and meaning
+- **Cinematic, never AI slop.** Tells: orange and purple neon everywhere, glow on every edge, airbrushed skin, doll faces, toy-like animals, everything sharp and centred, pointless detail.
+- Cure: one main light, two or three related colours, one small accent, air between near and far, worn surfaces, real skin with small asymmetries, off-centre framing, a reason for everything in shot.
+- Beauty comes from describing a specific person. Glamour words ("stunning", "glowing skin", "luminous eyes") give the generic AI face.
+- If a viewer has to ask what a thing is, it has failed.
+- Awe comes from the impossible with something at stake. Objects alone need danger, scale or impossibility of their own.
+- Take the feeling of a famous film, never its scene, character or name.
+
+## Checking
+- Numbers miss bad hands, soft edges and dull ideas. Always look at the fastest frames at full size.
+- A steady soft background is a look; a sudden loss of detail is a fault. Compare a film with itself.
+- AI clips often carry no colour label. Convert them to bt709; labelling alone shifts strong colours visibly.

@@ -57,6 +57,7 @@ Two approved films set the minimum. New work must match or beat them.
 - **Lands:** someone doing the impossible under threat (slipping or stopping bullets), 360° moves, slow time, big scale. The feeling is chills, awe and visual delight.
 - **Does not:** objects alone with nothing at stake. Give a thing without people its own impossibility, scale or danger: a whale over a city, a car in mid-air.
 - **As aesthetic and cinematic as possible, always.** People are beautiful by default: expressive face, graceful line, flattering light.
+- **Cinematic, never AI slop.** The tells: orange against purple neon everywhere, glow on every edge, airbrushed skin and doll faces, toy-like animals, everything sharp and centred, detail with no reason to be there. The cure is restraint: one light, few colours, one accent, worn surfaces, real skin, off-centre framing, a reason for everything in shot. Beauty comes from a specific person, not from words like "stunning" or "glowing skin".
 - **If someone has to ask what a thing is, it has failed.** The *Monsoon* water ring drew "what's that long circle thing?". Shape, material and motion must explain it at a glance.
 - **Real proportions.** Bullets that were too long were noticed at once.
 - **Take the feeling from famous films, never the scene:** own name, characters, setting and look.
@@ -186,6 +187,10 @@ In place now, for any subject: the shot kit (`scripts/shot_kit.py`), bodies (`sc
 | **Big collapses and liquids** | `shatter()` pieces do not hit each other and there is no liquid solver. Trial Physika: free, headless, Blender 4.5+, outputs Alembic and point caches. Not installed or tested here yet | [Physika](https://github.com/voyager-so/physika) |
 | **Hands and faces** | No automatic check. Look at them at full size; consider a similarity score against the subject sheet | [VBench-2.0](https://arxiv.org/abs/2503.21755) |
 | **Clothes and hair** | MakeHuman's guide shells work as fitted clothes; there is no wardrobe | [MPFB2](https://github.com/makehumancommunity/mpfb2) |
+
+### Lessons that must outlive this repo
+
+Anything useful to a different project also goes in [`carry-forward`](carry-forward), a small plugin holding settled lessons, tool verdicts and a starter for new repos. Update it whenever a general lesson is won, raise its version, and save it to the owner's account again. The owner should never pay for the same lesson twice.
 
 ## 11. Where the work stands (26 December 2026)
 
