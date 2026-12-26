@@ -551,7 +551,7 @@ def test_v62_ttm_lora_presets_blender_npr_and_jcut_sync(tmp_path: Path, monkeypa
     )
     assert resolved["sfx_cues"][0]["start_s"] == 1.55
     assert resolved["sfx_cues"][1]["start_s"] == 4.5
-    assert resolved["total_duration_s"] >= 5.1
+    assert resolved["total_duration_s"] == 4.6  # exact picture length, so the score fade is never cut off
 
     seq = {
         "title": "v62_check",

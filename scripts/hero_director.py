@@ -115,7 +115,7 @@ LTX_AUDIO_CUES = (
 )
 
 
-def lint_antislop_prompts(spec: dict[str, Any]) -> list[str]:
+def lint_antislop_prompts(spec: dict[str, Any], *, base_dir: Path | None = None) -> list[str]:
     """Flag hollow buzzwords, homonym rig words, static beats missing camera-lock, LTX-2.5 tag soup, and 180-deg screen flips."""
     warnings: list[str] = []
     prev_dir: str | None = None
@@ -162,7 +162,7 @@ def lint_antislop_prompts(spec: dict[str, Any]) -> list[str]:
                     "in the prompt (or provide 'audio_guide') so LTX-2.5 does not invent random background noise."
                 )
         if eng == "blender_native" and b.get("blender_script"):
-            sp = Path(str(b["blender_script"]))
+            sp = (base_dir or Path()) / str(b["blender_script"])
             if sp.is_file():
                 msg = check_blender_primitive_slop(sp.read_text(encoding="utf-8", errors="ignore"))
                 if msg:
@@ -190,8 +190,51 @@ def lint_antislop_prompts(spec: dict[str, Any]) -> list[str]:
     return warnings
 
 
-def smart_frames_for_beat(beat: dict[str, Any], *, base_fps: float | None = None) -> int:
-    """Compute engine-FPS-aware Wan/VACE (4k+1) or LTX-2.5 (8k+1) frame count covering trim_start_s + duration_s*speed + 0.60s tail."""
+NATIVE_24FPS_ENGINES = frozenset({"ltx25_layout", "i2v_ti2v_5b"})
+CHAIN_PREV_LAST = "chain_prev_last"
+FINE_CUT_TAIL_S = 0.60
+
+
+def resolve_sequence_fps(spec: dict[str, Any]) -> int:
+    """Timeline FPS: explicit `fps`, else 24 when any beat renders natively at 24fps (never pad 24 -> 30), else 30."""
+    if spec.get("fps") is not None:
+        return int(spec["fps"])
+    engines = {str(b.get("engine") or "").strip() for b in (spec.get("beats") or []) if isinstance(b, dict)}
+    return 24 if engines & NATIVE_24FPS_ENGINES else 30
+
+
+def resolve_beat_out_fps(beat: dict[str, Any], seq_fps: int) -> int:
+    """Delivery FPS for an AI beat: explicit override, 60fps for slow-mo ramps, native 24 for LTX, else the timeline FPS."""
+    if beat.get("out_fps") is not None:
+        return int(beat["out_fps"])
+    if str(beat.get("speed_ramp") or "linear").strip() in SLOWMO_SPEED_RAMPS:
+        return 60
+    return 24 if str(beat.get("engine") or "").strip() == "ltx25_layout" else seq_fps
+
+
+def _source_span_s(beat: dict[str, Any]) -> float:
+    """Seconds of source footage a beat consumes, including its trimmed head and speed-up."""
+    return float(beat.get("trim_start_s", 0.0)) + float(beat["duration_s"]) * max(0.25, min(4.0, float(beat.get("speed", 1.0))))
+
+
+def _is_chained(beat: dict[str, Any]) -> bool:
+    return str(beat.get("hero_image") or "").strip() == CHAIN_PREV_LAST
+
+
+def rendered_seconds(beat: dict[str, Any], frames: int, out_fps: int) -> float | None:
+    """Seconds of footage an AI engine delivers for `frames` (mirrors `cinema_worker.plan_rife_schedule`)."""
+    eng = str(beat.get("engine") or "").strip()
+    if eng in NATIVE_24FPS_ENGINES:
+        return frames / 24.0
+    if eng in ("i2v_a14b", "i2v_ttm", "vace_depth_style"):
+        if out_fps == 30:
+            return (2 * (frames - 1) + 1) / 30.0
+        return (frames - 1) / 16.0 + 1.0 / out_fps
+    return None
+
+
+def smart_frames_for_beat(beat: dict[str, Any], *, base_fps: float | None = None, tail_s: float = FINE_CUT_TAIL_S) -> int:
+    """Compute engine-FPS-aware Wan/VACE (4k+1) or LTX-2.5 (8k+1) frame count covering trim_start_s + duration_s*speed + `tail_s`."""
     eng = str(beat.get("engine") or "i2v_a14b").strip()
     if beat.get("frames") is not None:
         raw = int(beat["frames"])
@@ -201,19 +244,72 @@ def smart_frames_for_beat(beat: dict[str, Any], *, base_fps: float | None = None
     if eng == "vace_matchcut":
         return 33
     eff_fps = float(base_fps) if base_fps is not None else (24.0 if eng in ("i2v_ti2v_5b", "ltx25_layout") else 16.0)
-    max_f = 97 if eff_fps >= 22.0 else 81  # Stay strictly within non-looping temporal horizon
+    # Stay within each engine's non-looping temporal horizon (LTX-2.5 renders proven 121-217f single-pass one-takes)
+    max_f = 217 if eng == "ltx25_layout" else (97 if eff_fps >= 22.0 else 81)
     t_start = max(0.0, float(beat.get("trim_start_s", 0.0)))
     dur_s = float(beat.get("duration_s", 2.0))
     speed = max(0.25, min(4.0, float(beat.get("speed", 1.0))))
     # Symmetric 2x midpoint RIFE (16fps -> 32 frames/src-sec stamped at 30fps) runs 1.067x faster than raw 16fps
     tempo_scale = (30.0 / 32.0) if (eff_fps < 20.0 and int(beat.get("out_fps") or 30) == 30) else 1.0
-    needed_s = t_start + (dur_s * speed) / tempo_scale + 0.60
-    needed_f = int(math.ceil(needed_s * eff_fps))
+    needed_s = t_start + (dur_s * speed) / tempo_scale + max(0.0, float(tail_s))
+    needed_f = int(math.ceil(needed_s * eff_fps - 1e-6))
     if eng == "ltx25_layout":
         snapped = ((max(25, needed_f) - 1 + 7) // 8) * 8 + 1
     else:
         snapped = ((max(33, needed_f) - 1 + 3) // 4) * 4 + 1
     return min(max_f, snapped)
+
+
+def plan_ltx_chains(beats: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Return beat copies where every `chain_prev_last` handoff is frame-continuous.
+
+    The incoming beat starts from the outgoing beat's LAST rendered frame, so the outgoing beat must play through to that
+    frame (no discarded tail), and beats sharing one Blender world must render consecutive slices (1-frame overlap).
+    """
+    out = [dict(b) for b in beats]
+    for i, b in enumerate(out):
+        if str(b.get("engine") or "").strip() != "ltx25_layout":
+            continue
+        if b.get("frames") is None and b.get("blender_frame_start") is not None and b.get("blender_frame_end") is not None:
+            b["frames"] = int(b["blender_frame_end"]) - int(b["blender_frame_start"]) + 1
+        feeds_next = i + 1 < len(out) and _is_chained(out[i + 1])
+        b["frames"] = smart_frames_for_beat(b, tail_s=0.0 if feeds_next else FINE_CUT_TAIL_S)
+        if feeds_next and b.get("trim_end_s") is None:
+            clip_s = b["frames"] / 24.0
+            # The assembler drops one duplicate overlap frame at the head of a seamless_chain beat
+            head = max(float(b.get("trim_start_s", 0.0)), 1.0 / 24.0 if b.get("transition_in") == "seamless_chain" else 0.0)
+            b["trim_end_s"] = round(clip_s, 6)
+            if str(b.get("speed_ramp") or "linear") == "linear":
+                b["duration_s"] = round((clip_s - head) / max(0.25, min(4.0, float(b.get("speed", 1.0)))), 6)
+        if _is_chained(b) and i > 0 and b.get("blender_script") and b["blender_script"] == out[i - 1].get("blender_script"):
+            prev = out[i - 1]
+            if b.get("blender_frame_start") is None and not b.get("control_video_mp4"):
+                prev_start = int(prev.get("blender_frame_start") or 1)
+                prev.setdefault("blender_frame_start", prev_start)
+                prev.setdefault("blender_frame_end", prev_start + int(prev["frames"]) - 1)
+                b["blender_frame_start"] = int(prev["blender_frame_end"])
+                b.setdefault("blender_frame_end", int(b["blender_frame_start"]) + int(b["frames"]) - 1)
+    # Every slice of one world must see the same NUM_FRAMES, or camera rigs replay a different path per slice
+    world_len: dict[str, int] = {}
+    for b in out:
+        if b.get("blender_script") and b.get("blender_frame_end") is not None:
+            sc = str(b["blender_script"])
+            world_len[sc] = max(world_len.get(sc, 0), int(b["blender_frame_end"]))
+    for b in out:
+        if b.get("blender_frame_end") is not None and str(b.get("blender_script")) in world_len:
+            b.setdefault("blender_total_frames", world_len[str(b["blender_script"])])
+    return out
+
+
+def _absolutize_sound_wavs(sound_spec: dict[str, Any], base_dir: Path) -> dict[str, Any]:
+    """Resolve manifest-relative `wav` paths before the spec is rewritten into the output folder."""
+    out = dict(sound_spec)
+    for field in ("sfx_cues", "sfx_segments"):
+        if out.get(field):
+            out[field] = [
+                {**c, "wav": str(base_dir / c["wav"])} if isinstance(c, dict) and c.get("wav") else c for c in out[field]
+            ]
+    return out
 
 
 def resolve_soundstage_cues_to_beats(
@@ -236,7 +332,8 @@ def resolve_soundstage_cues_to_beats(
         resolved_cues.append(c)
     out["sfx_cues"] = resolved_cues
     if total_dur > 0.0:
-        out["total_duration_s"] = max(float(out.get("total_duration_s") or 0.0), round(total_dur + 0.5, 3))
+        # Mix to exact picture length so the score's closing fade lands on the last frame instead of being cut off
+        out["total_duration_s"] = round(total_dur, 3)
     return out
 
 
@@ -260,6 +357,10 @@ def validate_hero_sequence(spec: dict[str, Any], *, strict_antislop: bool = Fals
         errors.append(f"Invalid compute_backend {cb!r}; allowed={sorted(ALLOWED_COMPUTE_BACKENDS)}")
     if spec.get("fps") is not None and int(spec["fps"]) not in (24, 30):
         errors.append(f"Invalid fps {spec['fps']!r}; allowed=[24, 30]")
+    elif spec.get("fps") is not None and int(spec["fps"]) == 30 and any(
+        isinstance(b, dict) and b.get("engine") == "ltx25_layout" for b in (spec.get("beats") or [])
+    ):
+        errors.append("fps=30 pads native 24fps ltx25_layout beats into 5-frame pulldown stutter; use fps=24 (or omit fps)")
 
     pat = spec.get("pattern")
     if pat is not None:
@@ -283,6 +384,7 @@ def validate_hero_sequence(spec: dict[str, Any], *, strict_antislop: bool = Fals
         if str(b0.get("camera_motion", "")).strip() == "dolly_in":
             errors.append("single_take_override=True cannot use a plain 'dolly_in' push-in; choose orbit/flythrough/crane/dolly_zoom/bullet_orbit.")
 
+    seq_fps = resolve_sequence_fps(spec)
     seen_keys: set[str] = set()
     prev_pair: tuple[str, str] | None = None
     for i, b in enumerate(beats):
@@ -356,12 +458,37 @@ def validate_hero_sequence(spec: dict[str, Any], *, strict_antislop: bool = Fals
                 errors.append(
                     f"beats[{i}] ({key}): engine={eng!r} requires 'hero_image' and a real 3D 'control_video_mp4' or 'blender_script'"
                 )
-            elif str(b.get("hero_image")).strip() == "chain_prev_last" and i == 0:
-                errors.append(
-                    f"beats[{i}] ({key}): hero_image='chain_prev_last' requires a previous beat (cannot be used on beats[0])"
-                )
+            elif _is_chained(b):
+                prev_b = beats[i - 1] if i > 0 and isinstance(beats[i - 1], dict) else {}
+                if i == 0:
+                    errors.append(
+                        f"beats[{i}] ({key}): hero_image='chain_prev_last' requires a previous beat (cannot be used on beats[0])"
+                    )
+                elif eng != "ltx25_layout" or str(prev_b.get("engine") or "").strip() != "ltx25_layout":
+                    errors.append(
+                        f"beats[{i}] ({key}): hero_image='chain_prev_last' only works between two consecutive ltx25_layout beats"
+                    )
+                elif prev_b.get("frames") is not None:
+                    spare = smart_frames_for_beat(prev_b) / 24.0 - float(prev_b.get("trim_start_s", 0.0)) - float(
+                        prev_b.get("duration_s") or 0.0
+                    ) * float(prev_b.get("speed", 1.0))
+                    if spare > 0.40:
+                        errors.append(
+                            f"beats[{i}] ({key}): previous beat renders {spare:.2f}s past its cut, so chaining from its last "
+                            "frame would jump; drop its 'frames' or raise its duration_s to match"
+                        )
         if eng == "prebuilt_mp4" and not b.get("mp4"):
             errors.append(f"beats[{i}] ({key}): engine='prebuilt_mp4' requires 'mp4'")
+        if eng in AI_VIDEO_ENGINES:
+            if sr == "linear" and b.get("trim_end_s") is None:
+                o_fps = resolve_beat_out_fps(b, seq_fps)
+                have = rendered_seconds(b, smart_frames_for_beat({**b, "out_fps": o_fps}), o_fps)
+                need = float(b.get("trim_start_s", 0.0)) + dur * max(0.25, min(4.0, float(b.get("speed", 1.0))))
+                if have is not None and need > have + 0.05:
+                    errors.append(
+                        f"beats[{i}] ({key}): needs {need:.2f}s of footage but {eng} can only render {have:.2f}s here; "
+                        "shorten or split the beat, or raise 'frames'"
+                    )
         if mot in TRUE_3D_ONLY_MOTIONS and eng != "prebuilt_mp4" and not _is_true_3d_beat(b):
             errors.append(
                 f"beats[{i}] ({key}): camera_motion={mot!r} requires real 3D geometry/trajectories "
@@ -505,6 +632,14 @@ def _apply_optical_bridge_np(frames_rgb, kind: str, edge: str):
     return out
 
 
+def _probe_duration_s(media: Path) -> float:
+    return float(
+        subprocess.check_output(
+            ["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", str(media)], text=True
+        ).strip()
+    )
+
+
 def _probe_video_fps_and_dur(mp4_path: Path) -> tuple[float, float]:
     """Return `(fps, duration_s)` for a video file via ffprobe."""
     raw = subprocess.check_output(
@@ -525,6 +660,71 @@ def _probe_video_fps_and_dur(mp4_path: Path) -> tuple[float, float]:
     else:
         fps = float(r_str)
     return (fps if fps > 1.0 else 30.0), dur
+
+
+NATIVE_SR = 48000
+SEAM_XFADE_S = 0.08
+
+
+def _beat_native_audio(
+    src: Path, *, t_start: float, out_s: float, speed: float, warp: tuple[list[float], int] | None = None,
+):
+    """Decode one beat's native audio as float32 `(n, 2)` @ 48 kHz, retimed exactly like its picture.
+
+    Includes up to `SEAM_XFADE_S` of real audio past the cut for seamless crossfades. `warp=(source_times, fps)` follows
+    a speed ramp (pitch bends with the slow-mo so impacts stay on frame); constant `speed` uses pitch-preserving atempo.
+    """
+    import numpy as np
+
+    want_s = out_s + SEAM_XFADE_S
+    span_s = (max(warp[0]) + SEAM_XFADE_S) if warp else want_s * speed
+    af = [
+        f"aresample={NATIVE_SR}:async=1:first_pts=0", "aformat=channel_layouts=stereo",
+        f"atrim=start={t_start:.6f}:end={t_start + span_s:.6f}", "asetpts=PTS-STARTPTS",
+    ]
+    if warp is None and abs(speed - 1.0) > 1e-3:
+        rest = speed
+        while rest < 0.5:  # atempo accepts 0.5..100 per stage
+            af.append("atempo=0.5")
+            rest /= 0.5
+        af.append(f"atempo={rest:.6f}")
+    raw = subprocess.check_output(
+        ["ffmpeg", "-v", "error", "-i", str(src), "-map", "0:a:0", "-af", ",".join(af),
+         "-c:a", "pcm_f32le", "-f", "f32le", "-"]
+    )
+    pcm = np.frombuffer(raw[: len(raw) // 8 * 8], dtype=np.float32).reshape(-1, 2)
+    if warp is None or len(pcm) < 2:
+        return pcm[: int(round(want_s * NATIVE_SR))]
+    times, fps = warp
+    out_t = np.arange(int(round(out_s * NATIVE_SR))) / NATIVE_SR
+    pos = np.interp(out_t, np.arange(len(times)) / float(fps), times) * NATIVE_SR
+    idx = np.arange(len(pcm))
+    return np.stack([np.interp(pos, idx, pcm[:, c], right=0.0) for c in (0, 1)], axis=1).astype(np.float32)
+
+
+def _join_native_audio(tracks: list[Any], durs_s: list[float], seamless: list[bool]):
+    """Lay beats on one timeline without changing length; seamless joins crossfade using audio from past the cut."""
+    import numpy as np
+
+    edges = np.rint(np.cumsum([0.0, *durs_s]) * NATIVE_SR).astype(int)
+    out = np.zeros((int(edges[-1]), 2), dtype=np.float32)
+    tail = None
+    for i, pcm in enumerate(tracks):
+        a, b = int(edges[i]), int(edges[i + 1])
+        body = np.zeros((b - a, 2), dtype=np.float32)
+        if pcm is not None:
+            body[: min(len(pcm), b - a)] = pcm[: b - a]
+        if seamless[i] and tail is not None and len(tail):
+            n = min(len(tail), len(body))
+            w = np.linspace(0.0, 1.0, n, dtype=np.float32)[:, None]
+            body[:n] = body[:n] * w + tail[:n] * (1.0 - w)
+        out[a:b] = body
+        tail = pcm[b - a :] if pcm is not None else None
+    return out
+
+
+def _title_slug(title: Any) -> str:
+    return "".join(c if (c.isalnum() or c in "_-") else "_" for c in str(title or "hero_master")).strip("_") or "hero_master"
 
 
 def assemble_edl(
@@ -553,6 +753,9 @@ def assemble_edl(
     out_mp4 = Path(out_mp4)
     out_mp4.parent.mkdir(parents=True, exist_ok=True)
     beat_boundaries: list[tuple[str, float, float]] = []
+    warnings: list[str] = []
+    seg_durs: list[float] = []
+    native_tracks: list[Any] = []
 
     def _probe_has_audio(p: Path) -> bool:
         out = subprocess.check_output(
@@ -590,7 +793,10 @@ def assemble_edl(
             cadence = str(item.get("cadence") or "smooth_30").strip()
             in_tr = str(item.get("transition_in") or "hard_cut").strip() if idx > 0 else "hard_cut"
             if in_tr == "seamless_chain" and t_start < (0.5 / max(1.0, float(fps))):
-                t_start = round(1.0 / max(1.0, float(fps)), 6)  # Drop 1 duplicate overlap frame cleanly
+                t_start = 1.0 / max(1.0, float(fps))  # Drop 1 duplicate overlap frame cleanly
+            # Seek 2ms early: a rounded timestamp past the frame's PTS skips that frame and stutters on the next one
+            seek_s = f"{max(0.0, t_start - 0.002):.6f}"
+            audio_warp: tuple[list[float], int] | None = None
             next_tr = str(edl[idx + 1].get("transition_in") or "hard_cut").strip() if idx + 1 < len(edl) else "hard_cut"
             in_bridge = in_tr if in_tr in OPTICAL_BRIDGE_TRANSITIONS else None
             out_bridge = next_tr if next_tr in OPTICAL_BRIDGE_TRANSITIONS else None
@@ -613,28 +819,20 @@ def assemble_edl(
                     vf_parts.append("fps=15")  # Spider-Verse / tactile 15fps held-twos cadence inside 30fps CFR stream
                 vf_parts.extend([f"fps={fps}", "setsar=1"])
 
-                keep_seg_audio = preserve_native_audio and beat_has_audio[idx] and abs(speed - 1.0) <= 1e-3
-                cmd = ["ffmpeg", "-y", "-v", "error", "-ss", f"{t_start:.3f}", "-i", str(src)]
-                if preserve_native_audio and not keep_seg_audio:
-                    cmd.extend(["-f", "lavfi", "-i", "anullsrc=channel_layout=stereo:sample_rate=48000"])
+                cmd = ["ffmpeg", "-y", "-v", "error", "-ss", seek_s, "-i", str(src)]
                 if t_end is not None:
                     clip_in_dur = max(0.2, float(t_end) - t_start)
-                    cmd.extend(["-t", f"{clip_in_dur:.3f}"])
+                    cmd.extend(["-t", f"{clip_in_dur:.6f}"])
                 elif dur_s is not None:
-                    cmd.extend(["-t", f"{max(0.2, float(dur_s) * speed):.3f}"])
-                if preserve_native_audio:
-                    cmd.extend(["-map", "0:v:0", "-map", "0:a:0" if keep_seg_audio else "1:a:0"])
-                else:
-                    cmd.append("-an")
+                    cmd.extend(["-t", f"{max(0.2, float(dur_s) * speed):.6f}"])
                 cmd.extend([
+                    "-map", "0:v:0", "-an",
                     "-vf", ",".join(vf_parts),
                     "-c:v", "libx264", "-preset", "fast", "-crf", "15",
                     "-pix_fmt", "yuv420p", "-r", str(fps), "-vsync", "cfr",
                     "-video_track_timescale", "30000",
                     "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709",
                 ])
-                if preserve_native_audio:
-                    cmd.extend(["-c:a", "aac", "-b:a", "192k", "-ar", "48000", "-ac", "2", "-shortest"])
                 cmd.append(str(seg_out))
                 subprocess.run(cmd, check=True)
             else:
@@ -652,8 +850,8 @@ def assemble_edl(
                 vf_dec = f"scale={width}:{height}:force_original_aspect_ratio=increase,crop={width}:{height},setsar=1"
                 raw_bytes = subprocess.check_output(
                     [
-                        "ffmpeg", "-v", "error", "-ss", f"{t_start:.3f}", "-i", str(src),
-                        "-t", f"{in_span_s:.3f}", "-vf", vf_dec,
+                        "ffmpeg", "-v", "error", "-ss", seek_s, "-i", str(src),
+                        "-t", f"{in_span_s:.6f}", "-vf", vf_dec,
                         "-f", "rawvideo", "-pix_fmt", "rgb24", "-",
                     ]
                 )
@@ -666,10 +864,22 @@ def assemble_edl(
                 n_out = max(6, int(round(target_out_s * float(fps))))
                 src_span_eff = max(1e-3, (n_src - 1) / max(1.0, src_fps))
                 times_s = sample_speed_ramp_times(speed_ramp, n_out, src_span_eff)
-                idxs = np.clip(np.rint(np.asarray(times_s, dtype=np.float64) * src_fps).astype(np.int32), 0, n_src - 1)
+                pos = np.clip(np.asarray(times_s, dtype=np.float64) * src_fps, 0.0, n_src - 1)
+                idxs = np.rint(pos).astype(np.int32)
+                if speed_ramp != "linear":
+                    audio_warp = (times_s, fps)
+                elif dur_s is not None or t_end is not None:
+                    speed = src_span_eff / max(1e-3, (n_out - 1) / float(fps))
                 if cadence == "on_twos_15":
                     idxs = idxs[(np.arange(n_out) // 2) * 2]
                 out_arr = src_arr[idxs].copy()
+                if speed_ramp != "linear" and cadence != "on_twos_15":
+                    # Deep slow-mo needs in-between frames: repeating one source frame 2-3x reads as freeze-snap stutter
+                    for fi in np.flatnonzero(np.gradient(pos) < 0.95):
+                        lo = min(int(pos[fi]), n_src - 2)
+                        w1 = float(pos[fi]) - lo
+                        mixed = src_arr[lo].astype(np.float32) * (1.0 - w1) + src_arr[lo + 1].astype(np.float32) * w1
+                        out_arr[fi] = np.rint(mixed).astype(np.uint8)
                 if in_bridge is not None:
                     out_arr = _apply_optical_bridge_np(out_arr, in_bridge, "head")
                 if out_bridge is not None:
@@ -685,20 +895,12 @@ def assemble_edl(
                 ff_ramp = [
                     "ffmpeg", "-y", "-v", "error",
                     "-f", "rawvideo", "-vcodec", "rawvideo", "-pix_fmt", "rgb24",
-                    "-s", f"{width}x{height}", "-r", str(fps), "-i", "-",
-                ]
-                if preserve_native_audio:
-                    ff_ramp.extend(["-f", "lavfi", "-i", "anullsrc=channel_layout=stereo:sample_rate=48000", "-map", "0:v:0", "-map", "1:a:0"])
-                else:
-                    ff_ramp.append("-an")
-                ff_ramp.extend([
+                    "-s", f"{width}x{height}", "-r", str(fps), "-i", "-", "-an",
                     "-c:v", "libx264", "-preset", "fast", "-crf", "15",
                     "-pix_fmt", "yuv420p", "-r", str(fps), "-vsync", "cfr",
                     "-video_track_timescale", "30000",
                     "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709",
-                ])
-                if preserve_native_audio:
-                    ff_ramp.extend(["-c:a", "aac", "-b:a", "192k", "-ar", "48000", "-ac", "2", "-shortest"])
+                ]
                 ff_ramp.append(str(seg_out))
                 proc = subprocess.Popen(ff_ramp, stdin=subprocess.PIPE)
                 assert proc.stdin is not None
@@ -707,21 +909,29 @@ def assemble_edl(
                 if proc.wait() != 0:
                     raise RuntimeError(f"FFmpeg encode failed for ramped/bridged beat[{idx}]")
 
-            seg_dur = float(
-                subprocess.check_output(
-                    ["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", str(seg_out)],
-                    text=True,
-                ).strip()
-            )
+            seg_dur = _probe_duration_s(seg_out)
             beat_boundaries.append((str(item.get("key") or f"beat_{idx + 1:02d}"), round(cursor_s, 3), round(cursor_s + seg_dur, 3)))
+            planned_s = ((float(t_end) - t_start) / speed) if t_end is not None else (float(dur_s) if dur_s is not None else seg_dur)
+            if seg_dur < planned_s - 0.10:
+                warnings.append(f"Beat {beat_boundaries[-1][0]!r} is {seg_dur:.2f}s, not the requested {planned_s:.2f}s: source clip too short")
+            if preserve_native_audio:
+                native_tracks.append(
+                    _beat_native_audio(src, t_start=t_start, out_s=seg_dur, speed=speed, warp=audio_warp) if beat_has_audio[idx] else None
+                )
+            seg_durs.append(seg_dur)
             cursor_s += seg_dur
             seg_files.append(seg_out)
 
-        # Auto-resync symbolic `at_beat` J/L-cut cues on local CPU ($0.00, cached WAVs!) whenever beat boundaries change
+        # Re-mix on local CPU ($0.00, cached WAVs!) for symbolic `at_beat` cues, or when a Fine Cut changed the picture length
         effective_wav = audio_wav
-        if soundstage_spec is not None and audio_dir is not None and any(
+        has_at_beat = soundstage_spec is not None and any(
             isinstance(c, dict) and c.get("at_beat") for c in (soundstage_spec.get("sfx_cues") or [])
-        ):
+        )
+        stale_mix = (
+            soundstage_spec is not None and audio_wav is not None and Path(audio_wav).is_file()
+            and abs(_probe_duration_s(Path(audio_wav)) - cursor_s) > 0.10
+        )
+        if soundstage_spec is not None and audio_dir is not None and (has_at_beat or stale_mix):
             synced_spec = resolve_soundstage_cues_to_beats(soundstage_spec, beat_boundaries)
             synced_json = Path(audio_dir) / "_soundstage_synced.json"
             synced_json.parent.mkdir(parents=True, exist_ok=True)
@@ -733,38 +943,25 @@ def assemble_edl(
         concat_txt = tmp / "concat.txt"
         concat_lines = [f"file '{str(p.resolve()).replace(chr(39), chr(39) + chr(92) + chr(39) + chr(39))}'" for p in seg_files]
         concat_txt.write_text("\n".join(concat_lines) + "\n", encoding="utf-8")
-        has_seamless_audio = preserve_native_audio and len(seg_files) > 1 and any(
-            str(edl[i].get("transition_in") or "").strip() == "seamless_chain" for i in range(1, len(edl))
+        silent_mp4 = tmp / "assembled_silent.mp4" if (effective_wav is not None or preserve_native_audio) else out_mp4
+        # Lossless stream-copy concat (all segments share exact H.264 / timescale / bt709 params)
+        subprocess.run(
+            [
+                "ffmpeg", "-y", "-v", "error", "-f", "concat", "-safe", "0", "-i", str(concat_txt),
+                "-c:v", "copy", "-an", "-movflags", "+faststart", str(silent_mp4),
+            ],
+            check=True,
         )
-        silent_mp4 = tmp / "assembled_silent.mp4" if (effective_wav is not None or has_seamless_audio) else out_mp4
-        # Lossless stream-copy concat (all segments share exact H.264 / timescale / bt709 & optional 48kHz AAC params)
-        concat_cmd = [
-            "ffmpeg", "-y", "-v", "error",
-            "-f", "concat", "-safe", "0", "-i", str(concat_txt),
-            "-c:v", "copy",
-        ]
-        if preserve_native_audio and not has_seamless_audio:
-            concat_cmd.extend(["-c:a", "copy"])
-        else:
-            concat_cmd.append("-an")
-        concat_cmd.extend(["-movflags", "+faststart", str(silent_mp4)])
-        subprocess.run(concat_cmd, check=True)
 
-        if has_seamless_audio and effective_wav is None:
-            # Smooth 80ms triangular audio crossfade across seamless_chain joins (matches LTX-2.5 audio_overlap_repair_ms)
-            xf_wav = tmp / "seamless_audio.wav"
-            xf_cmd = ["ffmpeg", "-y", "-v", "error"]
-            for sf in seg_files:
-                xf_cmd.extend(["-i", str(sf)])
-            fc_parts: list[str] = []
-            prev_lbl = "[0:a]"
-            for si in range(1, len(seg_files)):
-                out_lbl = f"[ax{si}]" if si + 1 < len(seg_files) else "[aout]"
-                fc_parts.append(f"{prev_lbl}[{si}:a]acrossfade=d=0.08:c1=tri:c2=tri{out_lbl}")
-                prev_lbl = out_lbl
-            xf_cmd.extend(["-filter_complex", ";".join(fc_parts), "-map", "[aout]", "-ar", "48000", "-ac", "2", str(xf_wav)])
-            subprocess.run(xf_cmd, check=True)
-            effective_wav = xf_wav
+        if preserve_native_audio and effective_wav is None:
+            native_wav = tmp / "native_audio.wav"
+            seamless = [i > 0 and str(e.get("transition_in") or "").strip() == "seamless_chain" for i, e in enumerate(edl)]
+            pcm = _join_native_audio(native_tracks, seg_durs, seamless)
+            subprocess.run(
+                ["ffmpeg", "-y", "-v", "error", "-f", "f32le", "-ar", str(NATIVE_SR), "-ac", "2", "-i", "-", str(native_wav)],
+                input=pcm.tobytes(), check=True,
+            )
+            effective_wav = native_wav
 
         if effective_wav is not None and Path(effective_wav).is_file():
             mux_video_audio(silent_mp4, Path(effective_wav), out_mp4)
@@ -775,8 +972,25 @@ def assemble_edl(
         "total_duration_s": round(cursor_s, 3),
         "beats": beat_boundaries,
         "has_audio": has_final_audio,
+        "warnings": warnings,
         "audio_wav": str(effective_wav) if (effective_wav is not None and Path(effective_wav).is_file()) else None,
     }
+
+
+def check_render_ready(beats: list[dict[str, Any]]) -> list[str]:
+    """Fields the GPU worker insists on; `validate_hero_sequence` tolerates their absence so drafts can be linted early."""
+    errors: list[str] = []
+    for i, b in enumerate(beats):
+        eng = str(b.get("engine") or "").strip()
+        if eng not in AI_VIDEO_ENGINES:
+            continue
+        need = ["prompt"]
+        if eng in ("i2v_a14b", "i2v_ti2v_5b"):
+            need.append("hero_image")
+        if eng == "vace_matchcut":
+            need += ["frame_start", "frame_end"]
+        errors += [f"beats[{i}] ({b.get('key')}): engine={eng!r} requires {f!r}" for f in need if not str(b.get(f) or "").strip()]
+    return errors
 
 
 def direct_hero_sequence(
@@ -797,17 +1011,19 @@ def direct_hero_sequence(
     manifest_path = Path(manifest_path).resolve()
     base_dir = manifest_path.parent
     spec = json.loads(manifest_path.read_text(encoding="utf-8"))
-    errs = validate_hero_sequence(spec)
+    errs = validate_hero_sequence(spec) or check_render_ready(spec["beats"])
     if errs:
         raise ValueError("Invalid hero_sequence manifest:\n  - " + "\n  - ".join(errs))
 
-    antislop_warnings = lint_antislop_prompts(spec)
+    antislop_warnings = lint_antislop_prompts(spec, base_dir=base_dir)
+    for w in antislop_warnings:
+        print(f"[director] WARNING {w}", file=sys.stderr, flush=True)
 
     out_dir = Path(out_dir).resolve()
     out_dir.mkdir(parents=True, exist_ok=True)
     look = str(spec.get("look") or DEFAULT_LOOK).strip()
     exhibit_b_safe = bool(spec["exhibit_b_safe"]) if ("exhibit_b_safe" in spec and spec["exhibit_b_safe"] is not None) else (look == "graphic_twilight")
-    target_fps = int(spec.get("fps") or 30)
+    target_fps = resolve_sequence_fps(spec)
     eff_backend = str(compute_backend or spec.get("compute_backend") or "modal").strip().lower()
     if eff_backend not in ALLOWED_COMPUTE_BACKENDS:
         raise ValueError(f"Invalid compute_backend {eff_backend!r}; allowed={sorted(ALLOWED_COMPUTE_BACKENDS)}")
@@ -819,7 +1035,29 @@ def direct_hero_sequence(
         pp = Path(p)
         return pp if pp.is_absolute() else (base_dir / pp)
 
-    beats = spec["beats"]
+    beats = plan_ltx_chains(spec["beats"])
+
+    # Preflight every input file before any GPU spends a cent
+    missing: list[str] = []
+    for b in beats:
+        refs: list[tuple[str, Any]] = [
+            (f, b.get(f)) for f in (
+                "blender_script", "mp4", "hero_image", "last_image", "end_frame", "frame_start", "frame_end",
+                "control_video_mp4", "guide_video_mp4", "mask_video_mp4", "audio_guide",
+            ) if not (f == "hero_image" and _is_chained(b))
+        ]
+        refs += [("ref_images", r) for r in (b.get("ref_images") or [])]
+        refs += [(f"assets.{ak}", av) for ak, av in (b.get("assets") or {}).items()]
+        missing += [f"{b['key']}.{f}: {_res(str(v))}" for f, v in refs if v and not _res(str(v)).is_file()]
+    sound_spec = _absolutize_sound_wavs(spec["soundstage"], base_dir) if spec.get("soundstage") else None
+    for field in ("sfx_cues", "sfx_segments"):
+        missing += [
+            f"soundstage.{field}: {c['wav']}" for c in ((sound_spec or {}).get(field) or [])
+            if c.get("wav") and not Path(c["wav"]).is_file()
+        ]
+    if missing:
+        raise FileNotFoundError("Missing input files (nothing was rendered):\n  - " + "\n  - ".join(missing))
+
     blender_beats = [b for b in beats if b["engine"] == "blender_native"]
     a14b_all = [b for b in beats if b["engine"] in ("i2v_a14b", "i2v_ttm")]
     a14b_hq = [b for b in a14b_all if str(b.get("lora_preset") or ("base_hq" if b["engine"] == "i2v_ttm" else "slowmo_fix")).strip() == "base_hq"]
@@ -827,7 +1065,6 @@ def direct_hero_sequence(
     ti2v_5b_beats = [b for b in beats if b["engine"] == "i2v_ti2v_5b"]
     vace_beats = [b for b in beats if b["engine"] in ("vace_matchcut", "vace_depth_style")]
     ltx25_beats = [b for b in beats if b["engine"] == "ltx25_layout"]
-    sound_spec = spec.get("soundstage")
 
     # Pre-compute planned beat boundaries so symbolic `at_beat` audio cues render & mix cleanly on the first pass too!
     planned_bounds: list[tuple[str, float, float]] = []
@@ -845,7 +1082,7 @@ def direct_hero_sequence(
             assert script_p is not None and script_p.is_file(), f"Missing blender_script: {script_p}"
             sr = str(b.get("speed_ramp") or "linear").strip()
             bl_fps = int(b.get("fps") or (60 if sr in SLOWMO_SPEED_RAMPS else target_fps))
-            n_f = int(b.get("frames") or max(24, int(round(float(b["duration_s"]) * float(bl_fps))) + 6))
+            n_f = int(b.get("frames") or max(24, int(math.ceil(_source_span_s(b) * float(bl_fps))) + 6))
             mp4_p = out_dir / "beats" / f"{b_key}.mp4"
             assets_p = {ak: _res(av) for ak, av in (b.get("assets") or {}).items()}
             bl_kw: dict[str, Any] = dict(
@@ -878,10 +1115,10 @@ def direct_hero_sequence(
             sh.setdefault("role", "hero_full")
             sh.setdefault("gpu_finish", True)
             # Gold Upgrade #2: slow-motion speed ramps auto-source 60fps MIT RIFE frames on GPU for buttery slow-mo hangs
-            if str(b.get("speed_ramp") or "linear").strip() in SLOWMO_SPEED_RAMPS:
-                sh.setdefault("out_fps", 60)
-            else:
-                sh.setdefault("out_fps", 24 if eng == "ltx25_layout" else target_fps)
+            sh.setdefault("out_fps", resolve_beat_out_fps(b, target_fps))
+            if eng == "vace_matchcut" and sh.get("out_frames") is None:
+                # 33 generated frames are eased across the cut length (41f default is only 1.4s)
+                sh["out_frames"] = max(41, int(math.ceil(_source_span_s(b) * int(sh["out_fps"]))) + 1)
             sh["frames"] = smart_frames_for_beat({**b, "out_fps": sh["out_fps"]})
             # Auto-render Blender 3D guide (ttm_guide / clay_layout / depth_canny) if blender_script is provided without prebuilt video
             if eng in ("i2v_ttm", "i2v_ti2v_5b") and b.get("blender_script") and not b.get("guide_video_mp4"):
@@ -937,6 +1174,8 @@ def direct_hero_sequence(
                     ctrl_kw["frame_start"] = int(b["blender_frame_start"])
                 if b.get("blender_frame_end") is not None:
                     ctrl_kw["frame_end"] = int(b["blender_frame_end"])
+                if b.get("blender_total_frames") is not None:
+                    ctrl_kw["total_frames"] = int(b["blender_total_frames"])
                 if use_local:
                     ctrl_kw["backend"] = "local"
                 render_blender_beat(script_p, ctrl_dir, **ctrl_kw)
@@ -1042,8 +1281,7 @@ def direct_hero_sequence(
     }
     edl_path.write_text(json.dumps(edl_payload, indent=2) + "\n", encoding="utf-8")
 
-    title_slug = "".join(c if (c.isalnum() or c in "_-") else "_" for c in str(spec.get("title") or "hero_master")).strip("_") or "hero_master"
-    final_mp4 = out_dir / f"{title_slug}.mp4"
+    final_mp4 = out_dir / f"{_title_slug(spec.get('title'))}.mp4"
     asm = assemble_edl(
         edl,
         final_mp4,
@@ -1068,7 +1306,7 @@ def direct_hero_sequence(
         )
 
     return {
-        "status": "OK",
+        "status": "QA_FAIL" if (qa is not None and qa["verdict"] == "FAIL") else "OK",
         "compute_backend": eff_backend,
         "out_mp4": str(final_mp4),
         "edl_path": str(edl_path),
@@ -1089,7 +1327,7 @@ def main() -> int:
     args = ap.parse_args()
     if args.reassemble:
         data = json.loads(args.manifest.read_text(encoding="utf-8"))
-        out_mp4 = args.out_dir / f"{data.get('title', 'hero_finecut')}.mp4"
+        out_mp4 = args.out_dir / f"{_title_slug(data.get('title'))}.mp4"
         res = assemble_edl(
             data["edl"],
             out_mp4,
@@ -1104,8 +1342,9 @@ def main() -> int:
         )
         print(json.dumps(res, indent=2))
         return 0
-    print(json.dumps(direct_hero_sequence(args.manifest, args.out_dir, warm_cache=args.warm_cache, compute_backend=args.backend), indent=2))
-    return 0
+    res = direct_hero_sequence(args.manifest, args.out_dir, warm_cache=args.warm_cache, compute_backend=args.backend)
+    print(json.dumps(res, indent=2))
+    return 0 if res["status"] == "OK" else 1
 
 
 if __name__ == "__main__":

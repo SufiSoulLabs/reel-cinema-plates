@@ -2671,6 +2671,7 @@ def render_blender_beat(
     num_frames: int = 75,
     frame_start: int = 1,
     frame_end: int | None = None,
+    total_frames: int | None = None,
     fps: int = 30,
     width: int = 1080,
     height: int = 1920,
@@ -2707,7 +2708,8 @@ def render_blender_beat(
     else:
         fs = max(1, int(frame_start))
         all_frames = list(range(fs, fs + max(1, int(num_frames))))
-    cfg["num_frames"] = max(int(num_frames), max(all_frames))
+    # Slices of one shared world must all see the full take length, or NUM_FRAMES-driven camera rigs differ per slice
+    cfg["num_frames"] = max(int(total_frames or num_frames), max(all_frames))
     out_dir = Path(out_dir)
     frames_dir = out_dir / ("draft_frames" if draft else "frames")
     frames_dir.mkdir(parents=True, exist_ok=True)
@@ -2805,6 +2807,7 @@ def main() -> int:
     ap.add_argument("--frames", type=int, default=75)
     ap.add_argument("--frame-start", type=int, default=1, help="1-based start frame for shared-world slice rendering")
     ap.add_argument("--frame-end", type=int, default=None, help="1-based inclusive end frame (overrides --frames when set)")
+    ap.add_argument("--total-frames", type=int, default=None, help="Full take length seen by the script as NUM_FRAMES; pass the same value for every slice")
     ap.add_argument("--fps", type=int, default=30)
     ap.add_argument("--width", type=int, default=1080)
     ap.add_argument("--height", type=int, default=1920)
@@ -2830,6 +2833,7 @@ def main() -> int:
         num_frames=args.frames,
         frame_start=args.frame_start,
         frame_end=args.frame_end,
+        total_frames=args.total_frames,
         fps=args.fps,
         width=args.width,
         height=args.height,
