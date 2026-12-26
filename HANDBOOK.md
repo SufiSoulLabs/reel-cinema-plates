@@ -159,6 +159,8 @@ Ideas studied and restated here; no text or code was copied.
 | Passing through things | Open the gap as the camera reaches it. Keep the dark middle under half a second | same |
 | Any camera move | Write the start frame, trigger, path, end frame and what becomes newly visible. No new information means no move | [generative-media-skills](https://github.com/calesthio/generative-media-skills) |
 | Lenses | Distance sets perspective, the lens only crops it. For compression, move the camera back first | same |
+| Light and rigging words | Say what the eye sees, not what the crew does. "Black flags" gave real flags, "window light" a window, "hangs" wires. The director now warns about these | our watch still |
+| Moving bodies, animals, hands | Mark foot contacts on a real clip first, then animate. Per-subject motion notes for people, animals, hands and mechanisms | [cgPilot](https://github.com/viamindev/cgPilot) (MIT) |
 | Several small things in one shot | Give each its own silhouette in the clay. Teardrop rain beside bullets was painted as bullets | our *Monsoon* stills |
 
 ### Where the repo is still thin (reviewed December 2026)

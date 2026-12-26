@@ -5,7 +5,7 @@ from pathlib import Path
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-from scripts.hero_director import apply_subject_locks, check_subject_locks, look_frame_brief
+from scripts.hero_director import apply_subject_locks, check_subject_locks, find_set_words, lint_antislop_prompts, look_frame_brief
 
 THINGS = {
     "dancer": "an adult dancer with a small topknot, a short saffron cape and wide teal trousers",
@@ -55,3 +55,14 @@ def test_look_frame_brief_orders_layout_then_sheets():
     assert look_frame_brief(_spec("clock", ["{clock} floats."]), "b0", "clay.png")["refs"] == ["clay.png"]
     with pytest.raises(ValueError):
         look_frame_brief(spec, "nope", "clay.png")
+
+
+@pytest.mark.parametrize("text", ["Black flags edge the steel.", "A softbox glows.", "The watch hangs weightless.", "Large window light from the left."])
+def test_crew_words_are_warned_about(text):
+    assert find_set_words(text)
+    assert any("crew term" in w for w in lint_antislop_prompts({"beats": [{"key": "a", "prompt": text}]}))
+
+
+@pytest.mark.parametrize("text", ["Red flags snap in the wind.", "Light falls through a window.", "Lanterns hang over the street.", "It floats, lit softly from the left."])
+def test_ordinary_scenes_are_not(text):
+    assert find_set_words(text) == []
