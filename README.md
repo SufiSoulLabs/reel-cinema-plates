@@ -28,8 +28,10 @@ python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
 # 1. Direct a multi-beat or unbroken one-take sequence on Colab/local GPU (or omit --backend colab for Modal)
 .venv/bin/python scripts/hero_director.py hero_sequence.json --out-dir outputs/hero --backend colab
 
+# (stops before any GPU work if an input is missing; exits non-zero with status QA_FAIL when the finished film fails QA)
+
 # 2. Fast <2s lossless CPU Fine Cut after inspecting sheet_beats.png & qa/review_proxy.mp4
-.venv/bin/python scripts/hero_director.py outputs/hero/edl.json --reassemble --out-dir outputs/hero
+.venv/bin/python scripts/hero_director.py outputs/hero/edl.json --reassemble --out-dir outputs/hero   # add --qa to re-run the tempo gate too
 
 # 3. Standalone QA on any rendered MP4 ($0.00 CPU — pure FFmpeg + NumPy + PIL; generates seams_audit.png on cuts)
 .venv/bin/python scripts/tempo_gate.py outputs/hero/hero_master.mp4 --out-dir outputs/hero/qa --require-audio
@@ -38,4 +40,4 @@ python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
 ## Core Layout
 - **Docs & References:** [`HANDBOOK.md`](HANDBOOK.md), [`SKILL.md`](SKILL.md), [`references/directing_playbook.md`](references/directing_playbook.md), `references/taste_anchors/` (20 locked anchors), `references/floor_v82_celadon_orbit_sheet.jpg` & `references/floor_v84_one_take_bullet_sheet.jpg` (locked quality floors), [`references/cinematography_patterns.json`](references/cinematography_patterns.json) (14 patterns), [`references/license_manifest.json`](references/license_manifest.json) (`17/17` core SPDX + optional community + excluded models).
 - **6 Core Scripts:** `scripts/hero_director.py`, `scripts/blender_worker.py`, `scripts/cinema_worker.py`, `scripts/soundstage.py`, `scripts/tempo_gate.py`, `scripts/cinema_optics.py`.
-- **Tests:** `tests/test_cinema_plates.py` (`23/23` unit & integration checks).
+- **Tests:** `tests/test_cinema_plates.py` (unit & integration), `tests/test_delivery_fixes.py` (frame, seam & sound continuity) and `tests/test_render_fixes.py` (camera rigs, colour, caching; also renders real Blender chunks when `bpy==4.5.0` is installed on Python 3.11).
