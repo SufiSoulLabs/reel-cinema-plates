@@ -2036,7 +2036,33 @@ def _render_blender_chunk_impl(
             cnt.links.new(c_glow.outputs["Value"], c_lit.inputs[0])
             cnt.links.new(c_mark.outputs["Value"], c_lit.inputs[1])
             cnt.links.new(c_info.outputs["Color"], c_bsdf.inputs["Emission Color"])
-            cnt.links.new(c_lit.outputs["Value"], c_bsdf.inputs["Emission Strength"])
+            # a lamp is hot in the middle, darker at its rim, and no two are equally bright. Flat discs come back as flat discs
+            c_face = cnt.nodes.new("ShaderNodeLayerWeight")
+            c_core = cnt.nodes.new("ShaderNodeMath")
+            c_core.operation = "SUBTRACT"
+            c_core.inputs[0].default_value = 1.0
+            cnt.links.new(c_face.outputs["Facing"], c_core.inputs[1])
+            c_pow = cnt.nodes.new("ShaderNodeMath")
+            c_pow.operation = "POWER"
+            c_pow.inputs[1].default_value = 3.0
+            cnt.links.new(c_core.outputs["Value"], c_pow.inputs[0])
+            c_fall = cnt.nodes.new("ShaderNodeMath")
+            c_fall.operation = "MULTIPLY_ADD"
+            c_fall.inputs[1].default_value, c_fall.inputs[2].default_value = 1.35, 0.15
+            cnt.links.new(c_pow.outputs["Value"], c_fall.inputs[0])
+            c_vary = cnt.nodes.new("ShaderNodeMath")
+            c_vary.operation = "MULTIPLY_ADD"
+            c_vary.inputs[1].default_value, c_vary.inputs[2].default_value = 0.6, 0.7
+            cnt.links.new(c_info.outputs["Random"], c_vary.inputs[0])
+            c_shape = cnt.nodes.new("ShaderNodeMath")
+            c_shape.operation = "MULTIPLY"
+            cnt.links.new(c_fall.outputs["Value"], c_shape.inputs[0])
+            cnt.links.new(c_vary.outputs["Value"], c_shape.inputs[1])
+            c_lamp = cnt.nodes.new("ShaderNodeMath")
+            c_lamp.operation = "MULTIPLY"
+            cnt.links.new(c_lit.outputs["Value"], c_lamp.inputs[0])
+            cnt.links.new(c_shape.outputs["Value"], c_lamp.inputs[1])
+            cnt.links.new(c_lamp.outputs["Value"], c_bsdf.inputs["Emission Strength"])
             if "Specular IOR Level" in c_bsdf.inputs:
                 c_spec = cnt.nodes.new("ShaderNodeMath")
                 c_spec.operation = "MULTIPLY_ADD"

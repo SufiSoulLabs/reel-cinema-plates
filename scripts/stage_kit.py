@@ -9,7 +9,7 @@ import math
 
 import bpy
 import numpy as np
-from mathutils import Vector, noise
+from mathutils import Matrix, Vector, noise
 
 from scripts import blocks
 
@@ -138,3 +138,38 @@ def block_person(F, pose, colours, turn=None, **shape):
     for name, (v, f) in blocks.person(F, (R, P), **shape).items():
         mesh(name, v @ turn.T, f, "hero", tint={**WEAR, **colours}.get(name))
     return R, P
+
+
+def edge_light(eyes, aims, only=(), *, side: float = 38.0, away: float = 3.0, up: float = 1.5, energy: float = 700.0,
+               color: tuple[float, float, float] = (.55, .72, 1.0), size: float = 1.4, name: str = "Edge"):
+    """A light that stays behind the subject while the camera circles, so its outline never sinks into the background.
+
+    `eyes` and `aims` are the camera's place and aim at every frame from 1. `side` is how many degrees off the far side it stands.
+    It is hidden from the camera and from reflections, and lights nothing but the objects in `only`: on open ground or water it
+    lays a milky haze. Start 1.5 to 2 stops brighter than the face, then judge by eye.
+    """
+    lamp = bpy.data.lights.new(name, "AREA")
+    lamp.energy, lamp.color, lamp.size = energy, color, size
+    o = bpy.data.objects.new(name, lamp)
+    bpy.context.scene.collection.objects.link(o)
+    o.visible_camera = o.visible_glossy = False
+    if only:
+        lit = bpy.data.collections.new(name + "Lit")
+        for thing in only:
+            lit.objects.link(thing)
+        o.light_linking.receiver_collection = lit
+    o.rotation_mode = "QUATERNION"
+    last = None
+    for f, (eye, aim) in enumerate(zip(eyes, aims), 1):
+        aim = Vector(aim)
+        back = aim - Vector(eye)
+        back.z = 0
+        spot = aim + Matrix.Rotation(math.radians(side), 3, "Z") @ back.normalized() * away + Vector((0, 0, up))
+        q = (aim - spot).to_track_quat("-Z", "Y")
+        if last and q.dot(last) < 0:
+            q.negate()
+        last = q
+        o.location, o.rotation_quaternion = spot, q
+        o.keyframe_insert("location", frame=f)
+        o.keyframe_insert("rotation_quaternion", frame=f)
+    return o

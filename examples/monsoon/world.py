@@ -52,11 +52,11 @@ bpy.ops.mesh.primitive_plane_add(size=160); fl = bpy.context.object; fl.name = "
 for nm, (v, f, col, glow) in shophouses(seed=11).items():      # solid houses: plain boxes came back as a different street in every picture
     me = bpy.data.meshes.new(nm); me.from_pydata([tuple(p) for p in v], [], f); me.update(); o = add(nm, me, "bg", mat(nm, col, .6), tint=col); R["tag_clay_role"](o, "bg", col, glow)
 add("Ends", boxes("Ends", [(-3, 52, 6, 9, 5, 12), (5, 54, 8, 8, 5, 16), (-4, -52, 7, 9, 5, 14), (4, -54, 5, 9, 5, 10)]), "bg", mat("Wood", (.09, .035, .05), .5), tint=(.09, .06, .05))
-lan = lathe("Lantern", [(.05, -.24), (.13, -.22), (.205, -.12), (.225, 0), (.205, .12), (.13, .22), (.05, .24)]); lcol = [mat(f"Glow{i}", c, .5, Emission_Color=(*c, 1), Emission_Strength=6.) for i, c in enumerate(((1, .36, .08), (1, .62, .20), (.95, .18, .16), (.15, .75, .70)))]
+lan = lathe("Lantern", [(.05, -.24), (.13, -.22), (.205, -.12), (.225, 0), (.205, .12), (.13, .22), (.05, .24)], S=40); lcol = [mat(f"Glow{i}", c, .5, Emission_Color=(*c, 1), Emission_Strength=6.) for i, c in enumerate(((1, .36, .08), (1, .62, .20), (.95, .18, .16), (.15, .75, .70)))]
 wire = []
 for r, y in enumerate([-30, -24, -19, -14.5, -10.5, -7, -4, 4, 7, 10.5, 14.5, 19, 24, 30]):
     for i in range(9):
-        u = i / 8; x = -5.4 + 10.8 * u; z = 4.6 - .9 * 4 * u * (1 - u) + .25 * math.sin(r * 2.1); m = lan.copy(); m.materials.clear(); m.materials.append(lcol[(i * 3 + r) % 4 if rnd.random() < .5 else (i + r) % 2]); o = add(f"Lan{r}_{i}", m, "hero", None, (x, y, z - .3)); R["tag_clay_role"](o, "hero", (1, .42, .10), .16); o.rotation_euler = (0, math.pi / 2, rnd.uniform(0, 3)); s = rnd.uniform(.85, 1.35); o.scale = (s,) * 3
+        u = i / 8; x = -5.4 + 10.8 * u; z = 4.6 - .9 * 4 * u * (1 - u) + .25 * math.sin(r * 2.1); m = lan.copy(); m.materials.clear(); m.materials.append(lcol[(i * 3 + r) % 4 if rnd.random() < .5 else (i + r) % 2]); o = add(f"Lan{r}_{i}", m, "hero", None, (x, y, z - .3)); R["tag_clay_role"](o, "hero", (1, .42, .10), .10); o.rotation_euler = (0, math.pi / 2, rnd.uniform(0, 3)); s = rnd.uniform(.85, 1.35); o.scale = (s,) * 3
         o.location.z = z - .24 * s - .02      # the top of the paper touches the cord
     cord = [(-6.3 + 12.6 * k / 60, 4.6 - 3.6 * (q := (k * .21 + -.9) / 10.8) * (1 - q) + .25 * math.sin(r * 2.1)) for k in range(61)]
     wire.append([(x, y, z) for x, z in cord])
@@ -97,6 +97,7 @@ def cam_state(f):
     tz = ramp(f, [(1, 1.18), (80, .72), (170, .74), (230, 1.05), (286, 1.20), (320, 1.20), (352, 1.47), (361, 1.47)]); off = ramp(f, [(1, .28), (90, .10), (200, .14), (240, .20), (286, .47), (322, .45), (352, .09), (361, .07)])
     return Vector((r * math.cos(a), r * math.sin(a), z)), Vector((0, 0, tz)) + Vector((-math.sin(a), math.cos(a), 0)) * off
 cams = [cam_state(i)[0] for i in range(1, n + 1)]
+if not beauty: stage.edge_light(cams, [(0, 0, cam_state(i)[1].z) for i in range(1, n + 1)], [bpy.data.objects[k] for k in FIG["mesh"]])
 cam = bpy.data.objects.new("Cam", bpy.data.cameras.new("Cam")); sc.collection.objects.link(cam); sc.camera = cam; cam.data.lens = 25; cam.data.clip_start = .02; cam.data.clip_end = 300; cam.rotation_mode = "QUATERNION"; cam.data.dof.use_dof = beauty; cam.data.dof.aperture_fstop = 4.; lastq = None
 for i in range(1, n + 1):
     p, t = cam_state(i); q = (t - p).to_track_quat("-Z", "Y")

@@ -1,6 +1,6 @@
 # What makes a hero shot extraordinary
 
-Researched December 2026: camera and time, attention, sound. Many trade sites could only be read as search extracts, so numbers marked * are our own arithmetic or starting values to try, not published facts.
+Researched December 2026: camera and time, attention, light, sound. Many trade sites could only be read as search extracts, so numbers marked * are our own arithmetic or starting values to try, not published facts.
 
 ## Time and camera
 
@@ -19,6 +19,18 @@ Researched December 2026: camera and time, attention, sound. Many trade sites co
 4. **The last third needs the cleanest work.** People spot AI more easily the longer they watch; broken physics and too-perfect surfaces give it away.
 5. **Echo the first picture in the last,** so a replay feels continuous.
 6. **Label it as AI** where the platform asks. Meta's policy (December 2026) stops recommending unlabelled realistic AI video. Check the current rule before posting.
+
+## Light and finish
+
+**Most of the AI look came from the light in our own layout, not from the finish.** The video model copies the light it is given.
+
+1. **An edge light that travels with the camera,** on the far side of the hero, cooler and brighter than the face: `stage_kit.edge_light(eyes, aims, only)`. Give it the hero's objects only; lighting everything turned dark water milky.
+2. **Lamps are hot in the middle, darker at the rim, and unequal.** Now built into every glowing thing in the layout. Keep `glow` near .10: at .16 lamps clip to flat pale discs. Give round things 40 sides.
+3. **Keep clothes and background apart in colour or brightness.** Teal on a teal sky sinks. Not yet changed in *Monsoon*.
+4. **Rain obeys slow time.** A streak is about 13 cm at real speed, times the speed of time; nearly frozen drops are round.
+5. **Finish for phones:** `bash scripts/phone_finish.sh in.mp4 out.mp4`: slight wet-air glow, faint red halation, no grain. In our simulated upload 0 to 1% of fine grain survived, and it cost six times the file size.
+6. **Never cross-fade frames for slow motion** (`hero_director.py` still does): it doubles edges. Make real in-between frames.
+7. Untested: the official LTX-2.5 SDR-to-HDR adapter (softer highlights; needs the owner to accept a licence).
 
 ## Sound
 

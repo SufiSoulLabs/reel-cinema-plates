@@ -38,6 +38,7 @@ Blender directs the camera and physics in grey clay → look frames set the styl
 | `scripts/soundstage.py` | Score, sound effects and the mix. |
 | `scripts/cinema_optics.py` | Palettes, look presets, anchor comparison. |
 | **Check** | |
+| `scripts/phone_finish.sh` | Last step for phones: 1080x1920, soft glow, right size and colour labels. |
 | `scripts/skeleton.py` | The 3D pose as a stick figure, for painters that follow one. |
 | `scripts/body_check.py` | Before painting: sizes, joints, balance, overlaps, sliding feet. |
 | `scripts/limb_check.py`, `scripts/layout_fit.py`, `scripts/hand_check.py`, `scripts/strays.py` | After painting: does it match the 3D, are the hands right, what was invented. |
