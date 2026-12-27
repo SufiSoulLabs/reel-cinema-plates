@@ -89,7 +89,12 @@ Two approved films set the minimum. New work must match or beat them.
 ## 5. Look frames and prompts
 
 **Look frames**
-- Make them with [`scripts/look_frames.py`](scripts/look_frames.py): free on a T4, about 4 to 7 minutes each. Compare two or three seeds.
+- Make them with [`scripts/look_frames.py`](scripts/look_frames.py): free on a T4, about a minute each. Compare two or three seeds.
+- **When pictures stay artificial, change the painter before the wording.** The owner asked "is it the model that turns Blender into stills?" after many rounds of rewording. It was: same layout, same subject, and FLUX.2 klein 4B painted a real woman, hand and street where Qwen-Image-Edit-2511 kept the doll look, dropped lanterns and invented three big bullets. klein is now the default; `"painter": "qwen"` brings the old one back. The two never saw word-for-word identical text, but the gap held on two films.
+- **klein stops reading at 512 tokens, about 360 words, and says nothing.** Our 590-word brief lost everything about dusk, wet clothes and lanterns, so she came out dry in grey daylight. `look_frames.py` now refuses longer briefs. Put the light first, then the moment, the person, the clothes, the place.
+- **Light the layout itself:** `tag_clay_role(..., glow=)` for lamps, `scene["clay_sky"]` for the sky, real lamps and a sun. The video model follows the layout too. Lighting it did not rescue a cut-off brief, so do both.
+- **Recorded people have broken wrists.** Run `mocap.hands(F, body)`: it limits the wrist and poses the fingers. The *Iron Kick* cook's hands were bent back double, and every painter turned that into a mess.
+- **Changing only the light of a finished still works** as a second pass with a short text, but it can dull metal. Prefer one pass.
 - Paint the first frame over `[clay_f0.png]` **alone**, because a second picture can pull the framing off the 3D. Add a subject sheet only when the subject must match another shot, then compare the framing with the clay.
 - **Never repaint a painted picture.** The second pass bakes it: crusty freckles, posterised cloth. Go back to the clay or the first painting and put every wish in one brief.
 - **Hard human movement comes from a recorded person**, through [`scripts/mocap.py`](scripts/mocap.py): any BVH clip on any of our figures, at any slowness. First source: ACCAD `Male2_bvh.zip` (CC BY 3.0, credit in the file): 21 kicks, jumps, runs, dodges. For what nobody recorded, join two clips with `mix` (*Iron Kick*'s flying kick is a real spin kick with one leg from a real leap), then `look` turns the face to what matters. Pose by hand only what is left. Try several clips and both sides in one small sheet first: seconds each, and the best was not the first idea.

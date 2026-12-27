@@ -65,7 +65,7 @@ for r, y in enumerate([-30, -24, -19, -14.5, -10.5, -7, -4, 4, 7, 10.5, 14.5, 19
         if i < 8: u2 = (i + 1) / 8; wire.append((x + .675, y, z - .9 * 2 * (u2 * (1 - u2) - u * (1 - u)), 1.36, .015, .015))
 add("Wires", boxes("Wires", wire), "bg", mats["Hair"])
 
-# --- the light is in the layout too: the painter copies the light it sees, whatever the words say ---
+# --- the light is in the layout too: the video model and the painter both read it ---
 if not beauty:
     sc["clay_sky"] = (.060, .100, .18, 1.5)     # deep blue dusk
     for k, (x, y, e) in enumerate([(sx * 4.6, y, 130) for sx in (-1, 1) for y in (-20, -11, -4.5, 4.5, 11, 20)]):

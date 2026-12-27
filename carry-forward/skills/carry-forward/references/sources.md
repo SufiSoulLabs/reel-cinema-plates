@@ -8,7 +8,8 @@ As of December 2026. **Check here before searching.** Search again only for some
 | [reel-cinema-plates](https://github.com/SufiSoulLabs/reel-cinema-plates) | Our own film tools: shot kit, breakable solids, look frames, director, checks | own |
 | [WanGP](https://github.com/deepbeepmeep/WanGP) | Runs large video and image models on small GPUs | own licence: credit, no reselling as a service |
 | [LTX-2.5](https://huggingface.co/Lightricks) | Video with synced sound, follows a 3D layout | free under $10M a year |
-| Qwen-Image-Edit-2511 | Look frames from grey layouts, with reference pictures | Apache-2.0 |
+| [FLUX.2 klein 4B](https://huggingface.co/black-forest-labs/FLUX.2-klein-4B) | **First choice** for look frames from a layout; also relights a finished still | Apache-2.0 |
+| Qwen-Image-Edit-2511 | Look frames, second choice: richer light, but doll-like people and invented objects | Apache-2.0 |
 | Wan 2.2, VACE, [TTM](https://github.com/time-to-move/TTM) | Fallback engines | Apache-2.0 for the core |
 | [ACE-Step 1.5](https://github.com/ace-step/ACE-Step-1.5), [MOSS](https://github.com/OpenMOSS/MOSS-TTS) | Music and sound effects | see the manifest in reel-cinema-plates |
 | [MPFB2 / MakeHuman](https://github.com/makehumancommunity/mpfb2) | Real human bodies, any age or build | assets CC0 |
@@ -17,7 +18,7 @@ As of December 2026. **Check here before searching.** Search again only for some
 | What | For | Note |
 | :--- | :--- | :--- |
 | [Kimodo SOMA](https://github.com/nv-tlabs/kimodo) | Human movement from words, pinned to key poses, hands, feet and a path | Commercial use allowed (NVIDIA Open Model License); the SMPL-X version is research only. BVH out, under 3 GB with the text part on the processor |
-| [FLUX.2 klein 4B](https://huggingface.co/black-forest-labs/FLUX.2-klein-4B), [MOSS Image Edit](https://github.com/OpenMOSS/MOSS-Image) | Other painters for layouts | Apache-2.0, both inside WanGP. klein 9B is non-commercial |
+| [MOSS Image Edit](https://github.com/OpenMOSS/MOSS-Image) | Another painter for layouts, untested | Apache-2.0, inside WanGP. (klein 9B is non-commercial) |
 | [FlashVSR](https://github.com/OpenImagingLab/FlashVSR), [SeedVR2](https://github.com/ByteDance-Seed/SeedVR) | Final enlargement | Apache-2.0, inside WanGP. SeedVR2 can over-sharpen AI video |
 | [SAM 3D Body](https://github.com/facebookresearch/sam-3d-body) | Body pose from a photo, frame by frame from video | SAM License: no commercial ban, no weapons or military use. Gated |
 | [Physika](https://github.com/voyager-so/physika) | Collapses, liquids, cloth, smoke for Blender 4.5+ | MIT or Apache engine, GPL add-on. First to try for big destruction |
@@ -45,6 +46,7 @@ As of December 2026. **Check here before searching.** Search again only for some
 | HY-Motion 1.0 (text to movement) | Needs 24 GB or more; licence unchecked |
 | LTX Ingredients adapter (face sheet) | Gated, needs 32 GB, not documented to work with a 3D layout |
 | Qwen-Image-2.1 | Research licence: no commercial use. Newer than our painter, but not ours to use |
+| [MiniMax-H3-Image](https://huggingface.co/MiniMaxAI/MiniMax-H3-Image) | Reported top open model for editing, but 69 GB and its own community licence, unchecked |
 | FLUX.3 klein | Gated; commercial pictures only for users under $5M a year. Owner has not accepted the terms |
 | Boogu-Image Edit | Apache-2.0, but its makers say keeping a layout is "still not stable enough" |
 | MiniMax-H3 | Licence excludes the US, EU and UK |

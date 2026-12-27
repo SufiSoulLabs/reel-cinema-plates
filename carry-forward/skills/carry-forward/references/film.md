@@ -6,7 +6,7 @@ As of December 2026. Working tools and full rules: <https://github.com/SufiSoulL
 Grey 3D layout in Blender → painted look frames → video model follows the layout → joined and checked. Blender decides camera, timing and physics; the AI only paints.
 - **Photo-to-video alone gives gentle wobble,** never real orbits or bullet time. Do not go back to it for hero shots.
 - **Order of spending:** a few grey stills, moving grey preview, colour stills, then video. Fix story and motion while it is still grey and free.
-- **First free choice:** a Colab T4 with LTX-2.5 layout-to-render through WanGP, and Qwen-Image-Edit-2511 for look frames (about 4 minutes a still). Neither needs a token.
+- **First free choice:** a Colab T4 with LTX-2.5 layout-to-render through WanGP, and FLUX.2 klein 4B for look frames (about a minute a still, briefs under 360 words because it silently ignores the rest). Neither needs a token.
 - **Long shots:** chain beats, each starting from the last frame of the one before. Stay at 24 fps throughout.
 
 ## What the painter does with your layout
@@ -19,6 +19,7 @@ Grey 3D layout in Blender → painted look frames → video model follows the la
 - Prompts name what is there, never the feared fault: "without stains" painted stains. Models draw the unwanted thing in 8 to 19% of cases. Enforce it with a test.
 - Give every main thing in the grey model its true colour: garments, skin, hair, props. What stays grey, the painter guesses. When a fault survives two prompt rewrites, stop rewriting and look at the model.
 - Describe only what is inside the frame: mention feet in a portrait and the shot pulls back to show them.
+- **Stuck after three rewordings? Swap the model and run the same input through both.** That one test did more than weeks of wording.
 - **Block people, let the AI draw them.** Plain rounded shapes in true colours, real hands and feet, and words saying what each shape stands for. A detailed 3D person is painted as the mannequin it is. The owner saw this before we did: when results stay stiff, question the method, not the wording.
 - People move like people only when a person moved: use recorded clips (ACCAD, CMU) on your figure, join two for the impossible, turn the head to the target. `mocap.py` does all three.
 - Measure each painted key picture against its 3D frame before video (`layout_fit.py`). A beautiful picture of the wrong pose makes the film jump.
