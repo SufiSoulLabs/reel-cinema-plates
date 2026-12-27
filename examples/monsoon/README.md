@@ -9,4 +9,4 @@ Set `MPFB_DATA` to `src/mpfb/data` in a clone of makehumancommunity/mpfb2 (body 
 
 Key moments: frames 4, 124, 204, 308 and 356. Their wording is in `look_briefs.json`; the movement of the four video beats between them is in `film_briefs.json`.
 
-Pictures: `stills/palm_and_bullets.jpg` is the approved framing, `stills/her_face.jpg` her settled face, `stills/stopping_the_bullets.jpg` the earlier version the owner chose before the redesign.
+Pictures: `stills/palm_and_bullets.jpg` is the approved framing, `stills/her_face.jpg` her settled face, `stills/stopping_the_bullets.jpg` the earlier version the owner chose before the redesign. `stills/standing_in_the_street.jpg` came from a portrait brief that named her feet: wrong shot, but a lovely wide.

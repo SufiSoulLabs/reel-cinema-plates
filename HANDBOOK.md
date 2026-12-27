@@ -93,6 +93,7 @@ Two approved films set the minimum. New work must match or beat them.
 - Paint the first frame over `[clay_f0.png]` **alone**, because a second picture can pull the framing off the 3D. Add a subject sheet only when the subject must match another shot, then compare the framing with the clay.
 - **Never repaint a painted picture.** The second pass bakes it: crusty freckles, posterised cloth. Go back to the clay or the first painting and put every wish in one brief.
 - **Take out what the painter invented** with [`scripts/strays.py`](scripts/strays.py). It compares the painting with the layout, numbers copper-coloured extras, and erases the ones you name. Extras left in would flicker in the video, because the layout does not have them.
+- **Describe only what is inside the frame.** A close portrait whose brief mentioned bare feet and trousers came back as a full-length shot.
 - Words like "a few faint freckles" are painted at full strength. Leave a small detail out, or expect a lot of it.
 - For long takes, paint the last frame over `[clay_fend.png, f0]` so palette and light match at both ends.
 - **Show every key element in the first frame.** Anything the model has not seen, it will invent.
