@@ -9,7 +9,7 @@ Blender directs the camera and physics in grey clay → look frames set the styl
 | Read | For |
 | :--- | :--- |
 | [`SKILL.md`](SKILL.md) | The steps, in order. Start here to make a shot. |
-| [`HANDBOOK.md`](HANDBOOK.md) | The rules: purpose, quality floor, taste, engines, checks, cloud, licences. |
+| [`HANDBOOK.md`](HANDBOOK.md) | The rules: purpose, quality floor, taste, engines, checks, cloud, licences, how we work, and every tool and repo we rely on (section 10). |
 | [`references/directing_playbook.md`](references/directing_playbook.md) | Planning a scene, writing prompts, Blender physics and actors. |
 | [`references/history.md`](references/history.md) | Retired ideas and the version log. |
 | [`references/ideas.md`](references/ideas.md) | What to try next, and craft borrowed from others. |
@@ -68,6 +68,6 @@ python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
 .venv/bin/python scripts/tempo_gate.py outputs/hero/hero_master.mp4 --out-dir outputs/hero/qa --require-audio
 ```
 
-**Tests:** `test_cinema_plates.py` (units and integration), `test_delivery.py` (frames, joins, sound), `test_render.py` (camera, colour, caching; also real Blender when `bpy==4.5.0` is installed on Python 3.11), `test_wangp_env.py` (the WanGP installer).
+**Tests:** one file per tool in `tests/`, each with a first line saying what it protects. Those that need real Blender skip themselves unless `bpy==4.5.0` is installed on Python 3.11 and `MPFB_DATA` is set.
 
 **Licence note:** the 16 core components are `Apache-2.0`, `MIT` or `CC0-1.0`. The main engine, LTX-2.5, is optional and free only for companies under $10M a year; see handbook section 9.

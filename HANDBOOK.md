@@ -83,9 +83,12 @@ Two approved films set the minimum. New work must match or beat them.
    - **Colour the big things too: each garment, skin, hair.** Left the same grey, *Monsoon*'s cape and dress were smeared into each other in three paintings running, whatever the prompt said. Tinted, they came out clean first time. Whatever is left grey, the painter guesses.
    - **True size is not enough; it must look true beside the person.** Life-size bullets 1 m from the lens, with her at 2.7 m, looked three times too big, because a painted still is sharp all over. Pass `beside=` (her head or hand) to `check_props`: it flags anything that looks over 1.5 times too big.
    - **Look at every object, not only the person.** While hands were being counted, lantern cords built as separate bars were painted as sticks, and blank eyeballs as a lost gaze. Cords are one curve; people get eyes with `look=` (a point to rest on).
+   - **Right size, right place, still unseen? Check contrast, not size.** Life-size copper bullets hung exactly where they should and nobody could find them: brown on brown timber. Give a small key thing a faint light of its own (`glow=` about .05); never enlarge it.
    - Show a thing from the side where its shape reads, in clear air. Half-buried bullets seen from behind became screws and shell casings.
 10. **Anything thrown is made of bits, never a skin:** water, sand, sparks, dust, snow. A smooth closed water shape was painted as glass (a tube became a pipe, a splash sheet a glass crown). Use `stage_kit.spray()`: thousands of drops and torn threads, dense where they start and ragged where they end.
-11. **Cause and effect in one look.** An open palm facing a flock of stopped bullets needs no explaining; a ring of water did.
+11. **Backgrounds need real shapes too.** Plain boxes were painted as a different street in every picture, which would flicker in a film. Give a place its roofs, doors and windows, and a wet floor `wet=True`, so houses and reflections stay the same.
+12. **Cloth is cloth, never a cone or a board.** It must collide with the real skin (rods let the legs through), feel the air (`air=`), and keep broad folds (`crisp=`). Compare three or four cuts as small quick drawings at every key moment first: a cape that was lovely in the spin hid the whole body in the duck.
+13. **Cause and effect in one look.** An open palm facing a flock of stopped bullets needs no explaining; a ring of water did.
 
 ### People
 
@@ -109,10 +112,12 @@ The painter copies the body it is given and **invents whatever it cannot see.** 
 - **Light the layout itself:** `tag_clay_role(..., glow=)` for lamps, `scene["clay_sky"]` for the sky, real lamps and a sun. The video model follows the layout too. Lighting it did not rescue a cut-off brief, so do both.
 - **Changing only the light of a finished still works** as a second pass with a short text, but it can dull metal. Prefer one pass.
 - Paint the first frame over `[clay_f0.png]` **alone**, because a second picture can pull the framing off the 3D. Add a subject sheet only when the subject must match another shot, then compare the framing with the clay.
+- **Changed the layout? Reread every brief.** The words go stale silently: ours still described the old cape and arms after the 3D was fixed, and the painter obeys words as well as shapes. Never mention what cannot be seen in that frame; the painter invents it, usually too large.
 - **Never repaint a painted picture.** The second pass bakes it: crusty freckles, posterised cloth. Go back to the clay or the first painting and put every wish in one brief.
 - **Measure every key picture against its layout** with [`scripts/layout_fit.py`](scripts/layout_fit.py) before any video. *Monsoon*'s spin came back as a gorgeous picture of another pose in another street; as a key frame it would have made the film jump. A mismatch is still a fine poster: keep it, but repaint, or skip that key frame and let the video run between two that fit.
 - **Take out what the painter invented** with [`scripts/strays.py`](scripts/strays.py). It learns the colour, size and shape of any tinted small thing (bullets, petals, beads, leaves) from the layout, numbers the extras in the painting, and erases the ones you name. Colourless things such as rain are beyond it. Extras left in would flicker in the video, because the layout does not have them.
 - **Describe only what is inside the frame.** A close portrait whose brief mentioned bare feet and trousers came back as a full-length shot; a spin whose brief kept a sentence about bullets came back full of bullets the layout did not have. When one text serves several key pictures, go through it once per picture and cut what that frame does not show. It works the other way too: whatever must stay the same across pictures (a fringe, a scar, a badge) has to be written in every one, or each painting guesses.
+- **Body words act on the whole pose.** "Weight on one hip" put her hand on her hip and closed the cape over the dress. For a pose the 3D already shows, say only where each hand is.
 - Words like "a few faint freckles" are painted at full strength. Leave a small detail out, or expect a lot of it.
 - For long takes, paint the last frame over `[clay_fend.png, f0]` so palette and light match at both ends.
 - **Show every key element in the first frame.** Anything the model has not seen, it will invent.
@@ -157,7 +162,6 @@ The painter copies the body it is given and **invents whatever it cannot see.** 
 - **Skirts, tunics, coat tails:** `scripts/skirt.py`, real cloth round the real body. A stiff cone let the legs poke through and the painter copied the patch.
 - **Water that answers:** `scripts/water.py` gives rings and drops from footsteps; `tag_clay_role(..., wet=True)` makes a surface mirror the lights.
 - **An old street:** `scripts/street.py`. Plain boxes were painted as a different street each time.
-- **Do not perfect stills for long.** Look for a ready-made free model before building one, and put a rough version through the video step early: only the film shows which faults matter.
 - **Quick first stills:** `scripts/stage_kit.py` (with `scripts/posed_figure.py` for the body) has people in fitted clothes, ground, rods, rubble and a camera. `dress(..., colours=...)` gives skin, hair and each garment its true colour. Build two key moments as single grey frames before animating anything.
 - **Start from** [`examples/kit_demo`](examples/kit_demo) (no people), [`examples/shatter`](examples/shatter) (a break) or [`examples/monsoon`](examples/monsoon) (a person). Copy the structure, never the subject.
 
@@ -193,9 +197,49 @@ Anything seen more than once (person, animal, object, vehicle, place) goes in th
 - `LTX-2.5` (free under $10M a year) and `WanGP` (credit on commercial resale, no reselling as a service) stay separate in `optional_community_models`. `MiniMax-H3` stays out: its licence excludes the US, EU and UK.
 - The repo stays independent of `exhibit-b` and `editorial-dossier-studio`; they may use its output.
 
-## 10. Ideas and lasting lessons
+## 10. How we work, and what we work with
 
-What to try next, and craft borrowed from other people's work, is in [`references/ideas.md`](references/ideas.md).
+### How we work: habits that were expensive to learn
+
+1. **Reach the video early.** Do not perfect stills. Many rounds went into five pictures before one second of *Monsoon* was filmed; only the film shows which faults matter. Grey stills, then painted stills, then a rough film, then fix what the film shows.
+2. **Look for a ready-made free one before building.** People, props, streets and movement mostly exist already (table below). Build only what nobody offers under a licence we can use.
+3. **When a picture is wrong, put it beside its 3D frame first.** Most faults were ours: tube bodies, oversized bullets, blank eyes, sticks on lanterns. If the 3D is right, swap the painter on the same input. Rewording comes last; if two rewrites fail, stop rewording.
+4. **One change at a time,** same words and seeds, several pictures. One good picture proves nothing.
+5. **Fix the cause for every subject.** A fix belongs in a shared tool with a test on unlike cases, not in one scene.
+6. **Try variants tiny, all at once.** Four cape cuts drawn small side by side took two minutes, far less than four full renders.
+7. **The owner's eye outranks every checker,** ours included. Short blunt remarks have been right each time: trace them to the cause.
+8. **Show the plain 3D before painting, and say what is still weak.**
+
+### What we work with
+
+Full list with licences, plus everything tried and **rejected**: [`carry-forward/.../sources.md`](carry-forward/skills/carry-forward/references/sources.md). **Read it before searching for anything.** Ideas not yet tested, and the research behind our rules: [`references/ideas.md`](references/ideas.md).
+
+| Job | We use | Verdict |
+| :--- | :--- | :--- |
+| Scene, camera, physics, light | [Blender 4.5](https://www.blender.org) as `bpy` | Works. Decides everything that must be exact |
+| A true body | [MPFB2 / MakeHuman](https://github.com/makehumancommunity/mpfb2) (assets CC0) | Works. Ended the deformed bodies that tube people caused |
+| Real movement | [ACCAD](https://accad.osu.edu/research/motion-lab/mocap-system-and-data) (CC BY 3.0) and the clips in [`references/motion`](references/motion/README.md) | Works. Nothing drawn by hand moves like a person |
+| Painting a still | [FLUX.2 klein 4B](https://huggingface.co/black-forest-labs/FLUX.2-klein-4B) through WanGP | Best free painter so far. Stops reading at 360 words, sometimes adds an arm |
+| Painting, second choice | Qwen-Image-Edit-2511 | Richer light, doll-like people, invents objects |
+| Making the film | [LTX-2.5](https://huggingface.co/Lightricks) layout-to-render through [WanGP](https://github.com/deepbeepmeep/WanGP) | Follows our 3D and makes sound. Not yet run on *Monsoon* |
+| Holding the painter to our depth | [RefControl depth](https://huggingface.co/thedeoxen/refcontrol-FLUX.2-klein-4B-reference-depth-lora), then [Z-Image-Turbo depth](https://huggingface.co/alibaba-pai/Z-Image-Turbo-Fun-Controlnet-Union-2.1) | Untested. Section 11 says how |
+| Score and effects | [ACE-Step](https://github.com/ace-step/ACE-Step-1.5), [MOSS](https://github.com/OpenMOSS/MOSS-TTS) | Built into `soundstage.py` |
+| The machine | Google Colab T4 | Works; bigger ones are usually refused |
+
+**Practices borrowed from other people's repos and skills that changed how we work:**
+
+| Practice | From |
+| :--- | :--- |
+| Sweep the 3D in zoomed tiles: recognisable, right way round, touching what it should? (our stranger test and `check_props`) | [blender-qa](https://github.com/nonsenseblue/blender-qa) |
+| Judge with close crops, one feature at a time, no "looks right" | [claude-modeling-skills](https://github.com/colinurbs/claude-modeling-skills) |
+| Block the shot in plain shapes, let the AI supply the look | [Blockout](https://github.com/wassermanproductions/blockout) and many makers |
+| First picture must match the guide's first frame; prompts give style, not movement | [LTX's makers](https://ltx.io/blog/how-to-reduce-warble-and-ai-pattern-artifacts-in-ltx-2) |
+| Mark foot contacts first, then animate | [cgPilot](https://github.com/viamindev/cgPilot) |
+| No new information, no camera move; distance sets perspective, the lens only crops | [generative-media-skills](https://github.com/calesthio/generative-media-skills) |
+| Hold about 0.1 s on contact; something new every 1 to 2 s | [fight-kit](https://github.com/rogygt/fight-kit) |
+| Several seeds per hero beat; never animate a broken still | [fal](https://blog.fal.ai/from-clay-3d-render-to-a-real-action-short-a-3d-to-ai-pipeline-with-total-control/) |
+
+**Agent skills worth calling:** this repo's own [`SKILL.md`](SKILL.md) to make a shot; `carry-forward` when starting any other project; `deep-research` when a fault survives three attempts (it settled whether the painter or our 3D was deforming people: both, ours first).
 
 ### Lessons that must outlive this repo
 
@@ -209,7 +253,7 @@ The owner chose four films, in this order. Each folder's README holds its story 
 
 | Film | The scene it honours | State | Next |
 | :--- | :--- | :--- | :--- |
-| **1. *Monsoon*** ([folder](examples/monsoon)), 15 s | Neo stopping the bullets | True body, and the duck turned to face us: whole on three seeds of four. The owner then named three faults: bullets too big, wrong eyes, sticks on the lanterns. All three came from our layout; fixed in the layout. The layout now also has a cloth dress and cape, rippling and mirroring water, a solid street and looser stances. **Not yet painted; no video made yet.** The bullets at the duck are still hard to see. | Owner looks at the plain scenes, repaint the five (seeds 21, 3, 11; seed 7 grows a third arm), then a rough video straight away (`film_briefs.json`); fix only what the film shows. Then sound and checks |
+| **1. *Monsoon*** ([folder](examples/monsoon)), 15 s | Neo stopping the bullets | True body, and the duck turned to face us: whole on three seeds of four. The owner then named three faults: bullets too big, wrong eyes, sticks on the lanterns. All three came from our layout; fixed in the layout. The layout now also has a cloth dress and cape, rippling and mirroring water, a solid street and looser stances. **Being painted now; no video made yet.** Bullets now gleam, so they can be seen at true size. | Pick the best of two seeds (21, 3; seed 7 grows a third arm), then a rough video straight away (`film_briefs.json`); fix only what the film shows. Then sound and checks |
 | **2. *Iron Kick*** ([folder](examples/iron_kick)) | *Shaolin Soccer*: impossible kung fu, awe, then a laugh | Both key pictures work | Animate the leap, the frozen strike with a circling camera, and the broom. Rebuild the kicker on a real recorded kick (`Move("kick")`) and check him with `body_check.py`; his hands were wrong |
 | **3. *First Flight*** ([folder](examples/first_flight)) | Superman's first flight. No cape, no emblem | Both key pictures work: real water, flight reads as flight | Close pass on the face, then animate |
 | **4. *One Mile*** ([folder](examples/one_mile)) | The long bullet in *Wanted*: a mile through many things, slow motion, a 360 | Planned | Agree the ending with the owner, then build |

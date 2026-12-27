@@ -26,6 +26,10 @@ Grey 3D layout in Blender → painted look frames → video model follows the la
 - Measure each painted key picture against its 3D frame before video (`layout_fit.py`). A beautiful picture of the wrong pose makes the film jump.
 - When a guide video drives motion, the prompt describes materials, light and sound only.
 - Build water from thousands of drops and torn threads. Any smooth water shape is painted as glass.
+- Backgrounds need real shapes as well: plain boxes come back as a different street in every picture.
+- A small thing nobody can see may be the right size with no contrast. Give it a faint light of its own; do not enlarge it.
+- After changing the 3D, reread every brief. Old words quietly pull the painting back to the old pose.
+- Reach the video early. Rough stills, rough film, then fix only what the film shows. Look for ready-made free assets before building your own.
 - Never repaint a painted picture: go back to the layout and put every wish in one brief.
 - Crop in on hands and feet in the grey model before painting, and film contact from the side where it shows.
 - Build small props near life size, pointing where they travel and touching what stops them. Oversized or badly placed ones are noticed first.

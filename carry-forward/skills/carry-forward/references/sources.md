@@ -17,6 +17,9 @@ As of December 2026. **Check here before searching.** Search again only for some
 ## Good, not tested here yet
 | What | For | Note |
 | :--- | :--- | :--- |
+| [RefControl depth](https://huggingface.co/thedeoxen/refcontrol-FLUX.2-klein-4B-reference-depth-lora) | Makes FLUX.2 klein follow a depth picture, against extra limbs | Apache-2.0. First try failed only because WanGP did not find the file |
+| [Z-Image-Turbo depth](https://huggingface.co/alibaba-pai/Z-Image-Turbo-Fun-Controlnet-Union-2.1) | A painter that follows depth | Apache-2.0, inside WanGP |
+| [Anything2Real](https://huggingface.co/lrzjason/Anything2Real) | Helps Qwen-Image-Edit make people look real | Untested |
 | [Kimodo SOMA](https://github.com/nv-tlabs/kimodo) | Human movement from words, pinned to key poses, hands, feet and a path | Commercial use allowed (NVIDIA Open Model License); the SMPL-X version is research only. BVH out, under 3 GB with the text part on the processor |
 | [MOSS Image Edit](https://github.com/OpenMOSS/MOSS-Image) | Another painter for layouts, untested | Apache-2.0, inside WanGP. (klein 9B is non-commercial) |
 | [FlashVSR](https://github.com/OpenImagingLab/FlashVSR), [SeedVR2](https://github.com/ByteDance-Seed/SeedVR) | Final enlargement | Apache-2.0, inside WanGP. SeedVR2 can over-sharpen AI video |
@@ -32,6 +35,9 @@ As of December 2026. **Check here before searching.** Search again only for some
 ## Read for craft
 | What | Best part |
 | :--- | :--- |
+| [blender-qa](https://github.com/nonsenseblue/blender-qa) (no licence: ideas only) | Checking a 3D scene in zoomed tiles before rendering |
+| [claude-modeling-skills](https://github.com/colinurbs/claude-modeling-skills) (MIT) | Judging your own work with close crops |
+| [Blockout](https://github.com/wassermanproductions/blockout) (Apache-2.0) | Planning shots with plain blocks |
 | [cgPilot](https://github.com/viamindev/cgPilot) (MIT) | How people, animals, hands and mechanisms move |
 | [generative-media-skills](https://github.com/calesthio/generative-media-skills) (MIT) | Shot direction, lenses, product films, effects |
 | [blender-commercial-director](https://github.com/Dalizi2026/blender-commercial-director) (restricted licence: ideas only) | Product films, mechanisms, critic checklist |
@@ -44,6 +50,7 @@ As of December 2026. **Check here before searching.** Search again only for some
 ## Tried or judged, and rejected
 | What | Why |
 | :--- | :--- |
+| [HADM hand checker](https://github.com/tablesizedogo/ai-hand-defect-detector) | Misses about two thirds of bad hands; weights have no stated licence |
 | SnapMoGen (text to movement) | Non-commercial licence |
 | HY-Motion 1.0 (text to movement) | Needs 24 GB or more; licence unchecked |
 | LTX Ingredients adapter (face sheet) | Gated, needs 32 GB, not documented to work with a 3D layout |

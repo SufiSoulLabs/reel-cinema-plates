@@ -112,14 +112,6 @@ def _hair(F: Any, pose: tuple[dict, dict]) -> tuple[np.ndarray, list[list[int]]]
     return w + .008 * out / np.linalg.norm(out, axis=1, keepdims=True), [[at[i] for i in f] for f in faces]
 
 
-def skirt_rod(P: dict, skirt: float, build: float = 1.0) -> tuple[np.ndarray, np.ndarray, float, float]:
-    """Hips, hem and the radius at each: the skirt follows the knees when they bend or spread. Cloth must collide with this too, or it pokes through."""
-    hips, knees = P["pelvis"], (P["calf_l"] + P["calf_r"]) / 2
-    hem = np.array([*(0.35 * hips[:2] + 0.65 * knees[:2]), max(0.12, min(skirt, knees[2] + 0.02))])
-    spread = 0.5 * float(np.linalg.norm(P["calf_l"][:2] - P["calf_r"][:2]))
-    return hips, hem, .16 * build, min(.34, .19 + 0.35 * spread) * build
-
-
 def person(F: Any, pose: Any, skirt: float = 0.0, bun: bool = False, build: float = 1.0, barefoot: bool = True, look: Any = None, under: bool = False) -> dict[str, tuple[np.ndarray, list[list[int]]]]:
     """`skirt` is the hem height in metres (0 for none), let fall as real cloth: about a second a picture. In a film give 0 here and step your own
     `scripts.skirt.Skirt` with `under=True`, so it swings. `build` widens the skirt (the body's own build comes from `posed_figure`).
