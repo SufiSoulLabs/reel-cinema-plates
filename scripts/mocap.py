@@ -207,6 +207,10 @@ def _books() -> list[dict]:
     return [json.loads((folder / n).read_text()) for n in ("fights.json", "parkour.json")]
 
 
+def _shapes() -> dict:
+    return json.loads((Path(__file__).resolve().parent.parent / "references/motion/hands.json").read_text())
+
+
 def moves() -> list[str]:
     return [n for b in _books() for n in b["moves"]]
 
@@ -247,9 +251,11 @@ def look(F: Any, body: tuple[dict, dict], at: Any, u: float = 0.8, limit: float 
     return R, P
 
 
-def hands(F: Any, body: tuple[dict, dict], curl: float = 25.0, fan: float = 5.0, limit: float = 40.0) -> tuple[dict, dict]:
+def hands(F: Any, body: tuple[dict, dict], curl: float = 25.0, fan: float = 5.0, limit: float = 40.0, shape: str | None = None) -> tuple[dict, dict]:
     """Recorded hands are one stiff lump, often bent back further than any wrist goes, and the painter turns that into a broken hand.
-    Keeps each wrist within `limit` degrees of its forearm and gives the fingers a pose: curl 25 is relaxed, 75 a loose fist."""
+    Keeps each wrist within `limit` degrees of its forearm and gives the fingers a pose: curl 25 is relaxed, 75 a loose fist.
+    Better than `curl`: `shape` "open", "loose", "fist" or "reach", taken from animators' hands (references/motion/hands.json)."""
+    book = _shapes()[shape] if shape else None
     R, P = dict(body[0]), dict(body[1])
     for b in F.order:
         s, name, q = b[-1], b.split("_")[0], F.PAR[b]
@@ -263,6 +269,21 @@ def hands(F: Any, body: tuple[dict, dict], curl: float = 25.0, fan: float = 5.0,
             continue
         to = lambda f: F.H[f + "_01_" + s] - F.H["hand_" + s]
         palm = np.cross(to("index"), to("pinky"))
+        if book:                                                    # every joint's direction in the hand's own frame: along it, across it, out of the palm
+            unit = lambda v: v / np.linalg.norm(v)
+            along = unit(to("middle"))
+            across = unit((d := F.H["index_01_" + s] - F.H["pinky_01_" + s]) - along * (d @ along))
+            out = np.cross(along, across) * (1 if s == "r" else -1)
+            j = int(b.split("_")[1]) - 1
+            want = unit(np.stack([along, across, out], 1) @ np.array(book[name.capitalize()][j]))
+            was = unit((F.H[f"{name}_0{j + 2}_{s}"] if j < 2 else F.T[b]) - F.H[b])
+            if name == "thumb":
+                turn = _swing(was, want)
+            else:                                                   # a finger is a hinge: its width stays along the width of the hand
+                frame = lambda v: np.stack([v, w := unit(across - v * (across @ v)), np.cross(v, w)], 1)
+                turn = frame(want) @ frame(was).T
+            R[b] = R["hand_" + s] @ turn
+            continue
         R[b] = R[q]
         if name != "thumb":
             R[b] = R[b] @ F.rot(np.cross(to("middle"), palm), -curl if s == "l" else curl)

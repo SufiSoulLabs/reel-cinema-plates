@@ -105,6 +105,51 @@ def balance(F: Any, pose: Any, ground: float = .03) -> float | None:
     return max(0.0, float((c @ d.T - (on @ d.T).max(0)).max()))
 
 
+LIMBS = {f"{n} {s}": (f"{a}_{s}", f"{b}_{s}") for s in "lr" for n, a, b in (("upper arm", "upperarm", "lowerarm"), ("forearm", "lowerarm", "hand"), ("hand", "hand", "middle_02"), ("thigh", "thigh", "calf"), ("shin", "calf", "foot"))}
+LIMBS |= {"head": ("head", None), "chest": ("spine_02", "neck_01"), "belly": ("pelvis", "spine_02")}
+
+
+def overlaps(F: Any, pose: Any, deeper: float = .02) -> list[str]:
+    """Limbs that pass through each other, in cm deeper than they already are when the body stands at rest (a rod is only roughly a chest).
+    Folded flesh and hands resting on the body also press in a little: look at what it names, large, before changing a pose."""
+    rest = _pressed(F, ({b: np.eye(3) for b in F.order}, F.H))
+    now = _pressed(F, pose if isinstance(pose, tuple) else F.pose(pose))
+    return [f"{x} in {y}: {100 * (v - max(0.0, rest[x, y])):.0f} cm" for (x, y), v in now.items() if v - max(0.0, rest[x, y]) > deeper]
+
+
+def _pressed(F: Any, P: tuple[dict, dict]) -> dict:
+    """How deep each pair of limbs is in each other. Each is a rod as thick as its own flesh; neighbours always touch at the joint and are left out."""
+    idx, own = _body(F), _own(F)
+    own = own[idx]
+    group = {"chest": ("spine_02", "spine_03"), "belly": ("pelvis", "spine_01")}
+    rods = {}
+    for n, (a, b) in LIMBS.items():
+        flesh = F.V[idx][np.isin(own, group.get(n, (a,)))]
+        start = np.asarray(F.H[a], float)
+        end = np.asarray(F.H[b], float) if b else start + 1.4 * (flesh.mean(0) - start)
+        d = end - start
+        off = flesh - start - np.clip((flesh - start) @ d / (d @ d), 0, 1)[:, None] * d
+        put = lambda x: P[1][a] + P[0][a] @ (x - F.H[a])
+        rods[n] = put(start), put(end), float(np.percentile(np.linalg.norm(off, axis=1), 50))
+    trunk = {"head", "chest", "belly"}
+    out = {}
+    names = list(rods)
+    for i, x in enumerate(names):
+        for y in names[i + 1:]:
+            same = x[-1] == y[-1] and x not in trunk and y not in trunk
+            chain = same and {x[:-2], y[:-2]} in ({"upper arm", "forearm"}, {"forearm", "hand"}, {"thigh", "shin"})
+            roots = {x[:-2] if x not in trunk else x, y[:-2] if y not in trunk else y}
+            if chain or {x, y} <= trunk or roots in ({"upper arm", "chest"}, {"upper arm", "head"}, {"thigh", "belly"}, {"thigh"}):
+                continue
+            (a, b, r), (c, d, q) = rods[x], rods[y]
+            t = np.linspace(0, 1, 25)[:, None]
+            p = a + (b - a) * t
+            w = d - c
+            gap = np.linalg.norm(p - c - np.clip((p - c) @ w / (w @ w), 0, 1)[:, None] * w, axis=1).min()
+            out[x, y] = r + q - gap
+    return out
+
+
 def moving(F: Any, poses: list, turns: list | None = None, slide: float = .02, sink: float = .03) -> list[str]:
     """A foot that stays down must stay put. `turns` are extra 3x3 world turns per frame, as for `block_person`."""
     out, last = [], {}

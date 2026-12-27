@@ -54,6 +54,8 @@ Two approved films set the minimum. New work must match or beat them.
 
 ### What the owner has said lands, and what does not
 
+**Read [`references/film_lessons.md`](references/film_lessons.md) before planning a film:** what the owner's words have meant, great moments, fights, sound, and scoring a still.
+
 - **The bar:** the four scenes the owner asked for are scenes they love (Neo and the bullets, *Shaolin Soccer*, Superman's first flight, the long bullet in *Wanted*). The job is to do each one justice: keep the feeling that made it loved, and make the scene our own. A film is not done because it is finished; it is done when it earns its place beside the original.
 - **Lands:** someone doing the impossible under threat (slipping or stopping bullets), 360° moves, slow time, big scale. The feeling is chills, awe and visual delight.
 - **Does not:** objects alone with nothing at stake. Give a thing without people its own impossibility, scale or danger: a whale over a city, a car in mid-air.
@@ -94,6 +96,8 @@ Two approved films set the minimum. New work must match or beat them.
 - **When pictures stay artificial, change the painter before the wording.** The owner asked "is it the model that turns Blender into stills?" after many rounds of rewording. It was: same layout, same subject, and FLUX.2 klein 4B painted a real woman, hand and street where Qwen-Image-Edit-2511 kept the doll look, dropped lanterns and invented three big bullets. klein is now the default; `"painter": "qwen"` brings the old one back. The two never saw word-for-word identical text, but the gap held on two films ([side by side](examples/monsoon/stills/two_painters.jpg)).
 - **klein stops reading at 512 tokens, about 360 words, and says nothing.** Our 590-word brief lost everything about dusk, wet clothes and lanterns, so she came out dry in grey daylight. `look_frames.py` now refuses longer briefs. Put the light first, then the moment, the person, the clothes, the place.
 - **Light the layout itself:** `tag_clay_role(..., glow=)` for lamps, `scene["clay_sky"]` for the sky, real lamps and a sun. The video model follows the layout too. Lighting it did not rescue a cut-off brief, so do both.
+- **Hand shapes come from animators:** `mocap.hands(F, body, shape="open"|"loose"|"fist"|"reach")`. Do not bend fingers by guess.
+- **Limbs through each other:** `body_check.overlaps(F, pose)` names them.
 - **Recorded people have broken wrists.** Run `mocap.hands(F, body)`: it limits the wrist and poses the fingers. The *Iron Kick* cook's hands were bent back double, and every painter turned that into a mess.
 - **Changing only the light of a finished still works** as a second pass with a short text, but it can dull metal. Prefer one pass.
 - Paint the first frame over `[clay_f0.png]` **alone**, because a second picture can pull the framing off the 3D. Add a subject sheet only when the subject must match another shot, then compare the framing with the clay.

@@ -122,3 +122,17 @@ def test_every_ready_move_plays_on_our_figure_and_stands_on_the_floor():
         assert min(low) > F.H["ball_l"][2] - .02, n
     R, P = Move("back").pose(F, .4)
     assert P["head"][2] < P["pelvis"][2] + .3                 # half way over
+
+
+@pytest.mark.skipif(not os.environ.get("MPFB_DATA"), reason="needs MPFB_DATA")
+def test_hand_shapes_close_and_mirror():
+    import scripts.posed_figure as F
+    from scripts.mocap import Move, hands
+    body = Move("guard").pose(F, 0)
+    far = {}
+    for shape in ("open", "loose", "fist", "reach"):
+        R, P = hands(F, body, shape=shape)
+        assert all(np.allclose(r @ r.T, np.eye(3), atol=2e-3) for r in R.values())
+        far[shape] = [np.linalg.norm(P["middle_03_" + s] + R["middle_03_" + s] @ (F.T["middle_03_" + s] - F.H["middle_03_" + s]) - P["hand_" + s]) for s in "lr"]
+        assert abs(far[shape][0] - far[shape][1]) < .004, shape
+    assert far["open"][0] > far["loose"][0] > far["fist"][0]

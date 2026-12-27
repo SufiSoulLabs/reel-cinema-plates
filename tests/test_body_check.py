@@ -35,3 +35,10 @@ def test_falling_over_and_sliding_feet_are_found():
     assert C.balance(F, lean) > .1
     step = {**STAND, "fl": A(.10, -.10, .075, 0, 0)}
     assert any("slid" in x for x in C.moving(F, [STAND, step])) and C.moving(F, [STAND, STAND]) == []
+
+
+def test_limbs_through_each_other_are_named():
+    import scripts.body_check as C
+    import scripts.posed_figure as F
+    assert C.overlaps(F, STAND) == []
+    assert any("chest" in x or "belly" in x for x in C.overlaps(F, {**STAND, "hl": A(.02, .02, 1.10)}))
