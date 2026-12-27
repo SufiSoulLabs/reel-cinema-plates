@@ -1,0 +1,122 @@
+"""Is this body built like a person, can its joints do that, and would it stay standing? Checked before anything is painted. numpy only.
+
+    from scripts.body_check import build, joints, balance, moving
+    build(F, "woman")                    # measures outside what 95 of 100 real people have
+    joints(F, pose)                      # joints bent further than people can
+    balance(F, pose)                     # metres the weight lies outside the feet (0 = stands). For a held pose; a leap or a fast spin may be outside
+    moving(F, [pose, pose, ...], turns)  # standing feet that slide or sink over a run of frames
+
+The painter copies a wrong body faithfully, so it has to be right here. Numbers and sources: `references/anatomy.md`.
+It tells what is unusual, not what is ugly: a chosen oddity is fine, write it down.
+"""
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+
+NUMBERS = json.loads((Path(__file__).resolve().parent.parent / "references/anatomy/numbers.json").read_text())
+LIMIT = {"knee": 142, "elbow": 150, "thigh forward": 134, "thigh back": 18, "wrist": 60, "toes up": 14, "toes down": 62}      # degrees, women; men a little less
+SLACK = 5        # degrees: the rig's joints are not exactly where a doctor measures
+
+
+def _own(F: Any) -> np.ndarray:
+    return np.array([F.order[k] for k in F.Wm.argmax(1)])
+
+
+def _body(F: Any) -> np.ndarray:
+    return np.array(sorted({i for f in F.keep["body"] for i in f}))
+
+
+def build(F: Any, who: str = "woman") -> list[str]:
+    idx, own = _body(F), _own(F)
+    v, own = F.V[idx], own[idx]
+    v = v - [0, 0, v[:, 2].min()]
+    tall = v[:, 2].max()
+    head = v[own == "head"]
+    chin = head[head[:, 1] < head[:, 1].min() + .035][:, 2].min()
+    trunk = v[[o.split("_")[0] in ("pelvis", "thigh", "spine") for o in own]]
+    low = F.V[idx][:, 2].min()
+    wide = lambda p, a, b: float(np.ptp(p[(p[:, 2] > a * tall) & (p[:, 2] < b * tall)][:, 0]))
+    foot = v[[o in ("foot_l", "ball_l") for o in own]]
+    along = (F.H["ball_l"] - F.H["foot_l"]) * [1, 1, 0]
+    hand = max(np.linalg.norm(v[own == f"middle_03_{s}"] - (F.H["hand_" + s] - [0, 0, low]), axis=1).max() for s in "lr")
+    got = {"head": (tall - chin), "hand": hand, "foot": float(np.ptp(foot @ along / np.linalg.norm(along))), "hips": wide(trunk, .46, .54), "waist": wide(trunk, .59, .62),
+           "knee": F.H["calf_l"][2] - low, "head_w": float(np.ptp(head[head[:, 2] > chin + .72 * (tall - chin)][:, 0]))}
+    out = []
+    for k, x in {**{k: 100 * x / tall for k, x in got.items()}, "heads": tall / got["head"], "hand_head": hand / got["head"], "foot_head": got["foot"] / got["head"]}.items():
+        a, lo, mid, hi, b = NUMBERS[who][k]
+        if not a <= x <= b:
+            out.append(f"{k}: {x:.2f}, real people {a:.2f} to {b:.2f}, middle {mid:.2f}")
+    return out
+
+
+def _deg(a: np.ndarray, b: np.ndarray) -> float:
+    return float(np.degrees(np.arccos(np.clip(a @ b / np.linalg.norm(a) / np.linalg.norm(b), -1, 1))))
+
+
+def angles(F: Any, pose: Any) -> dict[str, float]:
+    """Degrees from straight for every hinge; the thigh measured from the pelvis, hand and foot from how they rest."""
+    R, P = pose if isinstance(pose, tuple) else F.pose(pose)
+    H, out = F.H, {}
+    for s in ("_l", "_r"):
+        thigh, shin = P["calf" + s] - P["thigh" + s], P["foot" + s] - P["calf" + s]
+        upper, fore = P["lowerarm" + s] - P["upperarm" + s], P["hand" + s] - P["lowerarm" + s]
+        out["knee" + s], out["elbow" + s] = _deg(thigh, shin), _deg(upper, fore)
+        x, y, z = R["pelvis"].T @ thigh / np.linalg.norm(thigh)
+        out["thigh back" + s] = float(np.degrees(np.arcsin(np.clip(y, -1, 1))))
+        out["thigh forward" + s] = float(np.degrees(np.arctan2(-y, -z))) if np.hypot(y, z) > .5 and y < 0 else 0.0
+        out["wrist" + s] = _deg(P["middle_01" + s] - P["hand" + s], fore)
+        rest = _deg(H["ball" + s] - H["foot" + s], H["calf" + s] - H["foot" + s])
+        out["toes down" + s] = _deg(P["ball" + s] - P["foot" + s], -shin) - rest
+        out["toes up" + s] = -out["toes down" + s]
+    return out
+
+
+def joints(F: Any, pose: Any) -> list[str]:
+    return [f"{k}: {x:.0f} degrees, people reach {LIMIT[k[:-2]]}" for k, x in angles(F, pose).items() if x > LIMIT[k[:-2]] + SLACK]
+
+
+def weight(F: Any, pose: Any) -> np.ndarray:
+    """The middle of the body's weight: the middle of its volume, taking flesh as equally dense everywhere."""
+    v = F.skin(pose if isinstance(pose, tuple) else F.pose(pose), np.arange(len(F.V)))[0]
+    tri = np.array([t for f in F.keep["body"] for t in ([f[0], f[1], f[2]], [f[0], f[2], f[3]] if len(f) > 3 else [f[0], f[1], f[2]])])
+    tri = tri[[len(set(t)) == 3 for t in tri]]
+    o = v[np.unique(tri)].mean(0)
+    a, b, c = (v[tri[:, i]] - o for i in range(3))
+    vol = np.einsum("ij,ij->i", a, np.cross(b, c))
+    return o + (vol[:, None] * (a + b + c)).sum(0) / vol.sum() / 4
+
+
+def balance(F: Any, pose: Any, ground: float = .03) -> float | None:
+    """How far outside the standing feet the weight lies, in metres. None when no foot is on the ground."""
+    pose = pose if isinstance(pose, tuple) else F.pose(pose)
+    own = _own(F)
+    feet = np.array([i for i in _body(F) if own[i].split("_")[0] in ("foot", "ball")])
+    v = F.skin(pose, feet)[0]
+    on = v[v[:, 2] < ground][:, :2]
+    if not len(on):
+        return None
+    c = weight(F, pose)[:2]
+    way = np.linspace(0, 2 * np.pi, 180, endpoint=False)
+    d = np.stack([np.cos(way), np.sin(way)], 1)
+    return max(0.0, float((c @ d.T - (on @ d.T).max(0)).max()))
+
+
+def moving(F: Any, poses: list, turns: list | None = None, slide: float = .02, sink: float = .03) -> list[str]:
+    """A foot that stays down must stay put. `turns` are extra 3x3 world turns per frame, as for `block_person`."""
+    out, last = [], {}
+    for n, p in enumerate(poses):
+        P = (p if isinstance(p, tuple) else F.pose(p))[1]
+        for s in ("_l", "_r"):
+            q = P["ball" + s] if turns is None else P["ball" + s] @ np.asarray(turns[n]).T
+            rest = F.H["ball" + s][2]
+            if q[2] < rest - sink:
+                out.append(f"frame {n}: foot{s} is {rest - q[2]:.2f} m under the ground")
+            down = q[2] < rest + .015
+            if down and s in last and np.linalg.norm(q[:2] - last[s][:2]) > slide:
+                out.append(f"frame {n}: standing foot{s} slid {np.linalg.norm(q[:2] - last[s][:2]):.2f} m")
+            last = {**last, s: q} if down else {k: v for k, v in last.items() if k != s}
+    return out

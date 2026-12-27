@@ -15,6 +15,22 @@ _rig,_g=load_human(os.environ['MPFB_DATA'],json.loads(os.environ['BODY_SHAPE']) 
 V,H,T,PAR,order,Wm=_rig.v,_rig.heads,_rig.tails,_rig.parents,_rig.order,_rig.w
 body=_g['body']; keep={'body':_g['skin'],'tights':_g['helper-tights'],'hair':_g['helper-hair'],'skirt':_g['helper-skirt']}
 EYE=V[sorted({i for f in _g['helper-l-eye'] for i in f})].mean(0)
+def _true_ends():
+    """The free body has hands and feet a tenth and more too small, as nearly all drawn bodies do. Set them to the middle of 6,000 measured people."""
+    who='man' if os.environ.get('HERO_SEX')=='male' else 'woman'; N=json.load(open(os.path.join(os.path.dirname(__file__),'../references/anatomy/numbers.json')))[who]
+    idx=np.array(sorted({i for f in keep['body'] for i in f})); v=V[idx]; tall=np.ptp(v[:,2]); own=np.array(order)[Wm[idx].argmax(1)]
+    for s in 'lr':
+        for names,at,want in ((('hand','thumb','index','middle','ring','pinky'),'hand_'+s,N['hand'][2]),(('foot','ball'),'foot_'+s,N['foot'][2])):
+            k=[i for i,b in enumerate(order) if b.endswith('_'+s) and b.split('_')[0] in names]; o=H[at].copy()
+            if names[0]=='hand': size=np.linalg.norm(v[own=='middle_03_'+s]-o,axis=1).max(); axes=np.ones(3)
+            else: size=np.ptp(v[[b in('foot_'+s,'ball_'+s) for b in own]]@((H['ball_'+s]-o)*[1,1,0]/np.linalg.norm((H['ball_'+s]-o)[:2]))); axes=np.array([1.,1.,0.])      # the sole stays on the ground
+            g=(want*tall/100/size-1)*axes
+            if abs(g).max()<.02: continue
+            V[:]+=Wm[:,k].sum(1)[:,None]*(V-o)*g
+            for i in k:
+                for D in (H,T):
+                    if order[i]!=at or D is T: D[order[i]]=D[order[i]]+(D[order[i]]-o)*g
+_true_ends()
 def rot(ax,deg):
     a=np.array(ax,float); a/=np.linalg.norm(a); t=math.radians(deg); K=np.array([[0,-a[2],a[1]],[a[2],0,-a[0]],[-a[1],a[0],0]]); return np.eye(3)+math.sin(t)*K+(1-math.cos(t))*K@K
 def align(a,b):
