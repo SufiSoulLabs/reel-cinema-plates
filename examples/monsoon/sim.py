@@ -24,7 +24,7 @@ def ringpts(r): return np.stack([(.098+r)*np.cos(th),.012+(.088+r)*np.sin(th),np
 rest=np.array([ringpts(.80*L*r/(Rw-1))+[0,0,-.6*L*r/(Rw-1)] for r in range(Rw)]); dv=np.linalg.norm(rest[1:]-rest[:-1],axis=2); dh=np.linalg.norm(rest[:,1:]-rest[:,:-1],axis=2); db=np.linalg.norm(rest[2:]-rest[:-2],axis=2)
 X=rest+nk; Xo=X.copy()
 def cap(X,a,b,r):
-    d=b-a; t=np.clip(((X-a)@d)/(d@d),0,1)[...,None]; c=a+t*d; w=X-c; l=np.linalg.norm(w,axis=-1,keepdims=True); return np.where(l<r,c+w/np.maximum(l,1e-6)*r,X)
+    d=b-a; t=np.clip(((X-a)@d)/(d@d),0,1)[...,None]; c=a+t*d; r=r[0]+(r[1]-r[0])*t if isinstance(r,tuple) else r; w=X-c; l=np.linalg.norm(w,axis=-1,keepdims=True); return np.where(l<r,c+w/np.maximum(l,1e-6)*r,X)
 def step(X,Xo,top,caps,dt,t,up):
     vel=(X-Xo)*.990; Xn=X+vel+(A(0,0,-9.8)+A(.5*math.sin(2*t),.6,0))*dt*dt; Xo=X; X=Xn
     for _ in range(14):
@@ -40,7 +40,8 @@ def step(X,Xo,top,caps,dt,t,up):
 def rig_at(f):
     R,Q=F.pose(pose_at(f)); z=Z(f); S=R['spine_03']; top=[((rest[r]+nk-F.H['spine_03'])@S.T+Q['spine_03'])@z.T for r in(0,1)]
     q={k:z@v for k,v in Q.items()}; caps=[(q['pelvis'],q['spine_03'],.145),(q['spine_03'],q['neck_01'],.10),(q['upperarm_l'],q['upperarm_r'],.085),(q['neck_01'],q['head'],.066),(q['thigh_l'],q['thigh_r'],.150)]
-    for s in 'lr': caps+=[(q['upperarm_'+s],q['lowerarm_'+s],.066),(q['lowerarm_'+s],q['hand_'+s],.052),(q['thigh_'+s],q['calf_'+s],.115)]
+    for s in 'lr': caps+=[(q['upperarm_'+s],q['lowerarm_'+s],.066),(q['lowerarm_'+s],q['hand_'+s],.052),(q['hand_'+s],q['middle_03_'+s],.080),(q['thigh_'+s],q['calf_'+s],.115)]
+    a,b,r0,r1=blocks.skirt_rod(Q,SHAPE['skirt'],SHAPE['build']); caps.append((z@a,z@b,(r0+.02,r1+.03)))
     return top,caps,(q['neck_01'],z@S@A(0,0,1))
 top,caps,up=rig_at(1)
 for i in range(420): X,Xo=step(X,Xo,top,caps,1/150,i/150,up)

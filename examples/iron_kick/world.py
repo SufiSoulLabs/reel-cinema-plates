@@ -25,7 +25,7 @@ import numpy as np
 from mathutils import Vector, noise
 
 import scripts.posed_figure as F
-from scripts.mocap import Clip, look, mix
+from scripts.mocap import Clip, hands, look, mix
 import scripts.stage_kit as stage
 from scripts.stage_kit import block_person, box, clod, dress, grid, mesh, rod, shoot
 
@@ -85,7 +85,12 @@ if MOMENT == "strike":
     go = air[1]["foot_" + s] - air[1]["calf_" + s]
     go = go / np.linalg.norm(go)                       # lands along the shin
     at = air[1]["foot_" + s] + go * 0.135
-    R, P = block_person(F, look(F, air, at), WEAR)
+    bpy.context.scene["clay_sky"] = (.36, .46, .66, .75)        # light the layout: a low sun behind him, cool sky. The painter copies the light it sees
+    sun = bpy.data.objects.new("LowSun", bpy.data.lights.new("LowSun", "SUN"))
+    sun.data.energy, sun.data.color, sun.data.angle = 5.0, (1, .62, .32), 0.03
+    bpy.context.scene.collection.objects.link(sun)
+    sun.rotation_euler = (math.radians(-68), 0, math.radians(-48))
+    R, P = block_person(F, hands(F, look(F, air, at), curl=22), WEAR)
     ball(at, go, 0.50)
     S0, C0 = R["pelvis"], P["pelvis"]
     def apron(u, v):            # a long cook's apron streaming back between the legs

@@ -43,7 +43,7 @@ for nm, d in FIG["mesh"].items():
     s = o.modifiers.new("Sub", "SUBSURF"); s.levels = s.render_levels = 1
 
 # --- flooded lantern street running along y ---
-bpy.ops.mesh.primitive_plane_add(size=160); fl = bpy.context.object; fl.name = "Flood"; R["tag_clay_role"](fl, "mid"); fl.data.materials.append(mat("Flood", (.004, .03, .045), .04))
+bpy.ops.mesh.primitive_plane_add(size=160); fl = bpy.context.object; fl.name = "Flood"; R["tag_clay_role"](fl, "mid", (.05, .08, .12)); fl.data.materials.append(mat("Flood", (.004, .03, .045), .04))
 H, AW, SIGN = [], [], []
 for side in (-1, 1):
     y = -46
@@ -56,14 +56,21 @@ for side in (-1, 1):
         if rnd.random() < .6: SIGN.append((fx - side * .7, y + w * .2, rnd.uniform(3.6, 4.6), .9, .10, 1.3))
         y += w
 H += [(-3, 52, 6, 9, 5, 12), (5, 54, 8, 8, 5, 16), (-4, -52, 7, 9, 5, 14), (4, -54, 5, 9, 5, 10)]
-add("Houses", boxes("Houses", H), "bg", mat("Wood", (.09, .035, .05), .5)); add("Awnings", boxes("Awnings", AW), "mid", mat("Awning", (.10, .22, .25), .6)); add("Signs", boxes("Signs", SIGN), "mid", mat("Sign", (.5, .08, .12), .5))
+add("Houses", boxes("Houses", H), "bg", mat("Wood", (.09, .035, .05), .5), tint=(.12, .085, .065)); add("Awnings", boxes("Awnings", AW), "mid", mat("Awning", (.10, .22, .25), .6), tint=(.20, .17, .14)); add("Signs", boxes("Signs", SIGN), "mid", mat("Sign", (.5, .08, .12), .5), tint=(.11, .10, .09))
 lan = lathe("Lantern", [(.05, -.24), (.13, -.22), (.205, -.12), (.225, 0), (.205, .12), (.13, .22), (.05, .24)]); lcol = [mat(f"Glow{i}", c, .5, Emission_Color=(*c, 1), Emission_Strength=6.) for i, c in enumerate(((1, .36, .08), (1, .62, .20), (.95, .18, .16), (.15, .75, .70)))]
 wire = []
 for r, y in enumerate([-30, -24, -19, -14.5, -10.5, -7, -4, 4, 7, 10.5, 14.5, 19, 24, 30]):
     for i in range(9):
-        u = i / 8; x = -5.4 + 10.8 * u; z = 4.6 - .9 * 4 * u * (1 - u) + .25 * math.sin(r * 2.1); m = lan.copy(); m.materials.clear(); m.materials.append(lcol[(i * 3 + r) % 4 if rnd.random() < .5 else (i + r) % 2]); o = add(f"Lan{r}_{i}", m, "hero", None, (x, y, z - .3)); o.rotation_euler = (0, math.pi / 2, rnd.uniform(0, 3)); s = rnd.uniform(.85, 1.35); o.scale = (s,) * 3
+        u = i / 8; x = -5.4 + 10.8 * u; z = 4.6 - .9 * 4 * u * (1 - u) + .25 * math.sin(r * 2.1); m = lan.copy(); m.materials.clear(); m.materials.append(lcol[(i * 3 + r) % 4 if rnd.random() < .5 else (i + r) % 2]); o = add(f"Lan{r}_{i}", m, "hero", None, (x, y, z - .3)); R["tag_clay_role"](o, "hero", (1, .42, .10), .16); o.rotation_euler = (0, math.pi / 2, rnd.uniform(0, 3)); s = rnd.uniform(.85, 1.35); o.scale = (s,) * 3
         if i < 8: u2 = (i + 1) / 8; wire.append((x + .675, y, z - .9 * 2 * (u2 * (1 - u2) - u * (1 - u)), 1.36, .015, .015))
 add("Wires", boxes("Wires", wire), "bg", mats["Hair"])
+
+# --- the light is in the layout too: the painter copies the light it sees, whatever the words say ---
+if not beauty:
+    sc["clay_sky"] = (.060, .100, .18, 1.5)     # deep blue dusk
+    for k, (x, y, e) in enumerate([(sx * 4.6, y, 130) for sx in (-1, 1) for y in (-20, -11, -4.5, 4.5, 11, 20)]):
+        L = bpy.data.lights.new(f"Lamp{k}", "POINT"); L.energy = e; L.color = (1, .46, .14); L.shadow_soft_size = .5; o = bpy.data.objects.new(f"Lamp{k}", L); sc.collection.objects.link(o); o.location = (x, y, 3.0)
+    L = bpy.data.lights.new("Dusk", "SUN"); L.energy = 2.4; L.color = (.45, .62, 1); L.angle = 1.2; o = bpy.data.objects.new("Dusk", L); sc.collection.objects.link(o); o.rotation_euler = (.5, .2, .7)
 
 # --- one unbroken move round the dancer, turning the same way as the spin ---
 def cam_state(f):

@@ -15,6 +15,7 @@ def test_capsule_reaches_both_ends_and_is_closed():
     assert v[:, 2].min() == pytest.approx(-.1) and v[:, 2].max() == pytest.approx(1.2)
     assert np.hypot(v[:, 0], v[:, 1]).max() == pytest.approx(.2, abs=2e-3)
     assert max(max(q) for q in f) == len(v) - 1
+    assert capsule((0, 0, 0), (0, 0, 1), .1, .2, flat=True)[0][:, 2].max() == pytest.approx(1)      # a hem, not a balloon
 
 
 @pytest.mark.skipif(not os.environ.get("MPFB_DATA"), reason="needs MPFB_DATA")

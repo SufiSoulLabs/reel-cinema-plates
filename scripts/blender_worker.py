@@ -972,11 +972,13 @@ def _make_rcp_blender_helpers(bpy_mod: Any, *, work_dir: Path | None = None) -> 
 
     _CLAY_ROLE_INDEX = {"default": 0, "hero": 1, "mid": 2, "bg": 3}
 
-    def tag_clay_role(obj: Any, role: str = "hero", tint: tuple[float, float, float] | None = None) -> int:
+    def tag_clay_role(obj: Any, role: str = "hero", tint: tuple[float, float, float] | None = None, glow: float = 0.0) -> int:
         """Assign neutral clay value tier via pass_index (hero=1 bright, mid=2 medium, bg=3 dark) for LTX-2.5 silhouette clarity.
 
         `tint` colours a small thing the painter would otherwise have to guess at. Use its true colour (copper bullets, pale water),
-        because draft colours often survive into the finished video. Name the thing in the brief as well. Set RCP_CLAY_TINT=0 to render the same scene in plain grey.
+        because draft colours often survive into the finished video. Name the thing in the brief as well. `glow` (0 to 1) makes a tinted
+        thing shine, such as a lamp: the painter copies the light it sees, so light the layout. The sky colour is scene["clay_sky"] = (r, g, b, strength).
+        Set RCP_CLAY_TINT=0 to render the same scene in plain grey.
         """
         r = str(role or "default").strip().lower()
         if r not in _CLAY_ROLE_INDEX:
@@ -985,7 +987,7 @@ def _make_rcp_blender_helpers(bpy_mod: Any, *, work_dir: Path | None = None) -> 
         if tint is not None and os.environ.get("RCP_CLAY_TINT", "1") != "0":
             idx = 4
             if obj is not None:
-                obj.color = (*tint, 1.0)
+                obj.color = (*tint, 1.0 - max(0.0, min(1.0, float(glow))))
         if obj is not None:
             obj.pass_index = idx
         return idx
@@ -2010,9 +2012,20 @@ def _render_blender_chunk_impl(
             cnt.links.new(c_info.outputs["Color"], c_mix.inputs[7])
             cnt.links.new(c_mix.outputs[2], c_bsdf.inputs["Base Color"])
             c_bsdf.inputs["Roughness"].default_value = 0.82
+            c_glow = cnt.nodes.new("ShaderNodeMath")       # marker colours can shine: alpha below 1
+            c_glow.operation = "MULTIPLY_ADD"
+            c_glow.inputs[1].default_value, c_glow.inputs[2].default_value = -8.0, 8.0
+            cnt.links.new(c_info.outputs["Alpha"], c_glow.inputs[0])
+            c_lit = cnt.nodes.new("ShaderNodeMath")
+            c_lit.operation = "MULTIPLY"
+            cnt.links.new(c_glow.outputs["Value"], c_lit.inputs[0])
+            cnt.links.new(c_mark.outputs["Value"], c_lit.inputs[1])
+            cnt.links.new(c_info.outputs["Color"], c_bsdf.inputs["Emission Color"])
+            cnt.links.new(c_lit.outputs["Value"], c_bsdf.inputs["Emission Strength"])
             if "Specular IOR Level" in c_bsdf.inputs:
                 c_bsdf.inputs["Specular IOR Level"].default_value = 0.18
             cnt.links.new(c_bsdf.outputs["BSDF"], c_out.inputs["Surface"])
+            clay_mat.cycles.emission_sampling = "NONE"      # a glowing thing only looks lit; real light comes from lamps (100 lanterns made a frame take minutes)
             scene.view_layers[0].material_override = clay_mat
             # Clean soft neutral studio ambient (no slow world volume scatter) so clay silhouettes & depth planes render fast and crisp
             wld = bpy.data.worlds.new("RCP_ClayStudioWorld")
@@ -2022,8 +2035,9 @@ def _render_blender_chunk_impl(
             wnt.nodes.clear()
             w_out = wnt.nodes.new("ShaderNodeOutputWorld")
             w_bg = wnt.nodes.new("ShaderNodeBackground")
-            w_bg.inputs["Color"].default_value = (0.38, 0.38, 0.40, 1.0)
-            w_bg.inputs["Strength"].default_value = 0.90
+            sky = tuple(scene.get("clay_sky", (0.38, 0.38, 0.40, 0.90)))
+            w_bg.inputs["Color"].default_value = (*sky[:3], 1.0)
+            w_bg.inputs["Strength"].default_value = sky[3]
             wnt.links.new(w_bg.outputs["Background"], w_out.inputs["Surface"])
             # Ensure one clean directional clay key light so 3D form has crisp readable light/shadow sides
             if not any(o.type == "LIGHT" and not o.hide_render for o in scene.objects):

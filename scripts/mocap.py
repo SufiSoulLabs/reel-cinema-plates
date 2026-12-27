@@ -191,4 +191,31 @@ def look(F: Any, body: tuple[dict, dict], at: Any, u: float = 0.8, limit: float 
     return R, P
 
 
+def hands(F: Any, body: tuple[dict, dict], curl: float = 25.0, fan: float = 5.0, limit: float = 40.0) -> tuple[dict, dict]:
+    """Recorded hands are one stiff lump, often bent back further than any wrist goes, and the painter turns that into a broken hand.
+    Keeps each wrist within `limit` degrees of its forearm and gives the fingers a pose: curl 25 is relaxed, 75 a loose fist."""
+    R, P = dict(body[0]), dict(body[1])
+    for b in F.order:
+        s, name, q = b[-1], b.split("_")[0], F.PAR[b]
+        if name not in ("hand", "thumb", "index", "middle", "ring", "pinky") or b[-2] != "_":
+            continue
+        P[b] = P[q] + R[q] @ (F.H[b] - F.H[q])
+        if name == "hand":
+            arm = R["lowerarm_" + s]
+            bend = math.degrees(math.acos(max(-1.0, min(1.0, (np.trace(arm.T @ R[b]) - 1) / 2))))
+            R[b] = _between(arm, R[b], min(1.0, limit / max(bend, 1e-6)))
+            continue
+        to = lambda f: F.H[f + "_01_" + s] - F.H["hand_" + s]
+        palm = np.cross(to("index"), to("pinky"))
+        R[b] = R[q]
+        if name != "thumb":
+            R[b] = R[b] @ F.rot(np.cross(to("middle"), palm), -curl if s == "l" else curl)
+        elif curl > 45:         # a closed hand lays its thumb across the fingers
+            side = -1 if s == "l" else 1
+            R[b] = R[b] @ F.rot(palm, curl * .45) @ (F.rot(np.cross(to("middle"), palm), side * curl * .35) if b.startswith("thumb_01") else np.eye(3))
+        if (spread := fan * F.FAN.get(b[:-2], 0)):
+            R[b] = R[b] @ F.rot(palm, spread)
+    return R, P
+
+
 _NEXT = {f"{a}_{s}": f"{b}_{s}" for s in "lr" for a, b in (("clavicle", "upperarm"), ("upperarm", "lowerarm"), ("lowerarm", "hand"), ("thigh", "calf"), ("calf", "foot"), ("foot", "ball"))}

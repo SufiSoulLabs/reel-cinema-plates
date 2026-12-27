@@ -37,3 +37,19 @@ def test_fanning_separates_every_finger(s):
     tips = lambda f: [_tip(*F.pose({**BASE, "s" + s: f}), f"{n}_03_{s}") for n in ("thumb", "index", "middle", "ring", "pinky")]
     gap = lambda t: np.array([np.linalg.norm(a - b) for a, b in zip(t, t[1:])])
     assert (gap(tips(12)) > gap(tips(0)) + 0.004).all()
+
+
+def test_recorded_hands_get_a_possible_wrist_and_mirror_each_other():
+    from scripts.mocap import hands
+    stand = dict(pel=np.array([0, 0, .9]), pit=0, yaw=0, roll=0, sp=0, tw=0, hp=0, hl=np.array([.35, -.3, 1.2]), hr=np.array([-.35, -.3, 1.2]), el=np.array([.4, 1, 0]), er=np.array([-.4, 1, 0]),
+                 fl=np.array([.1, 0, .075, 0, 0]), fr=np.array([-.1, 0, .075, 0, 0]), kl=np.array([.1, -1, 0]), kr=np.array([-.1, -1, 0]), al=np.array([.2, 1, -1.]), ar=np.array([-.2, 1, -1.]), cl=0, cr=0)
+    broken = F.pose(stand)
+    for curl in (22, 70):
+        R, P = hands(F, broken, curl=curl, limit=40)
+        for s in "lr":
+            bend = np.degrees(np.arccos(np.clip((np.trace(R["lowerarm_" + s].T @ R["hand_" + s]) - 1) / 2, -1, 1)))
+            assert bend < 40.5
+        tip = {s: R["hand_" + s].T @ (P["index_03_" + s] - P["hand_" + s]) for s in "lr"}
+        thumb = {s: R["hand_" + s].T @ (P["thumb_03_" + s] - P["hand_" + s]) for s in "lr"}
+        for a in (tip, thumb):
+            assert np.allclose(a["l"] * [-1, 1, 1], a["r"], atol=.012), curl

@@ -17,8 +17,8 @@ SIDES, CAP = 20, 9
 HAND, FOOT = ("hand", "thumb", "index", "middle", "ring", "pinky"), ("foot", "ball")
 
 
-def capsule(a: Any, b: Any, ra: float, rb: float, sides: int = SIDES) -> tuple[np.ndarray, list[list[int]]]:
-    """A rounded limb from a to b, radius ra to rb."""
+def capsule(a: Any, b: Any, ra: float, rb: float, sides: int = SIDES, flat: bool = False) -> tuple[np.ndarray, list[list[int]]]:
+    """A rounded limb from a to b, radius ra to rb. `flat` cuts it straight at b, like the hem of a skirt."""
     a, b = np.asarray(a, float), np.asarray(b, float)
     d = b - a
     d = d / (np.linalg.norm(d) + 1e-12)
@@ -26,7 +26,7 @@ def capsule(a: Any, b: Any, ra: float, rb: float, sides: int = SIDES) -> tuple[n
     x = x / np.linalg.norm(x)
     y = np.cross(d, x)
     t = np.linspace(0, np.pi / 2, CAP)
-    rows = [(a - d * ra * np.cos(q), ra * np.sin(q) + 1e-4) for q in t] + [(b + d * rb * np.cos(q), rb * np.sin(q) + 1e-4) for q in t[::-1]]
+    rows = [(a - d * ra * np.cos(q), ra * np.sin(q) + 1e-4) for q in t] + [(b + d * (0 if flat else rb) * np.cos(q), rb * np.sin(q) + 1e-4) for q in t[::-1]]
     ring = np.linspace(0, 2 * np.pi, sides, endpoint=False)
     v = np.concatenate([p + r * (np.cos(ring)[:, None] * x + np.sin(ring)[:, None] * y) for p, r in rows])
     f = [[i * sides + j, i * sides + (j + 1) % sides, (i + 1) * sides + (j + 1) % sides, (i + 1) * sides + j] for i in range(len(rows) - 1) for j in range(sides)]
@@ -53,6 +53,14 @@ def _real(F: Any, pose: tuple[dict, dict], names: tuple[str, ...]) -> list[tuple
     return out
 
 
+def skirt_rod(P: dict, skirt: float, build: float = 1.0) -> tuple[np.ndarray, np.ndarray, float, float]:
+    """Hips, hem and the radius at each: the skirt follows the knees when they bend or spread. Cloth must collide with this too, or it pokes through."""
+    hips, knees = P["pelvis"], (P["calf_l"] + P["calf_r"]) / 2
+    hem = np.array([*(0.35 * hips[:2] + 0.65 * knees[:2]), max(0.12, min(skirt, knees[2] + 0.02))])
+    spread = 0.5 * float(np.linalg.norm(P["calf_l"][:2] - P["calf_r"][:2]))
+    return hips, hem, .16 * build, min(.34, .19 + 0.35 * spread) * build
+
+
 def person(F: Any, pose: Any, skirt: float = 0.0, bun: bool = False, build: float = 1.0, barefoot: bool = True) -> dict[str, tuple[np.ndarray, list[list[int]]]]:
     """`skirt` is the hem height in metres (0 for none); `build` thickens or thins the body and limbs. Bare feet are real, shoes are blocks."""
     pose = pose if isinstance(pose, tuple) else F.pose(pose)
@@ -70,9 +78,6 @@ def person(F: Any, pose: Any, skirt: float = 0.0, bun: bool = False, build: floa
         skin += [limb("lowerarm" + s, "hand" + s, .042, .028), *([] if barefoot else [limb("foot" + s, "ball" + s, .048, .04)])]
         low += [limb("thigh" + s, "calf" + s, .085, .06), limb("calf" + s, "foot" + s, .058, .042)]
     out = {"Skin": _join(skin + _real(F, pose, HAND + FOOT if barefoot else HAND)), "Hair": _join(hair), "Shirt": _join(top), "Trousers": _join(low)}
-    if skirt:       # hangs from the hips, but follows the knees when they bend or spread
-        hips, knees = P["pelvis"], (P["calf_l"] + P["calf_r"]) / 2
-        hem = np.array([*(0.35 * hips[:2] + 0.65 * knees[:2]), max(0.12, min(skirt, knees[2] + 0.02))])
-        spread = 0.5 * float(np.linalg.norm(P["calf_l"][:2] - P["calf_r"][:2]))
-        out["Tunic"] = capsule(hips, hem, .16 * build, min(.34, .19 + 0.35 * spread) * build)
+    if skirt:
+        out["Tunic"] = capsule(*skirt_rod(P, skirt, build), flat=True)
     return out
