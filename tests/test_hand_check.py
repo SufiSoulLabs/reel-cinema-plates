@@ -9,7 +9,7 @@ import pytest
 from PIL import Image
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-from scripts.hand_check import FINGERS, boxes, main, project, sheet
+from scripts.hand_check import FINGERS, body, boxes, main, project, sheet
 
 
 def _flat_hand():
@@ -49,6 +49,19 @@ def test_sheet_and_size_warning(tmp_path):
     assert out.size == (2 * 528, 1048) and out.getpixel((260, 260)) == (90, 90, 90) and out.getpixel((260, 800)) == (200, 120, 90)
     assert main(["ready", "0,0,100,100"]) == 1 and main(["ready", "0,0,300,300"]) == 0
     assert main(["sheet", str(tmp_path / "s.png"), str(tmp_path / "a.png"), str(tmp_path / "b.png"), "0,0,100,100"]) == 0 and (tmp_path / "s.png").exists()
+
+
+def test_body_sheet_shows_dark_legs_on_dark_water(tmp_path):
+    a, b = Image.new("RGB", (400, 800), (10, 12, 16)), Image.new("RGB", (400, 800), (10, 12, 16))
+    for x in (150, 200, 250):                                   # three legs painted where the layout has two
+        b.paste((16, 26, 28), (x, 500, x + 20, 760))
+        if x != 200:
+            a.paste((16, 26, 28), (x, 500, x + 20, 760))
+    a.save(tmp_path / "a.png"), b.save(tmp_path / "b.png")
+    assert main(["body", str(tmp_path / "s.png"), str(tmp_path / "a.png"), str(tmp_path / "b.png"), "100,40,320,780"]) == 0
+    out = np.asarray(Image.open(tmp_path / "s.png")).astype(int)[500, :, 1]
+    legs = [int((np.diff((out[k * 768:k * 768 + 760] > 60).astype(int)) == 1).sum()) for k in (2, 3)]
+    assert legs == [2, 3]
 
 
 @pytest.mark.skipif(not os.environ.get("MPFB_DATA"), reason="needs MPFB_DATA")

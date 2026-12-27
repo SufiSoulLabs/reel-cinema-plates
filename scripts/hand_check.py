@@ -1,9 +1,12 @@
-"""Look at every hand, large, beside the 3D hand it was painted from. Hands are small in a full picture, so faults slip past at normal size.
+"""Look at every limb and every hand, large, beside the 3D hand it was painted from. Hands are small in a full picture, so faults slip past at normal size.
 
     from scripts.hand_check import seen, boxes
     boxes(F, pose, camera)                                   # where each hand is, and which fingertips the camera can see
     python scripts/hand_check.py sheet out.png layout.png painted.png l,t,r,b [l,t,r,b ...]     # layout above, painting below
+    python scripts/hand_check.py body out.png layout.png painted.png l,t,r,b    # whole figure, shadows lifted, top and bottom half: trace each limb from the body to its end
     python scripts/hand_check.py ready l,t,r,b [...]         # is each hand large enough to paint well? if not, use close_pass.py
+
+Run `body` on every painting with a person. A third shin once passed because only the feet were counted: two feet, three legs, dark on dark.
 
 Free detectors of broken hands are weak (best one: at one false alarm in ten it finds about a third), and "not five fingers" condemns good
 half-hidden hands. We built the hand, so we know the right answer: count the fingertips `boxes` lists and compare on the sheet.
@@ -79,12 +82,32 @@ def sheet(layout: Image.Image, painted: Image.Image, found: list[Box], cell: int
     return out
 
 
+def body(layout: Image.Image, painted: Image.Image, box: Box, cell: int = 760) -> Image.Image:
+    """Four tiles: top and bottom half of the figure, each 3D beside painting, with the shadows lifted so dark limbs on a dark ground show."""
+    layout, painted = layout.convert("RGB").resize(painted.size, Image.Resampling.LANCZOS), painted.convert("RGB")
+    x0, y0, x1, y1 = box
+    half, lap = (y1 - y0) / 2, (y1 - y0) * 0.06
+    side = max(x1 - x0, half + lap)
+    cx = (x0 + x1) / 2
+    out = Image.new("RGB", (4 * (cell + 8), cell))
+    for i, (cy, ask) in enumerate(((y0 + half / 2, "two arms? trace shoulder to fingers"), (y1 - half / 2, "two legs? trace hip to toes, then count feet"))):
+        for k, im in enumerate((layout, painted)):
+            tile = im.crop((round(cx - side / 2), round(cy - side / 2), round(cx + side / 2), round(cy + side / 2))).resize((cell, cell), Image.Resampling.LANCZOS)
+            out.paste(tile.point([round(255 * (v / 255) ** 0.55) for v in range(256)] * 3), ((2 * i + k) * (cell + 8), 0))
+        ImageDraw.Draw(out).text((2 * i * (cell + 8) + 8, 8), ask, fill=(255, 230, 90))
+    return out
+
+
 def main(argv: list[str] | None = None) -> int:
     a = list(sys.argv[1:] if argv is None else argv)
-    if len(a) < 2 or a[0] not in ("sheet", "ready") or (a[0] == "sheet" and len(a) < 5):
+    if len(a) < 2 or a[0] not in ("sheet", "body", "ready") or (a[0] != "ready" and len(a) < 5):
         print(__doc__)
         return 2
-    found = [tuple(int(v) for v in b.split(",")) for b in a[4 if a[0] == "sheet" else 1:]]
+    found = [tuple(int(v) for v in b.split(",")) for b in a[1 if a[0] == "ready" else 4:]]
+    if a[0] == "body":
+        body(Image.open(a[2]), Image.open(a[3]), found[0]).save(a[1])
+        print("open", Path(a[1]), "and trace every limb")
+        return 0
     if a[0] == "sheet":
         sheet(Image.open(a[2]), Image.open(a[3]), found).save(a[1])
         print("open", Path(a[1]), "and count")
