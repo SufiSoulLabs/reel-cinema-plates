@@ -13,6 +13,7 @@
 | **Starved `TI2V-5B` (`480p / 18st`), High-Noise LoRA `1.25`, & Fractional `24→30` RIFE** | `v7.1` | Proven on *Opalescent Orchid Drop* & *Glass Lantern v2*: starved 5B + zero tail margin caused a `76×` delayed recoil snap; High-Noise LoRA `>=1.0` amplifies Wan 2.2 snap-back; fractional `24→30` RIFE caused `6` ripple freeze-snaps and `5.98×` 6 Hz chug. Replaced by `i2v_a14b` (`hi_w=0.75`, `Euler`), `704×1280 / 32st` 24p bypass, symmetric `2×` RIFE, `+0.60s` tail buffer, and `tempo_gate.py` jerk/freeze/cadence gates. |
 | **Frozen Mid-Air Splash Crowns as Beat-Start Keyframes** | `v7.0.1` | Proven on *Opalescent Orchid Drop* Beat 2 Take 1: starting video diffusion on a frozen splash crown caused a hallucinated floating bubble and streak. Replaced by poised pre-impact or continuous ripple keyframes. |
 | **Raw Procedural Python `sin()` Geometry Faking Organic Life + Synthetic Sine-Wave Audio** | `v7.0` | Proven on *Glass Lantern v1*: passed `tempo_gate.py` yet read as robotic CG with synthetic tones. Replaced by real sculpted/CC0 3D models + Colab `ACE-Step-1.5` & `MOSS-SoundEffect-v2.0`. |
+| **`vace_matchcut` engine (portal between two paintings)** | `v8.9` | Needed a 22 GB GPU and gave 33 frames without sound; `ltx25_layout` takes a first and a last picture, runs on a T4 and keeps sound. |
 | **Brush-stroke filters, toon-gouache materials, painted skies and paper finish made in Blender code** | `v8.8` | Unused by every film since the painter took over the look; it does this better from plain clay. About 770 lines removed with the unused Smithsonian downloader. |
 | **Smooth PBR `Principled BSDF` + Voronoi Polka-Dots + Glossy Liquid on 3D NPR Scenes** | `v6.5` | Read like cheap CG; replaced by Cycles `ShaderNodeBsdfToon` + flat-bristle normal maps + matte-luminous graphic liquid + `ART_PRINT_PALETTES`. |
 | **Single-Image 2.5D Depth-Warp Camera Control (`Depth-Anything-V2-Small-hf`)** | `v6.4` | Proven failure on *Through the Brass Keyhole*: squashed 2D hero objects flat on ~30° orbits and snapped edge window bars off. Replaced by real 3D Blender geometry. |
@@ -28,6 +29,7 @@ Commits hold the full detail.
 
 | Version | Commit | What changed |
 | :---: | :---: | :--- |
+| `v8.9` | — | Any thrown matter (`spray`), props that read (`check_props`, true marker colours), WanGP pinned, `vace_matchcut` removed |
 | `v8.8` | — | Consolidation: one body loader (`posed_figure.py`), one ideas list, handbook holds rules only, dead style code removed |
 | `v8.7` | — | Any subject: shot kit, breakable solids, casting, subject locks, look-frame painter, picture check, tests on every push |
 | `v8.6` | — | Every rule in one place; screen-speed check, learned from *Porcelain Rewind* |

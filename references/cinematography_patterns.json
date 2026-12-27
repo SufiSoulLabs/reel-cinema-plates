@@ -58,7 +58,7 @@
           "camera_angle": "eye_level",
           "camera_motion": "flythrough",
           "focal_mm": 35,
-          "recommended_engine": "vace_matchcut",
+          "recommended_engine": "ltx25_layout",
           "transition_in": "match_cut",
           "duration_s": 2.2
         },
@@ -203,7 +203,7 @@
           "camera_angle": "eye_level",
           "camera_motion": "tilt",
           "focal_mm": 35,
-          "recommended_engine": "vace_matchcut",
+          "recommended_engine": "ltx25_layout",
           "transition_in": "match_cut",
           "duration_s": 2.4
         },

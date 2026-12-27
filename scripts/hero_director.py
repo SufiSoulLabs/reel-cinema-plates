@@ -36,7 +36,7 @@ ALLOWED_CAMERA_MOTIONS = frozenset({
     "flythrough", "chase_follow", "whip", "dolly_zoom", "whip_pan", "bullet_orbit",
 })
 ALLOWED_ENGINES = frozenset({
-    "blender_native", "vace_depth_style", "ltx25_layout", "i2v_a14b", "i2v_ttm", "i2v_ti2v_5b", "vace_matchcut", "prebuilt_mp4"
+    "blender_native", "vace_depth_style", "ltx25_layout", "i2v_a14b", "i2v_ttm", "i2v_ti2v_5b", "prebuilt_mp4"
 })
 ALLOWED_COMPUTE_BACKENDS = frozenset({"modal", "local", "colab"})
 ALLOWED_TRANSITIONS = frozenset({"hard_cut", "match_cut", "seamless_chain", "whip_pan_left", "whip_pan_right", "zoom_punch"})
@@ -83,7 +83,7 @@ SLOP_BUZZWORDS = (
 
 # Literal rig homonyms inside video-generation prompts trigger metal cranes, dolls, or frying pans (HANDBOOK section 5).
 CAMERA_RIG_HOMONYMS = ("crane", "dolly", "pan")
-AI_VIDEO_ENGINES = frozenset({"i2v_a14b", "i2v_ttm", "i2v_ti2v_5b", "vace_depth_style", "vace_matchcut", "ltx25_layout"})
+AI_VIDEO_ENGINES = frozenset({"i2v_a14b", "i2v_ttm", "i2v_ti2v_5b", "vace_depth_style", "ltx25_layout"})
 
 
 def load_cinematography_patterns() -> dict[str, Any]:
@@ -343,8 +343,6 @@ def smart_frames_for_beat(beat: dict[str, Any], *, base_fps: float | None = None
         if eng == "ltx25_layout":
             return max(17, ((raw - 1) // 8) * 8 + 1)
         return max(17, ((raw - 1) // 4) * 4 + 1)
-    if eng == "vace_matchcut":
-        return 33
     eff_fps = float(base_fps) if base_fps is not None else (24.0 if eng in ("i2v_ti2v_5b", "ltx25_layout") else 16.0)
     # Stay within each engine's non-looping temporal horizon (LTX-2.5 renders proven 121-217f single-pass one-takes)
     max_f = 217 if eng == "ltx25_layout" else (97 if eff_fps >= 22.0 else 81)
@@ -566,7 +564,7 @@ def validate_hero_sequence(spec: dict[str, Any], *, strict_antislop: bool = Fals
         if eng == "i2v_ti2v_5b" and b.get("last_image"):
             errors.append(
                 f"beats[{i}] ({key}): engine='i2v_ti2v_5b' ignores 'last_image' (expand_timesteps=True in Diffusers); "
-                "use engine='i2v_a14b' or 'vace_matchcut' for first+last frame anchoring."
+                "use engine='ltx25_layout' or 'i2v_a14b' for first+last frame anchoring."
             )
         if eng == "i2v_ttm" and not (
             b.get("hero_image") and (b.get("guide_video_mp4") or b.get("blender_script"))
@@ -1108,8 +1106,6 @@ def check_render_ready(beats: list[dict[str, Any]]) -> list[str]:
         need = ["prompt"]
         if eng in ("i2v_a14b", "i2v_ti2v_5b"):
             need.append("hero_image")
-        if eng == "vace_matchcut":
-            need += ["frame_start", "frame_end"]
         errors += [f"beats[{i}] ({b.get('key')}): engine={eng!r} requires {f!r}" for f in need if not str(b.get(f) or "").strip()]
     return errors
 
@@ -1189,7 +1185,7 @@ def direct_hero_sequence(
     a14b_hq = [b for b in a14b_all if str(b.get("lora_preset") or ("base_hq" if b["engine"] == "i2v_ttm" else "slowmo_fix")).strip() == "base_hq"]
     a14b_fast = [b for b in a14b_all if str(b.get("lora_preset") or ("base_hq" if b["engine"] == "i2v_ttm" else "slowmo_fix")).strip() != "base_hq"]
     ti2v_5b_beats = [b for b in beats if b["engine"] == "i2v_ti2v_5b"]
-    vace_beats = [b for b in beats if b["engine"] in ("vace_matchcut", "vace_depth_style")]
+    vace_beats = [b for b in beats if b["engine"] == "vace_depth_style"]
     ltx25_beats = [b for b in beats if b["engine"] == "ltx25_layout"]
 
     # Pre-compute planned beat boundaries so symbolic `at_beat` audio cues render & mix cleanly on the first pass too!
@@ -1242,9 +1238,6 @@ def direct_hero_sequence(
             sh.setdefault("gpu_finish", True)
             # Gold Upgrade #2: slow-motion speed ramps auto-source 60fps MIT RIFE frames on GPU for buttery slow-mo hangs
             sh.setdefault("out_fps", resolve_beat_out_fps(b, target_fps))
-            if eng == "vace_matchcut" and sh.get("out_frames") is None:
-                # 33 generated frames are eased across the cut length (41f default is only 1.4s)
-                sh["out_frames"] = max(41, int(math.ceil(_source_span_s(b) * int(sh["out_fps"]))) + 1)
             sh["frames"] = smart_frames_for_beat({**b, "out_fps": sh["out_fps"]})
             # Auto-render Blender 3D guide (ttm_guide / clay_layout / depth_canny) if blender_script is provided without prebuilt video
             if eng in ("i2v_ttm", "i2v_ti2v_5b") and b.get("blender_script") and not b.get("guide_video_mp4"):

@@ -78,7 +78,6 @@ Two approved films set the minimum. New work must match or beat them.
 6. **Limit how fast pieces cross the screen.** Run `RCP_BLENDER["check_screen_motion"](pieces)` on debris, sparks and drops. Above about 4% of the picture width per frame, fine pieces start to smear. *(Evidence: one film, *Porcelain Rewind*, where detail roughly halved in those frames. Treat it as a warning.)* The remedy is slower time or a wider lens, not more prompt words.
 7. **Check cheaply, in this order:** a few close-up frames of the hero (about 15 s), then the full clay strip, then frame-1 overlaps and baked physics. Only then paint look frames.
 8. **Always pass explicit `--frames N --chunk-size N`** (the default is 75).
-
 9. **The stranger test, before any painting.** Crop each key thing in the grey frame. If a stranger could not name it, the painter will guess, and guess differently each time. The bullets, the water ring, the feet and the splash were all this one mistake. Do three things:
    - Run `RCP_BLENDER["check_props"]({"bullets": [...]}, frame)`: it flags anything too small, covered up or pointing at the lens.
    - Give small things a marker colour, `tag_clay_role(obj, "hero", tint=(.72, .34, .16))`, and tell the painter what it is. **Use the thing's true colour:** draft colours often survive ([research](references/ideas.md)). Copper bullets marked copper came out right; clear rain marked pale blue came out as glowing blue beads. Mark water light grey.
@@ -89,7 +88,7 @@ Two approved films set the minimum. New work must match or beat them.
 ## 5. Look frames and prompts
 
 **Look frames**
-- Make them with [`scripts/look_frames.py`](scripts/look_frames.py): free on a T4, about 4 minutes each. Compare two or three seeds.
+- Make them with [`scripts/look_frames.py`](scripts/look_frames.py): free on a T4, about 4 to 7 minutes each. Compare two or three seeds.
 - Paint the first frame over `[clay_f0.png]` **alone**, because a second picture can pull the framing off the 3D. Add a subject sheet only when the subject must match another shot, then compare the framing with the clay.
 - **Never repaint a painted picture.** The second pass bakes it: crusty freckles, posterised cloth. Go back to the clay or the first painting and put every wish in one brief.
 - For long takes, paint the last frame over `[clay_fend.png, f0]` so palette and light match at both ends.
@@ -174,17 +173,21 @@ What to try next, and craft borrowed from other people's work, is in [`reference
 
 Anything useful to a different project also goes in [`carry-forward`](carry-forward), a small plugin holding settled lessons, tool verdicts and a starter for new repos. Update it whenever a general lesson is won, raise its version, and save it to the owner's account again. The owner should never pay for the same lesson twice.
 
-## 11. Where the work stands (26 December 2026)
+## 11. Where the work stands (27 December 2026)
 
-Update this section at the end of every working session.
+**Why this section exists:** so anyone, person or agent, can carry on without the chat. Update it at the end of every working session; delete what is finished.
 
-- **Current film: *Monsoon*** ([`examples/monsoon`](examples/monsoon)), 15 s. A dancer in a saffron rain cape slips a flight of bullets in a flooded lantern street, rises, and stops the next flight in the air with an open palm.
-  - Done: movement, camera, a redesign (the floating water that caught the bullets is gone; nobody could tell what it was), and her settled face (`stills/her_face.jpg`).
-  - Next, in order: render the grey frames 4, 124, 204, 308, 356 at 768x1344; paint them with `look_briefs.json`; give her face the close pass from `stills/her_face.jpg`; show them; render the grey film; then the video in chained beats (4-124, 124-204, 204-308, 308-356) on a Colab A100. Colab allows one GPU session at a time, so stop the painter first.
-- **Next film: *Iron Kick*** ([`examples/iron_kick`](examples/iron_kick)). The owner asked for a scene with the spirit of *Shaolin Soccer*: impossible kung fu football, awe and then a laugh. Both key stills work: `stills/kick.jpg` and `stills/grandmother.jpg`. Next: animate the leap, the frozen strike with the camera circling, and the broom.
-- **After that: *First Flight*.** The owner asked for the spirit of Superman's first flight. Ours: a salt farmer on a mirror-like salt flat at dawn crouches, fails once, then the shallow water leaps away around her and she tears up through the cloud into silence and sunlight, laughing. No cape, no emblem. Two grey moments are built and being painted ([`examples/first_flight`](examples/first_flight)). Both stills are painted (`stills/launch.jpg`, `stills/above.jpg`): the splash is real water and the flight reads as flight. Next: a close pass on the face in both, then animate.
-- **Then: *One Mile*** ([`examples/one_mile`](examples/one_mile)), the owner's *Wanted* shot: one bullet flies a mile through many things before it reaches its goal, with slow motion and a 360. It remakes the approved *Mile-Long Bullet* with people, stakes and a camera that leaves the bullet's tail. (*Curve* misread this request and is retired. **Lesson: when the owner names a film scene, repeat back what happens in it, in one sentence, before building.**)
-- **After all four are done well:** a few random, unlike shots to tune the repo further. Choose subjects the repo has never tried, use as little guidance as possible, and turn every fault into a general fix.
-- **Range test:** the same tools gave strong first stills of a whale over a city, floating islands and a dune jump. The exploded watch works once the prompt lists each layer in order; its numerals are still scrambled. Scenes and stills are in [`examples/range`](examples/range). The owner cares about the whale: a leaner, larger version is being painted. The dune jump was repainted with `stage_kit.spray()`: loose flying sand instead of clumped balls, so the tool works beyond water.
-- **Unfinished comparison:** decoder and frame-rate options for sharper fast motion. One of four clips is done.
-- **Budget:** the owner approved up to 1,000 Colab units for improving the work. Always stop the GPU afterwards.
+The owner chose four films, in this order. Each folder's README holds its story and commands.
+
+| Film | The scene it honours | State | Next |
+| :--- | :--- | :--- | :--- |
+| **1. *Monsoon*** ([folder](examples/monsoon)), 15 s | Neo stopping the bullets | Grey film finished. Owner approved the framing of the bullet moment (`stills/palm_and_bullets.jpg`). Its five key pictures are being repainted without its three faults: blue drops, stained cape, stray bullets | Show all five; close pass on the face; then four video beats, each from one key picture to the next (`film_briefs.json`); sound, checks, owner |
+| **2. *Iron Kick*** ([folder](examples/iron_kick)) | *Shaolin Soccer*: impossible kung fu, awe, then a laugh | Both key pictures work | Animate the leap, the frozen strike with a circling camera, and the broom. Try a real recorded kick (ACCAD, [ideas](references/ideas.md)) |
+| **3. *First Flight*** ([folder](examples/first_flight)) | Superman's first flight. No cape, no emblem | Both key pictures work: real water, flight reads as flight | Close pass on the face, then animate |
+| **4. *One Mile*** ([folder](examples/one_mile)) | The long bullet in *Wanted*: a mile through many things, slow motion, a 360 | Planned | Agree the ending with the owner, then build |
+
+- **Then:** a few random shots on subjects never tried, with little guidance. Every fault becomes a general fix.
+- **When the owner names a film scene,** repeat back what happens in it, in one sentence, before building. *Curve* was built from a misread request and retired.
+- **Range test** ([`examples/range`](examples/range)): whale over a city (the owner cares about this one), floating islands, dune jump and exploded watch. The dune jump proved `stage_kit.spray()` works beyond water. The watch's numerals are still scrambled.
+- **GPU reality:** Colab has refused A100 and L4 and given a T4. Plan for a T4: about 7 minutes a picture.
+- **Budget:** up to 1,000 Colab units approved.

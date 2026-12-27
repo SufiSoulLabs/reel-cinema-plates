@@ -6,7 +6,7 @@ Supports 5 SPDX-clean (Apache-2.0 / MIT) video engines:
   2. `i2v_ttm`: Training-free ICLR 2026 Time-to-Move Dual-Clock Denoising (Apache-2.0, 0.00 GB extra weights) bridging real 3D Blender physics + masks into Wan2.2-I2V-A14B handcrafted aesthetics
   3. `i2v_ti2v_5b`: Wan2.2-TI2V-5B (Apache-2.0, 5B dense, 8-10 GB VRAM with offload — T4 16GB native 720p friendly!)
   4. `vace_depth_style`: Blender 4.5 3D Mist depth video + stylized Frame-1 ref -> Wan2.1-VACE-14B + LightX2V 6-step + MIT NAG
-  5. `vace_matchcut`: Paint-locked First+Last keyframe portal bridge -> Wan2.1-VACE-14B + LightX2V 6-step + MIT NAG
+  5. `ltx25_layout`: the main engine. Grey 3D layout + painted first (and last) picture -> LTX-2.5, with its own synced sound
 
 All shots finish on GPU via TF32 + MIT RIFE v4.26 (30/60fps) + antialias bicubic 1080x1920
 + non-destructive PyTorch GPU look finish & subtle luma-weighted organic paper/film micro-grain (<2ms/frame).
@@ -56,7 +56,7 @@ SLOWMO_FIX_HIGH = "wan2.2_i2v_lightx2v_motion_fix_high.safetensors"
 SLOWMO_FIX_LOW = "wan2.2_i2v_lightx2v_motion_fix_low.safetensors"
 RIFE_ZIP_URL = "https://huggingface.co/hzwer/RIFE/resolve/main/RIFEv4.26_0921.zip"
 
-ALLOWED_MODES = frozenset({"i2v_a14b", "i2v_ttm", "i2v_ti2v_5b", "vace_depth_style", "vace_matchcut", "ltx25_layout"})
+ALLOWED_MODES = frozenset({"i2v_a14b", "i2v_ttm", "i2v_ti2v_5b", "vace_depth_style", "ltx25_layout"})
 ALLOWED_LORA_PRESETS = frozenset({"slowmo_fix", "lightx2v_1022", "base_hq"})
 ALLOWED_SCHEDULERS = frozenset({"auto", "euler", "unipc"})
 ALLOWED_ROLES = frozenset({"framed_plate", "hero_full"})
@@ -207,7 +207,7 @@ if modal is not None:
             hf_hub_download(repo_id=LIGHTX2V_A14B_REPO, filename=LIGHTX2V_A14B_LOW)
         if "i2v_ti2v_5b" in modes:
             snapshot_download(repo_id=WAN22_TI2V_5B_ID)
-        if any(m in modes for m in ("vace_matchcut", "vace_depth_style")):
+        if "vace_depth_style" in modes:
             snapshot_download(repo_id=VACE_MODEL_ID)
             hf_hub_download(repo_id=LIGHTX2V_VACE_REPO, filename=LIGHTX2V_VACE_FILE)
         after = sum(1 for _ in Path(CACHE_MOUNT).rglob("*") if _.is_file()) if Path(CACHE_MOUNT).exists() else 0
@@ -223,8 +223,6 @@ else:
 
 
 def default_frames_for_mode(mode: str) -> int:
-    if mode == "vace_matchcut":
-        return 33
     if mode in ("vace_depth_style", "i2v_ttm"):
         return 49
     if mode == "ltx25_layout":
@@ -472,7 +470,7 @@ def resolve_lora_preset(shot: dict[str, Any]) -> str:
     mode = str(shot.get("mode") or "i2v_a14b").strip()
     if shot.get("lora_preset"):
         return str(shot["lora_preset"]).strip()
-    if mode in ("vace_depth_style", "vace_matchcut"):
+    if mode == "vace_depth_style":
         return "lightx2v_1022"
     return "base_hq" if mode in ("i2v_ttm", "i2v_ti2v_5b") else "slowmo_fix"
 
@@ -490,7 +488,7 @@ def resolve_steps(shot: dict[str, Any]) -> int:
         if lp == "base_hq":
             return 24
         return 8 if mode == "i2v_ttm" else 6
-    if mode in ("vace_depth_style", "vace_matchcut") and resolve_lora_preset(shot) == "base_hq":
+    if mode == "vace_depth_style" and resolve_lora_preset(shot) == "base_hq":
         return 20
     return 6
 
@@ -502,7 +500,7 @@ def resolve_flow_shift(shot: dict[str, Any]) -> float:
     is_720p = resolve_native_720p(shot)
     if mode == "i2v_ti2v_5b":
         return 5.0 if is_720p else 3.0
-    if mode in ("vace_depth_style", "vace_matchcut"):
+    if mode == "vace_depth_style":
         return 5.0
     if mode in ("i2v_a14b", "i2v_ttm") and resolve_lora_preset(shot) == "base_hq":
         return 5.0 if is_720p else 3.5
@@ -654,7 +652,7 @@ def resolve_nag_scale(shot: dict[str, Any]) -> float:
     mode = str(shot.get("mode") or "i2v_a14b").strip()
     if mode in ("i2v_ti2v_5b", "ltx25_layout"):
         return 0.0  # Native CFG / LTX-2.5 distilled schedule
-    if mode in ("i2v_a14b", "i2v_ttm", "vace_depth_style", "vace_matchcut") and resolve_lora_preset(shot) == "base_hq":
+    if mode in ("i2v_a14b", "i2v_ttm", "vace_depth_style") and resolve_lora_preset(shot) == "base_hq":
         return 0.0  # Native CFG handles negative steering on un-distilled base_hq
     return 3.5
 
@@ -821,14 +819,12 @@ def validate_shots(shots: list[dict[str, Any]]) -> list[str]:
                 errors.append(f"shots[{i}] ({key}): mode='ltx25_layout' requires 'control_video_mp4' (clay layout) and 'hero_image'")
             elif str(s.get("hero_image")).strip() == "chain_prev_last" and i == 0:
                 errors.append(f"shots[{i}] ({key}): hero_image='chain_prev_last' requires a previous shot (cannot be used on shots[0])")
-        if mode == "vace_matchcut" and not (s.get("frame_start") and s.get("frame_end")):
-            errors.append(f"shots[{i}] ({key}): mode='vace_matchcut' requires 'frame_start' and 'frame_end'")
         if mode in ("i2v_a14b", "i2v_ti2v_5b") and not s.get("hero_image"):
             errors.append(f"shots[{i}] ({key}): mode={mode!r} requires 'hero_image'")
         if mode == "i2v_ti2v_5b" and s.get("last_image"):
             errors.append(
                 f"shots[{i}] ({key}): mode='i2v_ti2v_5b' ignores 'last_image' (expand_timesteps=True in Diffusers); "
-                "use mode='i2v_a14b' or 'vace_matchcut' for first+last frame anchoring."
+                "use mode='ltx25_layout' or 'i2v_a14b' for first+last frame anchoring."
             )
         ofps = s.get("out_fps")
         if ofps is not None and int(ofps) not in (24, 30, 60):
@@ -849,10 +845,10 @@ def shot_sha256(shot: dict[str, Any], asset_hashes: list[str]) -> str:
     payload = {
         "key": shot["key"],
         "mode": mode,
-        "lora_preset": resolve_lora_preset(shot) if mode in ("i2v_a14b", "i2v_ttm", "i2v_ti2v_5b", "vace_depth_style", "vace_matchcut") else None,
+        "lora_preset": resolve_lora_preset(shot) if mode in ("i2v_a14b", "i2v_ttm", "i2v_ti2v_5b", "vace_depth_style") else None,
         "scheduler": resolve_scheduler(shot) if mode in ("i2v_a14b", "i2v_ttm", "i2v_ti2v_5b") else "unipc",
         "high_lora_weight": resolve_high_lora_weight(shot) if mode in ("i2v_a14b", "i2v_ttm") else None,
-        "flow_shift": resolve_flow_shift(shot) if mode in ("i2v_a14b", "i2v_ttm", "i2v_ti2v_5b", "vace_depth_style", "vace_matchcut") else 5.0,
+        "flow_shift": resolve_flow_shift(shot) if mode in ("i2v_a14b", "i2v_ttm", "i2v_ti2v_5b", "vace_depth_style") else 5.0,
         "tweak_index": tw,
         "tstrong_index": ts,
         "ttm_union_frame0": bool(shot.get("ttm_union_frame0", True)) if has_ttm else None,
@@ -1149,7 +1145,7 @@ def _run_batch_h100_impl(
     raw_clips: dict[str, tuple[list[np.ndarray], float, int | None, bool]] = {}
     raw_audio_sources: dict[str, Path] = {}
     timings: dict[str, float] = {}
-    vace_jobs = [j for j in jobs if j["mode"] in ("vace_matchcut", "vace_depth_style")]
+    vace_jobs = [j for j in jobs if j["mode"] == "vace_depth_style"]
     a14b_jobs = [j for j in jobs if j["mode"] in ("i2v_a14b", "i2v_ttm")]
     ti2v_5b_jobs = [j for j in jobs if j["mode"] == "i2v_ti2v_5b"]
     ltx25_jobs = [j for j in jobs if j["mode"] == "ltx25_layout"]
@@ -1440,7 +1436,7 @@ def _run_batch_h100_impl(
             gc.collect()
             torch.cuda.empty_cache()
 
-        # 2) Wan2.1-VACE-14B (base_hq 20st CFG=5.0 OR LightX2V 6st CFG=1.0 + NAG) for vace_depth_style & vace_matchcut
+        # 2) Wan2.1-VACE-14B (base_hq 20st CFG=5.0 OR LightX2V 6st CFG=1.0 + NAG) for vace_depth_style
         if vace_jobs:
             tl = time.perf_counter()
             # Phase 1: pre-encode prompts and unload UMT5-XXL (~11 GiB RAM) BEFORE loading the VACE transformer
@@ -1529,43 +1525,24 @@ def _run_batch_h100_impl(
                     active_neg = neg_text
                 for p in nag_procs:
                     p.nag_scale = nag_s
-                if j["mode"] == "vace_matchcut":
-                    n_f = ((int(j["frames"]) - 1) // 4) * 4 + 1
-                    img_a = ImageOps.fit(Image.open(io.BytesIO(j["frame_start_bytes"])).convert("RGB"), (w, h), method=Image.Resampling.LANCZOS)
-                    img_b = ImageOps.fit(Image.open(io.BytesIO(j["frame_end_bytes"])).convert("RGB"), (w, h), method=Image.Resampling.LANCZOS)
-                    extra_refs = [ImageOps.fit(Image.open(io.BytesIO(b)).convert("RGB"), (w, h), method=Image.Resampling.LANCZOS) for b in (j.get("ref_bytes") or [])]
-                    gray = Image.new("RGB", (w, h), (128, 128, 128))
-                    bm, wm = Image.new("L", (w, h), 0), Image.new("L", (w, h), 255)
-                    out = pipe(
-                        video=[img_a] + [gray] * (n_f - 2) + [img_b],
-                        mask=[bm] + [wm] * (n_f - 2) + [bm],
-                        reference_images=([img_a, img_b] + extra_refs)[:3],
-                        prompt_embeds=pe_dev,
-                        negative_prompt_embeds=ne_dev if cfg_s > 1.0 else None,
-                        height=h, width=w, num_frames=n_f, num_inference_steps=n_steps,
-                        guidance_scale=cfg_s, conditioning_scale=c_scale,
-                        generator=torch.Generator(device="cuda").manual_seed(int(j["seed"])),
-                    ).frames[0]
-                    raw_clips[j["key"]] = (_to_u8(out), 16.0, int(j.get("out_frames") or 41), True)
-                else:  # vace_depth_style
-                    cp = tmp / f"{j['key']}_ctrl.mp4"
-                    cp.write_bytes(j["control_bytes"])
-                    src_c = [Image.fromarray(f).convert("RGB") for f in iio.imiter(str(cp), plugin="FFMPEG")]
-                    n_f = ((min(len(src_c), int(j["frames"])) - 1) // 4) * 4 + 1
-                    idxs = [int(round(i * (len(src_c) - 1) / max(1, n_f - 1))) for i in range(n_f)]
-                    c_frames = [src_c[i].resize((w, h), Image.Resampling.LANCZOS) for i in idxs]
-                    wm = Image.new("L", (w, h), 255)
-                    hero_ref = ImageOps.fit(Image.open(io.BytesIO(j["hero_bytes"])).convert("RGB"), (w, h), method=Image.Resampling.LANCZOS)
-                    extra_refs = [ImageOps.fit(Image.open(io.BytesIO(b)).convert("RGB"), (w, h), method=Image.Resampling.LANCZOS) for b in (j.get("ref_bytes") or [])]
-                    out = pipe(
-                        video=c_frames, mask=[wm] * len(c_frames), reference_images=([hero_ref] + extra_refs)[:3],
-                        prompt_embeds=pe_dev,
-                        negative_prompt_embeds=ne_dev if cfg_s > 1.0 else None,
-                        height=h, width=w, num_frames=len(c_frames), num_inference_steps=n_steps,
-                        guidance_scale=cfg_s, conditioning_scale=c_scale,
-                        generator=torch.Generator(device="cuda").manual_seed(int(j["seed"])),
-                    ).frames[0]
-                    raw_clips[j["key"]] = (_to_u8(out), 16.0, j.get("out_frames"), False)
+                cp = tmp / f"{j['key']}_ctrl.mp4"
+                cp.write_bytes(j["control_bytes"])
+                src_c = [Image.fromarray(f).convert("RGB") for f in iio.imiter(str(cp), plugin="FFMPEG")]
+                n_f = ((min(len(src_c), int(j["frames"])) - 1) // 4) * 4 + 1
+                idxs = [int(round(i * (len(src_c) - 1) / max(1, n_f - 1))) for i in range(n_f)]
+                c_frames = [src_c[i].resize((w, h), Image.Resampling.LANCZOS) for i in idxs]
+                wm = Image.new("L", (w, h), 255)
+                hero_ref = ImageOps.fit(Image.open(io.BytesIO(j["hero_bytes"])).convert("RGB"), (w, h), method=Image.Resampling.LANCZOS)
+                extra_refs = [ImageOps.fit(Image.open(io.BytesIO(b)).convert("RGB"), (w, h), method=Image.Resampling.LANCZOS) for b in (j.get("ref_bytes") or [])]
+                out = pipe(
+                    video=c_frames, mask=[wm] * len(c_frames), reference_images=([hero_ref] + extra_refs)[:3],
+                    prompt_embeds=pe_dev,
+                    negative_prompt_embeds=ne_dev if cfg_s > 1.0 else None,
+                    height=h, width=w, num_frames=len(c_frames), num_inference_steps=n_steps,
+                    guidance_scale=cfg_s, conditioning_scale=c_scale,
+                    generator=torch.Generator(device="cuda").manual_seed(int(j["seed"])),
+                ).frames[0]
+                raw_clips[j["key"]] = (_to_u8(out), 16.0, j.get("out_frames"), False)
                 dt = round(time.perf_counter() - tg, 1)
                 timings[f"gen_{j['key']}_s"] = dt
                 print(
@@ -2004,10 +1981,10 @@ def generate_plates(
         job: dict[str, Any] = {
             "key": key,
             "mode": mode,
-            "lora_preset": resolve_lora_preset(s) if mode in ("i2v_a14b", "i2v_ttm", "i2v_ti2v_5b", "vace_depth_style", "vace_matchcut") else "slowmo_fix",
+            "lora_preset": resolve_lora_preset(s) if mode in ("i2v_a14b", "i2v_ttm", "i2v_ti2v_5b", "vace_depth_style") else "slowmo_fix",
             "scheduler": resolve_scheduler(s) if mode in ("i2v_a14b", "i2v_ttm", "i2v_ti2v_5b") else "unipc",
             "high_lora_weight": resolve_high_lora_weight(s) if mode in ("i2v_a14b", "i2v_ttm") else 1.0,
-            "flow_shift": resolve_flow_shift(s) if mode in ("i2v_a14b", "i2v_ttm", "i2v_ti2v_5b", "vace_depth_style", "vace_matchcut") else 5.0,
+            "flow_shift": resolve_flow_shift(s) if mode in ("i2v_a14b", "i2v_ttm", "i2v_ti2v_5b", "vace_depth_style") else 5.0,
             "tweak_index": tw_idx,
             "tstrong_index": ts_idx,
             "ttm_union_frame0": bool(s.get("ttm_union_frame0", True)),
@@ -2039,13 +2016,6 @@ def generate_plates(
                     fp = _resolve(s.get(src_key))
                     if fp and fp.is_file():
                         job[dst_key] = fp.read_bytes()
-        elif mode == "vace_matchcut":
-            fa, fb = _resolve(s["frame_start"]), _resolve(s["frame_end"])
-            assert fa and fa.is_file() and fb and fb.is_file()
-            job["frame_start_bytes"] = fa.read_bytes()
-            job["frame_end_bytes"] = fb.read_bytes()
-            if ref_paths:
-                job["ref_bytes"] = [p.read_bytes() for p in ref_paths if p.is_file()][:2]
         else:  # vace_depth_style / ltx25_layout
             cp = _resolve(s["control_video_mp4"])
             assert cp and cp.is_file()

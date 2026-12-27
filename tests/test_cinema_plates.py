@@ -175,7 +175,6 @@ def test_smart_frames_for_beat_and_parallel_h100_fanout(tmp_path: Path, monkeypa
     assert smart_frames_for_beat({"engine": "i2v_a14b", "duration_s": 4.5, "trim_start_s": 0.3}) == 81
     assert smart_frames_for_beat({"engine": "i2v_ti2v_5b", "duration_s": 2.0, "trim_start_s": 0.0}) == 65
     assert smart_frames_for_beat({"engine": "i2v_ti2v_5b", "duration_s": 4.0, "trim_start_s": 0.3}) == 97
-    assert smart_frames_for_beat({"engine": "vace_matchcut", "duration_s": 1.5}) == 33
     assert smart_frames_for_beat({"engine": "i2v_a14b", "duration_s": 1.5, "frames": 49}) == 49
 
     # Verify direct_hero_sequence dispatches i2v_a14b and vace_depth_style into SEPARATE generate_plates calls
@@ -343,7 +342,7 @@ def test_blender_worker_cycles_config_and_sha256_cache(tmp_path: Path, monkeypat
 
 
 def test_cinema_worker_validation_sha256_and_gpu_finish_ssot(tmp_path: Path, monkeypatch) -> None:
-    assert ALLOWED_MODES == frozenset({"i2v_a14b", "i2v_ttm", "i2v_ti2v_5b", "vace_depth_style", "vace_matchcut", "ltx25_layout"})
+    assert ALLOWED_MODES == frozenset({"i2v_a14b", "i2v_ttm", "i2v_ti2v_5b", "vace_depth_style", "ltx25_layout"})
     assert DEFAULT_LOOK == "graphic_twilight"
     assert "miniature_twilight" not in ALLOWED_LOOKS and "custom" in ALLOWED_LOOKS
     assert resolve_exhibit_b_safe({"key": "a", "mode": "i2v_a14b", "prompt": "x"}) is True
@@ -371,7 +370,7 @@ def test_cinema_worker_validation_sha256_and_gpu_finish_ssot(tmp_path: Path, mon
 
     # Verify vace_depth_style is routed inside _run_batch_h100_impl
     cw_src = (ROOT / "scripts" / "cinema_worker.py").read_text(encoding="utf-8")
-    assert '("vace_matchcut", "vace_depth_style")' in cw_src
+    assert 'j["mode"] == "vace_depth_style"' in cw_src
 
     # Verify generate_plates SHA-256 cache hit
     hero = tmp_path / "hero.png"
