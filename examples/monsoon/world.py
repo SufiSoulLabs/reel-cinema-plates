@@ -148,6 +148,8 @@ for b, p0 in enumerate(STOP):   # the outer ones stop first, the last one stops 
         o.rotation_quaternion = q0 @ Matrix.Rotation(roll, 3, "X").to_quaternion() @ Matrix.Rotation(-tt * 3 * tw, 3, "Y").to_quaternion(); o.hide_render = i < 216 or near(p, i) < .40; keyf(o, "location", "rotation_quaternion", "hide_render", f=i)
     if b % 2 == 0: trail(f"StopTrail{b}_", at, -aim, hid, 9)
 
+for o in sc.objects:      # lit copper: at true size a brown bullet vanished against the brown street
+    if o.name.rstrip("0123456789") in ("Shot", "Drift", "Stop", "NearMiss"): R["tag_clay_role"](o, "hero", (.82, .27, .085), .055)
 # --- rain: threads when time runs, hanging beads when it slows ---
 for b in range(760):
     a = rnd.uniform(0, 2 * math.pi); h = .45 + 4.4 * rnd.random() ** .8; z = rnd.uniform(0, 3.4); s = rnd.uniform(.0025, .0045)
