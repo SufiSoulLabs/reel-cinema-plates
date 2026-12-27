@@ -1,4 +1,5 @@
 """Recorded movement must land on our figure upright, facing the right way, in our sizes."""
+import os
 import sys
 from pathlib import Path
 from types import SimpleNamespace
@@ -102,3 +103,22 @@ def test_look_turns_the_face_to_the_target_within_reason(tmp_path):
     far = look(F, body, body[1]["head"] + [1, .5, 0], u=1, limit=60)[0]["head"] @ ahead
     assert np.degrees(np.arccos(-far[1])) == pytest.approx(60, abs=1)
     assert np.allclose(look(F, body, at)[1]["hand_l"], body[1]["hand_l"])
+
+
+@pytest.mark.skipif(not os.environ.get("MPFB_DATA"), reason="needs MPFB_DATA")
+def test_every_ready_move_plays_on_our_figure_and_stands_on_the_floor():
+    import scripts.posed_figure as F
+    from scripts.mocap import Move, moves
+    names = moves()
+    assert len(names) == len(set(names)) >= 45
+    for n in names:
+        m = Move(n)
+        low = []
+        for t in np.linspace(0, m.seconds, 4):
+            R, P = m.pose(F, t)
+            assert all(np.allclose(r @ r.T, np.eye(3), atol=2e-3) for r in R.values()), n
+            assert np.isclose(np.linalg.norm(P["calf_l"] - P["foot_l"]), np.linalg.norm(F.H["calf_l"] - F.H["foot_l"]), rtol=1e-2), n
+            low.append(min(P["ball_l"][2], P["ball_r"][2]))
+        assert min(low) > F.H["ball_l"][2] - .02, n
+    R, P = Move("back").pose(F, .4)
+    assert P["head"][2] < P["pelvis"][2] + .3                 # half way over

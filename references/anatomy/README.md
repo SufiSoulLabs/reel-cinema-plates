@@ -1,8 +1,22 @@
 # Bodies: true sizes, true joints, true weight
 
-Taken from the owner's own anatomy library ([SufiSoulLabs/vesper, `library/anatomy`](https://github.com/SufiSoulLabs/vesper/tree/claude%2Ffriendly-goldberg-ca1cbl/library%2Fanatomy), December 2026), cut to what this repo uses. The full tables (tall and short, lean and heavy, faces, ageing, expressions, muscles) are there. **Measured, not remembered: where something is not here, look it up, do not fill it in from memory.**
+Compiled by the owner in December 2026 for this repo's films. **Measured, not remembered: sizes from 6,068 people, joint limits from 674. Where something is not here, look it up, do not fill it in from memory.**
 
-[`scripts/body_check.py`](../scripts/body_check.py) checks sizes, joints and balance on the 3D body **before** painting. On its first run it found four faults in our dancer that no eye had named: hands and feet a tenth too small, an ankle bent 37 degrees (people reach 14), a wrist at 79. The painter had copied all of them.
+[`scripts/body_check.py`](../../scripts/body_check.py) checks sizes, joints and balance on the 3D body **before** painting. On its first run it found four faults in our dancer that no eye had named: hands and feet a tenth and more too small, an ankle bent 37 degrees (people reach 14), a wrist at 79. The painter had copied all of them.
+
+| You want to | Open |
+|---|---|
+| Make a character for a film, from sketch to shot; the full list of 21 checks | [`ai-films.md`](ai-films.md) |
+| Know how big anything is; tall, short, lean, heavy; children | [`proportions.md`](proportions.md) |
+| Know how far something bends, what moves with it, weight, walking | [`joints-and-movement.md`](joints-and-movement.md) |
+| Hands and feet | [`hands-and-feet.md`](hands-and-feet.md) |
+| Faces, expressions, age, the uncanny | [`face.md`](face.md) |
+| What shows under the skin | [`surface.md`](surface.md) |
+| Choose, judge or repair a pose; cloth; a hero moment | [`poses.md`](poses.md) |
+| Put a real athlete's move on our figure | `Move` in [`scripts/mocap.py`](../../scripts/mocap.py), list in [`../motion/README.md`](../motion/README.md) |
+| Lay real people's lines over a painting, or compare one character in several | `python references/anatomy/check.py` prints how |
+
+This page is the short version.
 
 ## Sizes (the middle woman / man, in hundredths of the height)
 
@@ -23,7 +37,7 @@ Taken from the owner's own anatomy library ([SufiSoulLabs/vesper, `library/anato
 - Everything average looks like a shop dummy: give a character one or two honest oddities and write them down.
 - **Sizes may be bent for style, joints may not. The more real the skin, the closer to real sizes.**
 
-The ranges are in [`anatomy/numbers.json`](anatomy/numbers.json).
+The ranges are in [`numbers.json`](numbers.json).
 
 ## How far joints go (degrees, women; men a few less)
 
@@ -73,6 +87,10 @@ Never "the anatomy looks good". Write down what was seen.
 
 A wrong count: make it again. One bad hand: repaint it large with some arm around it. Wrong sizes: fix the 3D body, words will not hold.
 
-## Sources
+## What is weak
 
-Sizes: [ANSUR II](https://www.openlab.psu.edu/ansur/), US Army 2012, public (fit soldiers of 17 to 58: very thin, heavy and old people are missing). Joints: [Soucie and others 2011, CDC](https://archive.cdc.gov/www_cdc_gov/ncbddd/jointrom/index.html). Wrist: [Ryu 1991](https://pubmed.ncbi.nlm.nih.gov/1861019/). Fingers: [2024](https://www.ncbi.nlm.nih.gov/pmc/articles/PMC11436331/). Walking: [2024](https://www.ncbi.nlm.nih.gov/pmc/articles/PMC11757870/). Muscles and expressions: Duval, *Artistic Anatomy*.
+Children: only heads high at two ages. Very thin, very heavy and old people are missing (the survey is of fit soldiers, 17 to 58). No free numbers for hip turning, chest turning, toes. Faces: three groups measured, small ones. *Monsoon* is the first film made with these pages: write here what they caught and what they missed.
+
+## Sources and terms
+
+Sizes: [ANSUR II](https://www.openlab.psu.edu/ansur/), US Army 2012, public release; only sums are kept here, made by `measure.py`. Joints: [Soucie and others 2011, CDC](https://archive.cdc.gov/www_cdc_gov/ncbddd/jointrom/index.html). Muscles, bones, expressions: Duval, *Artistic Anatomy*, 1905 printing, out of copyright in the USA. The bodies and the hand in the pictures: drawn with `draw-body.py` from [MHR](https://github.com/facebookresearch/MHR), Meta, Apache 2.0; credit it when you pass them on. Everything else is linked where it is used.

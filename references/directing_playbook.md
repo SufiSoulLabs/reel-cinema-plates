@@ -111,7 +111,7 @@ For any moving 3D hero (fly-bys, chases, impacts, orbits), export per-frame came
 - Check raw Blender logs for any `Traceback` line — drivers/handlers can print tracebacks without failing an outer wrapper.
 
 ### 3.6 Real Sculpted CC0 Human Actors & 15-Second Close-Up Previz
-**First choice since *Monsoon*: `scripts/blocks.py`, a plain block body with real hands and feet, painted into a still first.** Use the sculpted actor below only when the 3D render itself is what people see (`blender_native`), or for close-ups of hands.
+**First choice since *Monsoon*: `scripts/blocks.py`, a true body in plain colours, painted into a still first.** Check it with `scripts/body_check.py`; how to pose it is in [`anatomy/poses.md`](anatomy/poses.md). Use the sculpted actor below only when the 3D render itself is what people see (`blender_native`), or for close-ups of hands.
 
 Whenever a shot includes a visible human actor in 3D clay layout:
 1. **Load a real, anatomically sculpted CC0-1.0 human mesh** (e.g., MakeHuman MPFB2 `base.obj` + `male_young.target.gz` + `rig.game_engine.json` + `weights.game_engine.json`).

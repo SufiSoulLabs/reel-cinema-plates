@@ -6,7 +6,7 @@
     balance(F, pose)                     # metres the weight lies outside the feet (0 = stands). For a held pose; a leap or a fast spin may be outside
     moving(F, [pose, pose, ...], turns)  # standing feet that slide or sink over a run of frames
 
-The painter copies a wrong body faithfully, so it has to be right here. Numbers and sources: `references/anatomy.md`.
+The painter copies a wrong body faithfully, so it has to be right here. Numbers and sources: `references/anatomy/README.md`.
 It tells what is unusual, not what is ugly: a chosen oddity is fine, write it down.
 """
 from __future__ import annotations

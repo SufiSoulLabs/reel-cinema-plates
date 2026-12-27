@@ -25,6 +25,7 @@ As of December 2026. **Check here before searching.** Search again only for some
 | [WorldCast](https://github.com/PixCtrol/WorldCast) | 360 degree orbit round one character | Apache-2.0, about 48 GB, output 480x832 |
 | [redetail](https://github.com/Bambushu/redetail) | Detail pass after rendering | MIT, 24 GB or more |
 | LTX add-ons: water, slow motion, refine details | Specialised motion | Official copies are gated |
+| `references/anatomy` and `references/motion` in the main repo | Body sizes, joint limits, hands, faces, poses; 45 recorded moves that play on our figure | Free data, credits listed in the folders. **Works:** found four body faults on its first run |
 | [ACCAD motion library](https://accad.osu.edu/research/motion-lab/mocap-system-and-data) | Real recorded human movement | CC BY 3.0, confirmed: commercial use with credit. Has martial-arts kicks, punches and stances, walks, runs, dance |
 
 ## Read for craft

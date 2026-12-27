@@ -1,0 +1,15 @@
+Universal Animation Library 1 and 2 (standard versions) by Quaternius, https://quaternius.com
+CC0 1.0 Universal, public domain dedication: https://creativecommons.org/publicdomain/zero/1.0/
+Free to use, change and share, also commercially. Credit is not required; we give it anyway.
+
+fights.json: blows recorded from real athletes, Carnegie Mellon University Graphics Lab Motion Capture Database.
+The data used in this project was obtained from mocap.cs.cmu.edu. The database was created with funding from NSF EIA-0196217.
+Free to use, change and put in products; the raw recordings themselves may not be resold (http://mocap.cs.cmu.edu/faqs.php).
+We cut eight blows, a block, a guard, a get-up and a two-person throw out of the repack at https://huggingface.co/datasets/codepawl/cmu-mocap-glb with recordings.py.
+
+parkour.json: vaults, a dive into a roll and flips by real people, from the hhtools Parkour Mocap by YaojieShen (Roboparty, human-humanoid-tools), as repacked at
+https://huggingface.co/datasets/codepawl/parkour-mocap-glb, and two moves (moon, pass) straight from the original, https://huggingface.co/datasets/YaojieShen/hhtools_parkour_mocap. Apache License 2.0, see LICENSE-APACHE-2.0.txt. Changed by us: cut short, resampled to 24 pictures a second, turned to face one way, travel removed (recordings.py).
+The running leap in it (bound, boundR) is from the Carnegie Mellon database above.
+The handspring in it (over) too.
+
+fights.json also holds eleven moves (boot, axe, spun, wheel, arc, low, high, crescent, lash, duck, rise) from the Open Motion Project by ACCAD / The Ohio State University, https://accad.osu.edu/research/motion-lab/mocap-system-and-data, CC BY 3.0 (https://creativecommons.org/licenses/by/3.0/). Changed by us: fitted to our skeleton, cut short (recordings.py).

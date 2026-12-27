@@ -11,6 +11,7 @@ Check the licence of each clip. ACCAD is CC BY 3.0: credit "Open Motion Project 
 """
 from __future__ import annotations
 
+import json
 import math
 from pathlib import Path
 from typing import Any
@@ -153,6 +154,61 @@ class Clip:
                 q = q if q in P else "pelvis"
                 P[b] = P[q] + R[q] @ (F.H[b] - F.H[q])
         return R, P
+
+
+class Move:
+    """One of the ready moves in `references/motion` (24 a second, travel removed): kicks, blows, falls, flips, vaults.
+
+        flip = Move("back"); R, P = flip.pose(F, t)          # `moves()` lists the names; credits are in references/motion/LICENSE.txt
+    """
+
+    def __init__(self, name: str):
+        for book in _books():
+            if name in book["moves"]:
+                break
+        else:
+            raise ValueError(f"no move {name!r}; there are {moves()}")
+        m = book["moves"][name]
+        self.at = {b.lower(): i for i, b in enumerate(book["bones"])}
+        self.rest, self.up = np.array(book["rest"], float), np.array(m["up"], float)
+        self.turn = np.array(m["turn"], float).reshape(len(self.up), -1, 3, 3)
+        self.step, self.frames = 1 / 24, len(self.up)
+        self.seconds = (self.frames - 1) * self.step
+        self._floor: dict[int, float] = {}
+
+    def pose(self, F: Any, t: float, *, heading: float = 0.0, place: tuple[float, float] = (0.0, 0.0)) -> tuple[dict, dict]:
+        if id(F) not in self._floor:                                 # some cuts count height from the hit, not from the floor
+            self._floor[id(F)] = 0.0
+            feet = [p[b][2] - F.H[b][2] for p in (self.pose(F, n * self.step)[1] for n in range(self.frames)) for b in ("ball_l", "ball_r")]
+            self._floor[id(F)] = -min(feet)
+        x = max(0.0, min(self.frames - 1.0, t / self.step))
+        i, u = int(x), x - int(x)
+        k, h, R, P = min(i + 1, self.frames - 1), _turn("Z", np.array(heading)), {}, {}
+        leg = lambda H: np.linalg.norm(H("thigh_l") - H("calf_l")) + np.linalg.norm(H("calf_l") - H("foot_l"))
+        size = leg(lambda b: np.asarray(F.H[b])) / leg(lambda b: self.rest[self.at[b]])
+        for b in F.order:
+            q = F.PAR[b]
+            if b in self.at:
+                far = {"spine_03": "neck_01", "neck_01": "head", "pelvis": "spine_01"}.get(b) or next((c for c in F.order if F.PAR[c] == b and c in self.at), None)
+                fix = _swing(F.H[far] - F.H[b], TO_Z_UP @ (self.rest[self.at[far]] - self.rest[self.at[b]])) if far else np.eye(3)
+                if b[:-2] == "hand":                                 # no finger in the recording's rest: the hand carries on the forearm
+                    arm = "lowerarm" + b[-2:]
+                    fix = _swing(F.H[b] - F.H[arm], TO_Z_UP @ (self.rest[self.at[b]] - self.rest[self.at[arm]]))
+                R[b] = h @ TO_Z_UP @ _between(self.turn[i, self.at[b]], self.turn[k, self.at[b]], u) @ TO_Z_UP.T @ fix
+            else:
+                R[b] = R[q if q in R else "pelvis"]
+            q = q if q in P else "pelvis"
+            P[b] = np.array([*place, F.H["pelvis"][2] + self._floor[id(F)] + size * ((1 - u) * self.up[i] + u * self.up[k])]) if b == "pelvis" else P[q] + R[q] @ (F.H[b] - F.H[q])
+        return R, P
+
+
+def _books() -> list[dict]:
+    folder = Path(__file__).resolve().parent.parent / "references/motion"
+    return [json.loads((folder / n).read_text()) for n in ("fights.json", "parkour.json")]
+
+
+def moves() -> list[str]:
+    return [n for b in _books() for n in b["moves"]]
 
 
 def mix(F: Any, base: tuple[dict, dict], other: tuple[dict, dict], bones: tuple[str, ...], u: float = 1.0, lift: float = 0.0) -> tuple[dict, dict]:
