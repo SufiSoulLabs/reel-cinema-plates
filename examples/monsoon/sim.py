@@ -1,12 +1,12 @@
 import numpy as np,math,json,sys,time; from pathlib import Path; sys.path.insert(0,str(Path(__file__).resolve().parents[2])); import scripts.posed_figure as F; from scripts import blocks
 from clock import *
 t0=time.time(); A=lambda *a:np.array(a,float)
-stand=dict(pel=A(.035,0,.895),pit=2,yaw=0,roll=4,sp=1,tw=5,hp=-9,hy=-10,hl=A(.30,-.03,.90),hr=A(-.25,-.10,.90),el=A(.4,1,0),er=A(-.4,1,0),fl=A(.07,.02,.075,10,0),fr=A(-.13,-.13,.075,-24,0),kl=A(.1,-1,0),kr=A(-.25,-1,0),al=A(.10,-.15,-1),ar=A(-.05,-.25,-1),cl=16,cr=18,nl=A(0,0,0),sl=5,sr=5)
+stand=dict(pel=A(.035,0,.895),pit=2,yaw=0,roll=4,sp=1,tw=5,hp=-9,hy=-10,hl=A(.30,-.03,.90),hr=A(-.25,-.10,.90),el=A(.4,1,0),er=A(-.4,1,0),fl=A(.07,.02,.075,10,0),fr=A(-.13,-.13,.075,-24,0),kl=A(.1,-1,0),kr=A(-.25,-1,0),al=A(.10,-.15,-1),ar=A(-.05,-.25,-1),cl=16,cr=18,nl=A(0,0,0),sl=5,sr=5,tl=0,tr=0)
 P=lambda **q:{**stand,**q}
-low=P(pel=A(.02,.10,.50),pit=-50,roll=8,sp=-5,tw=14,hp=10,hl=A(.72,-.30,1.02),hr=A(-.60,-.42,.42),el=A(.2,1,.3),er=A(-.2,.6,1),al=A(1,-.2,.35),ar=A(-1,-.3,-.2),cl=2,cr=2,sl=8,sr=8,fl=A(.10,-.02,.075,20,0),fr=A(-.80,.20,.075,-50,0),kl=A(.5,-1,.2),kr=A(-.2,-.5,1))
+low=P(pel=A(.02,.10,.50),pit=-50,roll=8,sp=-5,tw=14,hp=10,hl=A(.72,-.30,1.02),hr=A(-.60,-.42,.42),el=A(.2,1,.3),er=A(-.2,.6,1),al=A(1,-.2,.35),ar=A(-1,-.3,-.2),cl=2,cr=2,sl=8,sr=8,tl=20,tr=20,fl=A(.10,-.02,.075,20,0),fr=A(-.80,.20,.075,-50,0),kl=A(.5,-1,.2),kr=A(-.2,-.5,1))
 low2={**low,'pel':A(.02,.08,.54),'roll':-6,'tw':-14,'hl':A(.74,-.28,.62),'hr':A(-.66,-.34,.86)}
-rise=P(pel=A(.05,.02,.84),pit=-10,roll=-5,sp=-1,tw=-10,hp=-4,hl=A(.64,-.26,1.20),hr=A(-.62,-.12,1.02),al=A(1,-.2,.2),ar=A(-1,-.1,.1),cl=2,cr=2,sl=8,sr=8,fl=A(.08,0,.075,10,0),fr=A(-.30,.22,.16,-20,-20),kr=A(-.5,-1,0))
-hold=P(pel=A(.03,.01,.89),pit=5,roll=5,sp=2.5,tw=-9,hp=-10,hy=10,hl=A(.52,-.36,1.33),hr=A(-.56,.06,.98),el=A(.4,.6,-.8),er=A(-.4,1,.1),al=A(.16,-.10,1),nl=A(.475,-.88,0),ar=A(-1,.05,-.25),cl=-10,sl=9,cr=14,fl=A(.07,-.04,.075,14,0),fr=A(-.17,.20,.10,-34,-18))
+rise=P(pel=A(.05,.02,.84),pit=-10,roll=-5,sp=-1,tw=-10,hp=-4,hl=A(.64,-.26,1.20),hr=A(-.62,-.12,1.02),al=A(1,-.2,.2),ar=A(-1,-.1,.1),cl=2,cr=2,sl=8,sr=8,tl=20,tr=20,fl=A(.08,0,.075,10,0),fr=A(-.30,.22,.16,-20,-20),kr=A(-.5,-1,0))
+hold=P(pel=A(.03,.01,.89),pit=5,roll=5,sp=2.5,tw=-9,hp=-10,hy=10,hl=A(.52,-.36,1.33),hr=A(-.56,.06,.98),el=A(.4,.6,-.8),er=A(-.4,1,.1),al=A(.16,-.10,1),nl=A(.475,-.88,0),ar=A(-1,.05,-.25),cl=-10,sl=9,tl=28,cr=14,fl=A(.07,-.04,.075,14,0),fr=A(-.17,.20,.10,-34,-18))
 end={**stand,'hp':-4,'hy':-6}
 KEY=[(1,stand),(14,stand),(66,low),(168,low2),(222,rise),(262,hold),(322,hold),(350,end),(361,end)]
 LIFT=float(F.H['pelvis'][2]+F.H['thigh_l'][2])/2-.880   # keeps the legs long and nearly straight when the body changes

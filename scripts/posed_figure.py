@@ -3,6 +3,7 @@
 `import scripts.posed_figure as F`, then `F.skin(pose, vertex_indices)`. The body is chosen when the module loads, from the environment:
 MPFB_DATA (<clone of makehumancommunity/mpfb2>/src/mpfb/data), HERO_SEX ("female" or "male") or BODY_SHAPE (JSON for `load_human`).
 Signs: `pit`, `sp` and `hp` above zero lean BACK; a foot's fifth number above zero points the toes DOWN.
+Optional `tl` / `tr` (degrees, about 35) stand the thumb out beside an open palm, or it points at the camera and looks missing.
 Optional `sl` / `sr` fan the fingers of a hand, in degrees (about 10 is a natural open hand). Fingers pressed together and seen
 edge-on are painted as a mitten: when a hand matters, fan it and turn it until the camera can count five.
 A pose may also be a ready (R, P) pair, such as `mocap.Clip.pose()` gives for recorded movement.
@@ -52,7 +53,9 @@ def pose(p):
             s=b[-1]; w=np.cross(H['middle_01_'+s]-H['hand_'+s],np.cross(H['index_01_'+s]-H['hand_'+s],H['pinky_01_'+s]-H['hand_'+s])); r=r@rot(w,p['c'+s]*(-1 if s=='l' else 1))   # above zero closes the hand, toward the palm
             f=p.get('s'+s,0)*FAN.get(b[:-2],0)      # fingers fan out in the plane of the palm
             if f: r=r@rot(np.cross(H['index_01_'+s]-H['hand_'+s],H['pinky_01_'+s]-H['hand_'+s]),f)
-        elif b[:-2]=='thumb_01' and p.get('s'+b[-1],0): s=b[-1]; r=r@rot(np.cross(H['index_01_'+s]-H['hand_'+s],H['pinky_01_'+s]-H['hand_'+s]),p['s'+s]*FAN['thumb_01'])
+        elif b[:-2]=='thumb_01' and (p.get('s'+b[-1],0) or p.get('t'+b[-1],0)):
+            s=b[-1]; o=p.get('t'+s,0); i,l=H['index_01_'+s]-H['hand_'+s],H['pinky_01_'+s]-H['hand_'+s]      # `tl` / `tr`: thumb out to the side and back level with the palm
+            r=r@rot(H['middle_01_'+s]-H['hand_'+s],o*(-1 if s=='l' else 1))@rot(np.cross(i,l),p.get('s'+s,0)*FAN['thumb_01']-o*.5)
         R[b]=r
     return R,P
 def skin(p,idx):

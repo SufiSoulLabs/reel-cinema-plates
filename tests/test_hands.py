@@ -53,3 +53,16 @@ def test_recorded_hands_get_a_possible_wrist_and_mirror_each_other():
         thumb = {s: R["hand_" + s].T @ (P["thumb_03_" + s] - P["hand_" + s]) for s in "lr"}
         for a in (tip, thumb):
             assert np.allclose(a["l"] * [-1, 1, 1], a["r"], atol=.012), curl
+
+
+def test_the_thumb_can_stand_out_beside_an_open_palm():
+    """Folded in front of the palm it points at the camera, and the owner saw a hand with no thumb."""
+    out = {}
+    for t in (0, 28):
+        R, P = F.pose({**BASE, "tl": t, "tr": t})
+        for s in "lr":
+            across = P["index_01_" + s] - P["pinky_01_" + s]
+            out[s, t] = (_tip(R, P, "thumb_03_" + s) - P["index_01_" + s]) @ across / np.linalg.norm(across)
+    for s in "lr":
+        assert out[s, 28] > out[s, 0] + .02
+    assert abs(out["l", 28] - out["r", 28]) < .012
