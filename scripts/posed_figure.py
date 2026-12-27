@@ -3,6 +3,8 @@
 `import scripts.posed_figure as F`, then `F.skin(pose, vertex_indices)`. The body is chosen when the module loads, from the environment:
 MPFB_DATA (<clone of makehumancommunity/mpfb2>/src/mpfb/data), HERO_SEX ("female" or "male") or BODY_SHAPE (JSON for `load_human`).
 Signs: `pit`, `sp` and `hp` above zero lean BACK; a foot's fifth number above zero points the toes DOWN.
+Optional `sl` / `sr` fan the fingers of a hand, in degrees (about 10 is a natural open hand). Fingers pressed together and seen
+edge-on are painted as a mitten: when a hand matters, fan it and turn it until the camera can count five.
 A pose may also be a ready (R, P) pair, such as `mocap.Clip.pose()` gives for recorded movement.
 Optional `nl` / `nr` turn a palm to face a direction; their length (0 to 1) is how far, so a pose can ease into it.
 """
@@ -20,6 +22,7 @@ def align(a,b):
 def ik(root,target,l1,l2,pole):
     d=target-root; L=np.linalg.norm(d); L2=min(L,(l1+l2)*.995); u=d/L; a=(l1*l1-l2*l2+L2*L2)/(2*L2); h=math.sqrt(max(0,l1*l1-a*a)); p=pole-(pole@u)*u; p/=np.linalg.norm(p)
     m=root+u*a+p*h; return m,root+u*L2
+FAN={'thumb_01':-1.2,'index_01':-1.,'middle_01':-.15,'ring_01':.6,'pinky_01':1.4}      # shares of `sl` / `sr`
 def pose(p):
     """p: pelvis xyz; pit,yaw,roll (pitch>0 = lean back); sp (pitch per spine bone); tw; hp head pitch; hl hr hand targets; el er elbow poles; fl fr ankle xy+yaw+lift; kl kr knee poles; palm l/r: hand aim dir; curl"""
     R={};P={}
@@ -42,11 +45,14 @@ def pose(p):
             s=b[-1]; r=align(r@(T['middle_01_'+s]-H[b]),np.array(p['a'+s],float))@r
             c=p.get('n'+s)          # palm normal wanted
             if c is not None:
-                ax=r@(T['middle_01_'+s]-H[b]); ax/=np.linalg.norm(ax); n0=np.cross(H['index_01_'+s]-H[b],H['pinky_01_'+s]-H[b])*(1 if s=='l' else -1); n0=r@n0; n0-=(n0@ax)*ax; c=np.array(c,float); k=np.linalg.norm(c); c=c-(c@ax)*ax
+                ax=r@(T['middle_01_'+s]-H[b]); ax/=np.linalg.norm(ax); n0=np.cross(H['index_01_'+s]-H[b],H['pinky_01_'+s]-H[b])*(-1 if s=='l' else 1); n0=r@n0; n0-=(n0@ax)*ax; c=np.array(c,float); k=np.linalg.norm(c); c=c-(c@ax)*ax
                 if np.linalg.norm(c)>1e-6: r=rot(ax,min(1.,k)*math.degrees(math.atan2(np.cross(n0,c)@ax,n0@c)))@r
         elif b[:-2]=='foot': r=rot((0,0,1),p['f'+b[-1]][3])@rot((1,0,0),p['f'+b[-1]][4])
         elif b[:2] in('in','mi','ri','pi'):
-            s=b[-1]; w=np.cross(H['middle_01_'+s]-H['hand_'+s],np.cross(H['index_01_'+s]-H['hand_'+s],H['pinky_01_'+s]-H['hand_'+s])); r=r@rot(w,p['c'+s]*(1 if s=='l' else -1))
+            s=b[-1]; w=np.cross(H['middle_01_'+s]-H['hand_'+s],np.cross(H['index_01_'+s]-H['hand_'+s],H['pinky_01_'+s]-H['hand_'+s])); r=r@rot(w,p['c'+s]*(-1 if s=='l' else 1))   # above zero closes the hand, toward the palm
+            f=p.get('s'+s,0)*FAN.get(b[:-2],0)      # fingers fan out in the plane of the palm
+            if f: r=r@rot(np.cross(H['index_01_'+s]-H['hand_'+s],H['pinky_01_'+s]-H['hand_'+s]),f)
+        elif b[:-2]=='thumb_01' and p.get('s'+b[-1],0): s=b[-1]; r=r@rot(np.cross(H['index_01_'+s]-H['hand_'+s],H['pinky_01_'+s]-H['hand_'+s]),p['s'+s]*FAN['thumb_01'])
         R[b]=r
     return R,P
 def skin(p,idx):

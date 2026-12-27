@@ -55,3 +55,10 @@
 | A near-silent beat before a loud hit makes it land harder; sound should slow with the picture | Plan the silence before the bullets stop | [Krotos](https://krotos.studio/blog/the-power-of-silence-times-when-less-was-more-in-sound-design), [CRI](https://blog.criware.com/index.php/2024/06/03/bullet-time/) |
 
 **Looked for and not found:** how long a slow-motion hold should last, and how the long bullet shot in *Wanted* was planned.
+
+## Hands and plain blocks (searched 27 December 2026)
+
+- **Hand checkers are weak.** Best free one tested on real pictures: HADM-L, AUC 0.72; at 10% false alarms it finds 28 to 37% of broken hands; "not five fingers" condemns good half-hidden hands ([test](https://github.com/tablesizedogo/ai-hand-defect-detector)). Small sample, wide error. Its weights have no stated licence, so it is not used here.
+- **Repair that people agree on:** more pixels for the hand, a tight crop, a short hand-only text ([guide](https://zsky.ai/blog/ai-hands-fix-guide)); a 3D hand as the guide ([paper](https://arxiv.org/pdf/2506.12680v2)).
+- **Plain blocks as the guide.** Many makers block a shot with cubes and a dummy and let the AI supply the look ([example](https://dev.to/glglgl/seedance-25-camera-control-block-out-ai-film-shots-in-blender-first-2i7f), free tool [Blockout](https://github.com/wassermanproductions/blockout), Apache-2.0). Mostly sellers' pages about paid models such as Seedance. Our own v8.4 note says LTX turned a sphere-and-cone person into a puppet. Being tested on *Monsoon* frame 308: blocks painted first into a real still, against the detailed figure.
+- **LTX-2.5 makers' own tips** ([page](https://ltx.io/blog/how-to-reduce-warble-and-ai-pattern-artifacts-in-ltx-2)): first picture must match the guide's first frame closely; no motion words in the text; test at 720p and 65 frames, then longer.
