@@ -31,3 +31,19 @@ def test_person_keeps_its_shape_list_and_has_real_hands():
         assert max(max(q) for q in a[k][1]) == len(a[k][0]) - 1
     assert len(a["Skin"][0]) > 700                                   # finger detail, not mittens
     assert a["Hair"][0][:, 2].max() > a["Shirt"][0][:, 2].max() > a["Trousers"][0][:, 2].min()
+
+
+@pytest.mark.skipif(not os.environ.get("MPFB_DATA"), reason="needs MPFB_DATA")
+def test_person_has_the_proportions_of_a_real_body():
+    """A tube body with a stretched neck went to three painters, and all of them painted a deformed woman."""
+    import scripts.posed_figure as F
+    parts = person(F, ({b: np.eye(3) for b in F.order}, {k: np.array(v, float) for k, v in F.H.items()}), skirt=.45, bun=True)
+    body = np.concatenate([parts[k][0] for k in ("Skin", "Shirt", "Trousers")])
+    real = F.V[sorted({i for f in F.keep["body"] for i in f})]
+    for z in (1.6, 1.46, 1.34, 1.24, 1.08, .9, .7, .49, .35, .1):
+        a, b = (np.ptp(p[abs(p[:, 2] - z) < .02][:, :2], axis=0) for p in (body, real))
+        assert np.allclose(a, b, atol=.035), (z, a, b)           # cloth may even out a few centimetres
+    assert parts["Hair"][0][:, 2].max() < real[:, 2].max() + .08
+    tunic = parts["Tunic"][0]
+    hips = tunic[abs(tunic[:, 2] - .85) < .04]
+    assert np.ptp(hips[:, 1]) < .8 * np.ptp(hips[:, 0])

@@ -39,8 +39,9 @@ def step(X,Xo,top,caps,dt,t,up):
     return X,Xo
 def rig_at(f):
     R,Q=F.pose(pose_at(f)); z=Z(f); S=R['spine_03']; top=[((rest[r]+nk-F.H['spine_03'])@S.T+Q['spine_03'])@z.T for r in(0,1)]
-    q={k:z@v for k,v in Q.items()}; caps=[(q['pelvis'],q['spine_03'],.145),(q['spine_03'],q['neck_01'],.10),(q['upperarm_l'],q['upperarm_r'],.085),(q['neck_01'],q['head'],.066),(q['thigh_l'],q['thigh_r'],.150)]
-    for s in 'lr': caps+=[(q['upperarm_'+s],q['lowerarm_'+s],.066),(q['lowerarm_'+s],q['hand_'+s],.052),(q['hand_'+s],q['middle_03_'+s],.080),(q['thigh_'+s],q['calf_'+s],.115)]
+    q={k:z@v for k,v in Q.items()}; caps=[(q['pelvis'],q['spine_03'],.145),(q['spine_03'],q['neck_01'],(.165,.075)),(q['upperarm_l'],q['upperarm_r'],.070),(q['neck_01'],q['head'],.066),(q['thigh_l'],q['thigh_r'],.150)]
+    bust=[z@(Q['spine_03']+S@(A(x,-.105,1.215)-F.H['spine_03'])) for x in(-.075,.075)]; caps.append((bust[0],bust[1],.085))
+    for s in 'lr': caps+=[(q['upperarm_'+s],q['lowerarm_'+s],.060),(q['lowerarm_'+s],q['hand_'+s],.052),(q['hand_'+s],q['middle_03_'+s],.080),(q['thigh_'+s],q['calf_'+s],.115)]
     a,b,r0,r1=blocks.skirt_rod(Q,SHAPE['skirt'],SHAPE['build']); caps.append((z@a,z@b,(r0+.02,r1+.03)))
     return top,caps,(q['neck_01'],z@S@A(0,0,1))
 top,caps,up=rig_at(1)
