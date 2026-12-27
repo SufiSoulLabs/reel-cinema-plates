@@ -22,6 +22,7 @@ These lessons cost real time. **Start from them. Do not research, re-test or re-
 - **Keep going while progress is possible.** Do independent work while something renders. Ask for all needed permissions together.
 - **Plain words.** No jargon. Say what is seen and heard, show pictures early, give one recommendation, and be honest about what is weak.
 - **As beautiful and cinematic as possible, always,** for anything visual.
+- **When the owner names a film scene, repeat back what happens in it in one sentence and wait for a yes before building.** A whole film was once built on the wrong scene.
 - **Judge by feel.** Short, blunt reactions from the owner are precise: find the cause in the build, not just the prompt.
 - **Never lose something they liked.** Save every good result, and what made it, in the repo the same day.
 - **Ask before** merging to `main`, spending beyond an agreed budget, accepting licence terms, or making anything public.
