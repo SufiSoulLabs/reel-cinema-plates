@@ -92,7 +92,7 @@ Two approved films set the minimum. New work must match or beat them.
 - Make them with [`scripts/look_frames.py`](scripts/look_frames.py): free on a T4, about 4 to 7 minutes each. Compare two or three seeds.
 - Paint the first frame over `[clay_f0.png]` **alone**, because a second picture can pull the framing off the 3D. Add a subject sheet only when the subject must match another shot, then compare the framing with the clay.
 - **Never repaint a painted picture.** The second pass bakes it: crusty freckles, posterised cloth. Go back to the clay or the first painting and put every wish in one brief.
-- **Take out what the painter invented** with [`scripts/strays.py`](scripts/strays.py). It compares the painting with the layout, numbers copper-coloured extras, and erases the ones you name. Extras left in would flicker in the video, because the layout does not have them.
+- **Take out what the painter invented** with [`scripts/strays.py`](scripts/strays.py). It learns the colour, size and shape of any tinted small thing (bullets, petals, beads, leaves) from the layout, numbers the extras in the painting, and erases the ones you name. Colourless things such as rain are beyond it. Extras left in would flicker in the video, because the layout does not have them.
 - **Describe only what is inside the frame.** A close portrait whose brief mentioned bare feet and trousers came back as a full-length shot.
 - Words like "a few faint freckles" are painted at full strength. Leave a small detail out, or expect a lot of it.
 - For long takes, paint the last frame over `[clay_fend.png, f0]` so palette and light match at both ends.
@@ -135,7 +135,7 @@ Two approved films set the minimum. New work must match or beat them.
 - **Breaking things:** `shatter()` in `scripts/shatter.py` turns any closed solid into pieces that fly on the scene clock, so a break can slow or freeze while the camera travels round it.
 - **Water:** drops and torn threads, never one smooth skin (section 4).
 - **Before rendering:** `find_camera_hits()` lists whatever passes too close to the lens.
-- **Quick first stills:** `scripts/stage_kit.py` (with `scripts/posed_figure.py` for the body) has people in fitted clothes, ground, rods, rubble and a camera. Build two key moments as single grey frames before animating anything.
+- **Quick first stills:** `scripts/stage_kit.py` (with `scripts/posed_figure.py` for the body) has people in fitted clothes, ground, rods, rubble and a camera. `dress(..., colours=...)` gives skin, hair and each garment its true colour. Build two key moments as single grey frames before animating anything.
 - **Start from** [`examples/kit_demo`](examples/kit_demo) (no people), [`examples/shatter`](examples/shatter) (a break) or [`examples/monsoon`](examples/monsoon) (a person). Copy the structure, never the subject.
 
 ### Keeping a subject the same

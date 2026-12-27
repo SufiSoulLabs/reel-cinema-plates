@@ -10,6 +10,8 @@ import sys
 from pathlib import Path
 
 MOMENT = os.environ.get("MOMENT", "strike")
+WEAR = {"Skin": (.55, .36, .25), "Hair": (.035, .03, .03), "Shirt": (.20, .27, .42), "Trousers": (.45, .45, .44), "Tunic": (.85, .82, .76)} if MOMENT == "strike" else {
+    "Skin": (.42, .26, .18), "Hair": (.55, .54, .52), "Shirt": (.32, .13, .24), "Trousers": (.10, .10, .11), "Tunic": (.50, .49, .47)}
 if MOMENT == "strike":
     os.environ["HERO_SEX"] = "male"
 else:
@@ -69,7 +71,7 @@ if MOMENT == "strike":
     village(1)
     village(1, -44)
     R, P, top = dress(F, {**base, "pel": A(0, 0, 1.42), "pit": 38, "roll": 14, "yaw": 20, "sp": -7, "tw": -12, "hp": -34, "hl": A(.72, .30, 1.95), "hr": A(-.62, .52, 1.42), "al": A(1, .1, .6), "ar": A(-1, .4, -.3),
-                       "fr": A(-.10, -.86, 1.62, 14, -72), "fl": A(.26, .42, 1.02, 6, 62), "kr": A(-.2, -.3, 1), "kl": A(.5, -1, .5), "cl": 8, "cr": 12})
+                       "fr": A(-.10, -.86, 1.62, 14, -72), "fl": A(.26, .42, 1.02, 6, 62), "kr": A(-.2, -.3, 1), "kl": A(.5, -1, .5), "cl": 8, "cr": 12}, colours=WEAR)
     go = A(0.0, -1, .26) / np.linalg.norm(A(0.0, -1, .26))                      # a thrust kick: foot square to the shin, sole flat on the ball
     ball(0.80 * P["foot_r"] + 0.20 * P["ball_r"] + go * 0.150, go, 0.50)
     S0, C0 = R["pelvis"], P["pelvis"]
@@ -86,7 +88,7 @@ else:
     village(1)
     hand = A(-.16, -.36, .86)
     R, P, top = dress(F, {**base, "pel": A(0, 0, .52 * 1.56), "pit": -16, "sp": -7, "hp": -16, "hy": 12, "hl": A(.05, -.36, 1.02), "hr": hand, "al": A(-.6, -.6, -.1), "ar": A(.6, -.6, -.1), "el": A(.8, .2, 0), "er": A(-.8, .2, 0),
-                       "fl": A(.11, -.02, .075, 14, 0), "fr": A(-.12, .06, .075, -16, 0), "cl": 62, "cr": 62})
+                       "fl": A(.11, -.02, .075, 14, 0), "fr": A(-.12, .06, .075, -16, 0), "cl": 62, "cr": 62}, colours=WEAR)
     tip = A(-.10, -.92, .10)
     top_ = hand + (hand - tip) * 0.55
     rod(top_, tip + (hand - tip) * 0.35, 0.013, "hero")

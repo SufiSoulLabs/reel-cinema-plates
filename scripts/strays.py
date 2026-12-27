@@ -1,10 +1,11 @@
-"""Take out small things the painter invented. The layout knows where every bullet, bolt or petal is; anything of that kind elsewhere goes.
+"""Take out small things the painter invented. The layout knows where every bullet, petal or bolt is; extras of that kind go.
 
-Give the kind a colour in the layout (`tag_clay_role(..., tint=)`), paint, then compare. It also numbers innocent things such as lantern
-glints, so look at the marked picture and name the ones to take out:
+Works for any small thing given its own colour in the layout with `tag_clay_role(..., tint=)`. Pass that same tint. Colour, size and shape
+are learned from the real ones in the layout, so nothing here knows about bullets. Clear or grey things (rain, dust) cannot be told apart
+this way. It also numbers innocent look-alikes such as lantern glints, so look at the marked picture and name the ones to take out:
 
-    python scripts/strays.py find layout.png painted.png marked.png
-    python scripts/strays.py erase layout.png painted.png out.png --take 1,2,5
+    python scripts/strays.py find layout.png painted.png marked.png --tint .72,.34,.16
+    python scripts/strays.py erase layout.png painted.png out.png --tint .72,.34,.16 --take 1,2,5
 """
 from __future__ import annotations
 
@@ -46,27 +47,36 @@ def _grow(mask: np.ndarray, px: int) -> np.ndarray:
     return np.asarray(Image.fromarray(mask.astype(np.uint8) * 255).filter(ImageFilter.MaxFilter(2 * px + 1))) > 127
 
 
-def _warm(a: np.ndarray, lift: float) -> np.ndarray:
-    """Copper, brass and orange: red over green over blue, by at least `lift`."""
-    r, g, b = a[..., 0], a[..., 1], a[..., 2]
-    return (r - b > lift) & (r > g * 1.12) & (g > b * 0.8)
+def _like(a: np.ndarray, tint: tuple[float, float, float], strength: float, same: float = 0.9) -> np.ndarray:
+    """Pixels whose colour leans the same way as `tint`, however bright or dark they are."""
+    t = np.asarray(tint, np.float32) ** (1 / 2.2)       # tints are scene colours; pictures are display colours
+    t = t - t.mean()
+    if np.linalg.norm(t) < 0.06:
+        raise ValueError(f"tint {tint} has no colour of its own; this only works for coloured things")
+    c = a - a.mean(-1, keepdims=True)
+    size = np.linalg.norm(c, axis=-1)
+    return (size > strength) & (c @ (t / np.linalg.norm(t)) > same * size)
 
 
-def find_strays(layout: Image.Image, painted: Image.Image, *, lift: float = 45, near: int = 7, ratio: float = 2.0) -> list[dict[str, Any]]:
-    """Long, thin, copper-coloured things in `painted` that `layout` does not have there."""
+def find_strays(layout: Image.Image, painted: Image.Image, tint: tuple[float, float, float], *, strength: float = 32, near: int = 7) -> list[dict[str, Any]]:
+    """Things in `painted` with the colour, size and shape of the tinted things in `layout`, where the layout has none."""
     a = np.asarray(layout.convert("RGB").resize(painted.size), np.float32)
     b = np.asarray(painted.convert("RGB"), np.float32)
     size = painted.width / 768
-    props = [x for x in _blobs(_warm(a, 25)) if 8 * size <= _shape(x)[0] <= 90 * size and len(x) < 1500 * size**2]
-    if not props:
+    real = [(x, *_shape(x)) for x in _blobs(_like(a, tint, 18))]
+    real = [r for r in real if 6 * size <= r[1] <= 110 * size]     # small things only: a coat of the same colour is not a prop
+    if not real:
         return []
-    known, longest = np.zeros(a.shape[:2], bool), max(_shape(x)[0] for x in props)
-    for x in props:
+    known = np.zeros(a.shape[:2], bool)
+    for x, _, _ in real:
         known[x[:, 0], x[:, 1]] = True
     known, out = _grow(known, round(near * size)), []
-    for x in _blobs(_warm(b, lift)):
+    lengths, slim = [r[1] for r in real], [r[1] / r[2] for r in real]
+    short, long = max(8 * size, 0.5 * float(np.median(lengths))), 2.2 * max(lengths)
+    round_, thin = 0.6 * float(np.median(slim)), 2.5 * max(slim)
+    for x in _blobs(_like(b, tint, strength)):
         ln, w = _shape(x)
-        if not 11 * size <= ln <= 2.2 * longest or ln < ratio * w or known[x[:, 0], x[:, 1]].mean() > 0.3:
+        if not (short <= ln <= long and round_ <= ln / w <= thin) or known[x[:, 0], x[:, 1]].mean() > 0.3:
             continue
         y0, x0 = x.min(0)
         y1, x1 = x.max(0)
@@ -120,9 +130,10 @@ def main(argv: list[str] | None = None) -> int:
     for f in ("layout", "painted", "out"):
         ap.add_argument(f, type=Path)
     ap.add_argument("--take", default="", help="numbers from the marked picture to erase, e.g. 1,2,5")
+    ap.add_argument("--tint", required=True, type=lambda v: tuple(float(c) for c in v.split(",")), help="the tint used in the layout: r,g,b from 0 to 1")
     a = ap.parse_args(argv)
     im = Image.open(a.painted)
-    found = find_strays(Image.open(a.layout), im)
+    found = find_strays(Image.open(a.layout), im, a.tint)
     if a.do == "find":
         mark(im, found).save(a.out)
         print(f"{len(found)} found:", [s["box"] for s in found])

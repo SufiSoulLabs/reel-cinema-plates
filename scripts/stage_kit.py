@@ -30,9 +30,9 @@ def mesh(name, v, f, role, sub=0, tint=None):
     return o
 
 
-def grid(name, fn, nu, nv, role, thick=0.0):
+def grid(name, fn, nu, nv, role, thick=0.0, tint=None):
     v = [fn(i / nu, j / nv) for j in range(nv + 1) for i in range(nu + 1)]
-    o = mesh(name, v, [[j * (nu + 1) + i, j * (nu + 1) + i + 1, (j + 1) * (nu + 1) + i + 1, (j + 1) * (nu + 1) + i] for j in range(nv) for i in range(nu)], role)
+    o = mesh(name, v, [[j * (nu + 1) + i, j * (nu + 1) + i + 1, (j + 1) * (nu + 1) + i + 1, (j + 1) * (nu + 1) + i] for j in range(nv) for i in range(nu)], role, tint=tint)
     if thick:
         o.modifiers.new("T", "SOLIDIFY").thickness = thick
     return o
@@ -62,9 +62,14 @@ def clod(p, r, rnd, role="mid"):     # a torn lump of earth
     tag(o, role)
 
 
-def dress(F, pose, tunic=0.0):
+WEAR = {"Skin": (.50, .29, .19), "Hair": (.035, .03, .03)}
+
+
+def dress(F, pose, tunic=0.0, colours=None):
     """Pose a body from `scripts/posed_figure.py` with fitted shirt and trousers; return its turns, joints and height.
     `tunic` adds a loose skirt from the waist down to that fraction of the body height (0.4 is mid-thigh).
+    `colours` gives each part its true colour, e.g. {"Shirt": (.7, .1, .05), "Trousers": ...}. Always set it: left the same grey,
+    garments get smeared into each other by the painter. Skin and hair have defaults; pass the real ones for your character.
     Signs that catch people out: `pit`, `sp` and `hp` above zero lean BACK (flying forward is about -65 with `hp` +45 to look
     ahead); a foot's fifth number above zero points the toes DOWN; the figure faces -y."""
     V, ti, top = F.V, F.keep["tights"], max(F.V[i][2] for f in F.keep["body"] for i in f)
@@ -86,7 +91,7 @@ def dress(F, pose, tunic=0.0):
             for c in range(4):
                 np.add.at(o, q[:, c], nn)
             w = w + off * o / np.maximum(1e-9, np.linalg.norm(o, axis=1, keepdims=True))
-        mesh(name, w, fs, role, sub=1)
+        mesh(name, w, fs, role, sub=1, tint={**WEAR, **(colours or {})}.get(name))
     return R, P, top
 
 

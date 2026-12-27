@@ -23,6 +23,7 @@ from scripts.stage_kit import dress, grid, mesh, shoot
 
 tag = stage.tag = RCP_BLENDER["tag_clay_role"]                          # noqa: F821
 rnd = random.Random(9)
+WEAR = {"Skin": (.33, .18, .11), "Hair": (.03, .025, .025), "Shirt": (.80, .74, .62), "Tunic": (.80, .74, .62), "Trousers": (.34, .45, .58)}
 A = lambda *v: np.array(v, float)
 base = dict(pit=0, yaw=0, roll=0, sp=0, tw=0, hp=0, el=A(.4, 1, 0), er=A(-.4, 1, 0), kl=A(.1, -1, 0), kr=A(-.1, -1, 0), al=A(.05, -.1, -1), ar=A(-.05, -.1, -1), cl=20, cr=20)
 
@@ -36,7 +37,7 @@ def drop(p, r, long=1.0, way=(0, 0, 1)):
 
 def scarf(at, along, side):     # her long cotton headscarf, pulled straight by the speed
     along, side = A(*along) / np.linalg.norm(along), A(*side)
-    grid("Scarf", lambda u, v: at + along * .40 * v + side * (u - .5) * (.07 + .04 * v) + side * .06 * math.sin(9 * v + 2 * u) * v, 8, 40, "hero", .005)
+    grid("Scarf", lambda u, v: at + along * .40 * v + side * (u - .5) * (.07 + .04 * v) + side * .06 * math.sin(9 * v + 2 * u) * v, 8, 40, "hero", .005, tint=(.55, .09, .08))
 
 
 if MOMENT == "launch":
@@ -65,7 +66,7 @@ if MOMENT == "launch":
              [[j * 24 + q, j * 24 + (q + 1) % 24, (j + 1) * 24 + (q + 1) % 24, (j + 1) * 24 + q] for j in range(6) for q in range(24)], "bg")
     grid("Hills", lambda u, v: (300 * (u - .5), 120 + 40 * v, max(0, 13 * v * (.6 + noise.noise(Vector((u * 9, v, 3)))))), 120, 14, "bg")
     R, P, top = dress(F, {**base, "pel": A(0, 0, 2.95), "pit": 9, "roll": 5, "sp": 2, "tw": 8, "hp": -14, "hy": 8, "hl": A(.44, .16, 2.72), "hr": A(-.34, -.34, 3.62), "al": A(.5, .1, -1), "ar": A(-.15, -.35, 1), "el": A(.8, .8, 0), "er": A(-.9, .2, 0),
-                          "fl": A(.09, .10, 2.10, 6, 52), "fr": A(-.12, -.06, 2.34, -8, 46), "kr": A(-.15, -1, .3), "cl": 16, "cr": 14}, tunic=.36)
+                          "fl": A(.09, .10, 2.10, 6, 52), "fr": A(-.12, -.06, 2.34, -8, 46), "kr": A(-.15, -1, .3), "cl": 16, "cr": 14}, tunic=.36, colours=WEAR)
     scarf(P["neck_01"] + A(0, .07, .02), (.10, .25, -1), (.9, .3, 0))
     shoot((1.5, -5.4, 2.05), (0, 0, 1.95), 25)
 else:
@@ -81,6 +82,6 @@ else:
         h = rnd.random()
         drop((rnd.gauss(.3 * h, .10 + .5 * h), 1.5 * h + rnd.gauss(0, .10 + .5 * h), 1.0 - 6 * h), rnd.uniform(.005, .02), rnd.uniform(1, 3))
     R, P, top = dress(F, {**base, "pel": A(0, .25, 1.75), "pit": -66, "roll": -8, "yaw": 8, "sp": 7, "tw": -4, "hp": 44, "hy": 6, "hl": A(.86, -.02, 1.98), "hr": A(-.80, .02, 1.72), "al": A(1, .1, .35), "ar": A(-1, .2, .2), "el": A(.6, 1, 0), "er": A(-.6, 1, 0),
-                          "fl": A(.11, 1.10, 1.50, 4, 66), "fr": A(-.10, .98, 1.36, -4, 72), "kr": A(-.1, -.3, -1), "kl": A(.1, -.3, -1), "cl": 12, "cr": 18}, tunic=.36)
+                          "fl": A(.11, 1.10, 1.50, 4, 66), "fr": A(-.10, .98, 1.36, -4, 72), "kr": A(-.1, -.3, -1), "kl": A(.1, -.3, -1), "cl": 12, "cr": 18}, tunic=.36, colours=WEAR)
     scarf(P["neck_01"] + A(0, .07, .04), (.25, 1, .12), (0, .3, .9))
     shoot((2.75, -2.15, 1.95), (0, .38, 1.52), 27)
