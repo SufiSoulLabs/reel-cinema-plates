@@ -42,6 +42,8 @@ LTX25_REPO = "Lightricks/LTX-2.5"
 LTX25_LAYOUT_LORA_REPO = "Lightricks/LTX-2.5-22b-IC-LoRA-Layout-To-Render"
 LTX25_LAYOUT_LORA_FILE = "ltx-2.5-22b-ic-lora-layout-to-render-1.0.safetensors"
 WANGP_REPO_URL = "https://github.com/deepbeepmeep/WanGP.git"
+# The last version proven on a T4 (24.01). 24.02 crashes there with cudaErrorStreamCaptureInvalidated. Move it only after a real render.
+WANGP_COMMIT = "339dd1d7e6927d17ec4f2ef5838bf043996b3b58"
 WANGP_TORCH_PINS = ("2.10.0", "torch==2.10.0", "torchvision==0.25.0", "torchaudio==2.10.0")
 WGPKERNELS_VERSION = "1.8.0"
 LIGHTX2V_VACE_REPO = "Kijai/WanVideo_comfy"
@@ -321,7 +323,10 @@ def ensure_wangp_env(wangp_dir: Path | str, *, python_exe: str | None = None) ->
     wangp_dir = Path(wangp_dir)
     if not (wangp_dir / "wgp.py").is_file():
         wangp_dir.parent.mkdir(parents=True, exist_ok=True)
-        subprocess.run(["git", "clone", "--depth", "1", WANGP_REPO_URL, str(wangp_dir)], check=True)
+        if not (wangp_dir / ".git").exists():
+            subprocess.run(["git", "clone", "--no-checkout", "--depth", "1", WANGP_REPO_URL, str(wangp_dir)], check=True)
+        subprocess.run(["git", "-C", str(wangp_dir), "fetch", "--depth", "1", "origin", WANGP_COMMIT], check=True)
+        subprocess.run(["git", "-C", str(wangp_dir), "checkout", "-q", WANGP_COMMIT], check=True)
     if python_exe:
         return str(python_exe)
     venv = wangp_dir.parent / "wangp-py311"

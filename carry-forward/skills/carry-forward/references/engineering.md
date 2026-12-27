@@ -3,6 +3,7 @@
 As of December 2026.
 
 ## Rented GPUs and Colab
+- **Pin every outside tool to a version you have seen work.** Taking the newest each time let an overnight update break a working setup.
 - Agree a budget. Set an automatic stop timer when a GPU starts. Stop it afterwards and **confirm** zero use (`Usage rate: 0.00/hr`, `Active assignments: 0`).
 - Do everything possible on the CPU first. Queue GPU jobs so it never sits idle.
 - Load big models once and feed them jobs from a watched folder. First load takes minutes and shows 0% GPU use while weights move into memory; that is not a hang.

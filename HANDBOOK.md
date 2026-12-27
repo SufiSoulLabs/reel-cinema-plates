@@ -154,6 +154,7 @@ Anything seen more than once (person, animal, object, vehicle, place) goes in th
 - Check the log after 5 minutes. On `Connection was lost`, run `restart-kernel` and start again.
 - On runs over 10 minutes, check status at least every 8 minutes and download the result at once.
 - Confirm every upload and download. A dropped connection can lose a hand-off without an error.
+- **WanGP is pinned** to a version proven on a T4 (`WANGP_COMMIT`). It updates almost daily, and one overnight update broke every painting. Move the pin only after a real render on the new version.
 - WanGP installs into its own Python 3.11 (`ensure_wangp_env()`); set `RCP_LTX25_PYTHON` only to manage it yourself. Blender needs Python 3.11 and `bpy==4.5.0`; pass `--fast-exit` on Linux.
 - **Always stop the GPU afterwards** and confirm `Usage rate: 0.00/hr` and `Active assignments: 0` (`colab --auth=adc usage`, or `modal container list`).
 
