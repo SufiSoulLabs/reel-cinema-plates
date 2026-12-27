@@ -38,14 +38,5 @@
   ],
   "prompt": "Turn this rough 3D blocking into a real film still, shot at night with a fast anamorphic lens. Keep the camera, framing, light and colours of image 1, and the exact place, pose, direction and size of everything in it. Deep blue dusk in heavy monsoon rain. Every paper lantern is lit from inside and glows warm amber. Low-key light: the timber shophouses with tiled roofs fall into deep shadow, amber light rims her hair, cheek and shoulder, cool blue dusk fills the rest. Close portrait after the rain has started again. She is unhurt and quiet, looking straight into the lens, brow smooth, lips closed, the very beginning of a smile. The thin pale streaks are fine falling rain. She is a real woman of about thirty with the presence of a dancer: oval face, high cheekbones, dark brown eyes, unpainted lips, medium-brown skin with pores, black hair in a small bun with a short wet fringe stuck to her forehead. She is soaked to the skin, water running down her face. Heavy saffron-orange cotton rain cape with a plain flat collar, drenched, dark and dripping, closed at the throat by one small bone toggle; under it a wet deep teal wrap dress. Her in crisp focus, the street softly blurred, rich blacks, amber and saffron against slate blue, fine film grain.",
   "seed": 7
- },
- {
-  "name": "close_pass_308",
-  "refs": [
-   "crop of frame_308 at 236,404,500,866",
-   "a close portrait of her"
-  ],
-  "prompt": "Image 1 is the film frame to keep. Image 2 shows the real face, skin and wet hair of the same woman. Repaint only the woman's head, neck, hair and skin in image 1 so she is clearly the real woman of image 2: the same features, freckles, pores and drenched black hair in separate uneven strands. Keep her head the same size, place and angle as in image 1. Her brow is relaxed, lips closed, eyes steady: calm and sure of herself, her skin clean and whole. Her saffron cape and teal dress are the same but soaked, clinging, with water running off them. Keep the framing, pose, arms, the stream of clear water, the copper bullets, the light and the background exactly as in image 1. Unretouched location photograph, fine film grain.",
-  "seed": 7
  }
 ]
