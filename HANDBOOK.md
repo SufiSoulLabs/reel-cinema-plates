@@ -54,6 +54,7 @@ Two approved films set the minimum. New work must match or beat them.
 
 ### What the owner has said lands, and what does not
 
+- **The bar:** the four scenes the owner asked for are scenes they love (Neo and the bullets, *Shaolin Soccer*, Superman's first flight, the long bullet in *Wanted*). The job is to do each one justice: keep the feeling that made it loved, and make the scene our own. A film is not done because it is finished; it is done when it earns its place beside the original.
 - **Lands:** someone doing the impossible under threat (slipping or stopping bullets), 360° moves, slow time, big scale. The feeling is chills, awe and visual delight.
 - **Does not:** objects alone with nothing at stake. Give a thing without people its own impossibility, scale or danger: a whale over a city, a car in mid-air.
 - **As aesthetic and cinematic as possible, always.** People are beautiful by default: expressive face, graceful line, flattering light.
@@ -80,7 +81,7 @@ Two approved films set the minimum. New work must match or beat them.
 
 9. **The stranger test, before any painting.** Crop each key thing in the grey frame. If a stranger could not name it, the painter will guess, and guess differently each time. The bullets, the water ring, the feet and the splash were all this one mistake. Do three things:
    - Run `RCP_BLENDER["check_props"]({"bullets": [...]}, frame)`: it flags anything too small, covered up or pointing at the lens.
-   - Give small things a marker colour, `tag_clay_role(obj, "hero", tint=(.72, .34, .16))`, and tell the painter what it is. **Use the thing's true colour:** draft colours often survive into the finished video ([research](references/ideas.md)).
+   - Give small things a marker colour, `tag_clay_role(obj, "hero", tint=(.72, .34, .16))`, and tell the painter what it is. **Use the thing's true colour:** draft colours often survive ([research](references/ideas.md)). Copper bullets marked copper came out right; clear rain marked pale blue came out as glowing blue beads. Mark water light grey.
    - Show a thing from the side where its shape reads, in clear air. Half-buried bullets seen from behind became screws and shell casings.
 10. **Anything thrown is made of bits, never a skin:** water, sand, sparks, dust, snow. A smooth closed water shape was painted as glass (a tube became a pipe, a splash sheet a glass crown). Use `stage_kit.spray()`: thousands of drops and torn threads, dense where they start and ragged where they end.
 11. **Cause and effect in one look.** An open palm facing a flock of stopped bullets needs no explaining; a ring of water did.

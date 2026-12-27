@@ -31,7 +31,7 @@ def drop(p, r, long=1.0, way=(0, 0, 1)):
     bpy.ops.mesh.primitive_uv_sphere_add(segments=10, ring_count=7, radius=r, location=p)
     o = bpy.context.object
     o.scale, o.rotation_euler = (1, 1, long), Vector(way).to_track_quat("Z", "Y").to_euler()
-    tag(o, "hero", (.62, .78, .92))
+    tag(o, "hero", (.86, .87, .88))
 
 
 def scarf(at, along, side):     # her long cotton headscarf, pulled straight by the speed
@@ -54,7 +54,7 @@ if MOMENT == "launch":
             r = 1.45 + .55 * h + .12 * n + rnd.gauss(0, .03 + .16 * u)
             yield ((r * math.cos(a), r * math.sin(a), h + .01), rnd.uniform(.004, .012) * (1.5 - u) * (2.2 if rnd.random() < .05 else 1),
                    (math.cos(a) * .7, math.sin(a) * .7, 1.3 - 1.4 * u), rnd.choice((1, 1, 1.4, 3, 6)) * (1.2 - .5 * u))
-    stage.spray("Splash", burst(), tint=(.62, .78, .92))
+    stage.spray("Splash", burst(), tint=(.86, .87, .88))
     for k in range(90):         # water dragged up beneath her feet
         h = rnd.random()
         drop((rnd.gauss(0, .05 + .10 * (1 - h)), rnd.gauss(0, .05 + .10 * (1 - h)), .1 + 1.75 * h), rnd.uniform(.006, .02), rnd.uniform(2, 6))

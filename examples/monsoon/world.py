@@ -30,7 +30,7 @@ def boxes(name, L):
     return bm_mesh(name, fn, False)
 def keyf(o, *p, f):
     for q in p: o.keyframe_insert(q, frame=f)
-COPPER, WATER = (.72, .34, .16), (.60, .76, .92)   # marker colours, so the painter need not guess
+COPPER, WATER = (.72, .34, .16), (.86, .86, .86)   # true colours. Pale blue drops were painted as glowing blue beads
 water = mat("Water", (.75, .95, 1), .0, Transmission_Weight=1., IOR=1.33)
 mats = dict(Skin=mat("Skin", (.36, .20, .13), .45), Hair=mat("Hair", (.02, .015, .02), .35), Bun=mat("Bun", (.02, .015, .02), .35), Wisps=mat("Wisps", (.02, .015, .02), .35), Shirt=mat("Shirt", (.02, .14, .16), .7), Trousers=mat("Trousers", (.02, .16, .18), .7), Skirt=mat("Skirt", (.02, .14, .16), .7), Cape=mat("Cape", (.95, .42, .03), .35, Coat_Weight=.5))
 for nm, d in FIG["mesh"].items():
