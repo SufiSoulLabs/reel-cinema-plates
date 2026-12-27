@@ -100,7 +100,8 @@ Two approved films set the minimum. New work must match or beat them.
 - Write 4–8 flowing present-tense sentences, most important first. The order is in playbook 2.2. The layout already directs motion, so spend words on material, light, air and sound.
 - Name what can be seen. Hollow words (`cinematic`, `masterpiece`, `8k`, `epic`, `stunning`, `beautiful lighting`) are rejected by `lint_antislop_prompts()`.
 - **Say what the eye sees, never what the crew does or what it resembles.** `crane`, `dolly` and `pan` draw the object; "black flags" gave real flags, "window light" a window, "hangs" wires. "A rope of water" gave real rope, "thinner than a pencil" gave pencils. The director warns about these. Rig names belong only in the `camera_motion` field.
-- Give each small thing its own silhouette in the clay: teardrop rain beside bullets was painted as bullets.
+- Give each small thing its own silhouette in the clay: teardrop and oval rain beside bullets was painted as extra bullets, twice. Near bullets, hanging drops are round and tiny.
+- **Describe what you want, never the fault you fear.** "Without stains or holes" put cracks and stains on the cape. Say "plain, freshly dyed one even colour".
 - With people in the shot, say "Live-action 35mm film footage".
 - For Wan 2.2: state what stays still, give a clear end state, and write `locked-off static frame` on static beats.
 - Pass `look="custom"` when the look frames already carry the grade.

@@ -122,15 +122,15 @@ for b, p0 in enumerate(STOP):   # the outer ones stop first, the last one stops 
 # --- rain: threads when time runs, hanging beads when it slows ---
 for b in range(760):
     a = rnd.uniform(0, 2 * math.pi); h = .45 + 4.4 * rnd.random() ** .8; z = rnd.uniform(0, 3.4); s = rnd.uniform(.004, .0085)
-    if min((Vector((h * math.cos(a), h * math.sin(a))) - c.xy).length for c in cams[::9]) < .35: continue
+    if min((Vector((h * math.cos(a), h * math.sin(a))) - c.xy).length for c in cams[::9]) < .7: continue   # a big oval drop near the lens is painted as a bullet
     o = add(f"Rain{b}", dm, "mid", tint=WATER); last = None
     for i in range(1, n + 1, 2):
-        zz = (z - 5.2 * scene(i)) % 3.4; v = ramp(i, [(1, 1), (64, .15), (200, .15), (225, .5), (270, 0), (318, 0), (332, 1)]); k = 1
+        zz = (z - 5.2 * scene(i)) % 3.4; v = ramp(i, [(1, 1), (64, 0), (318, 0), (332, 1)]); k = 1
         if last is not None and zz > last + .4: k = 0; keyf(o, "scale", f=i - 1) if o.scale.x == 0 else (setattr(o, "scale", (0, 0, 0)), keyf(o, "scale", f=i - 1))
         o.scale = (s * (1 - .72 * v) * k, s * (1 - .72 * v) * k, s * (1 + 4.5 * v) * k); o.location = (h * math.cos(a), h * math.sin(a), zz); keyf(o, "scale", "location", f=i); last = zz
 # --- spray: water flung off the hem of the spinning cape, leaving along the spin and falling like thrown water ---
 for b in range(300):
-    f0 = 168 + 72 * rnd.random() ** .7; lane = b % 7; a = math.radians(yaw(f0)) + lane * 2 * math.pi / 7 + rnd.gauss(0, .05); s = .0035 + .0075 * rnd.random() ** 3; o = add(f"Spray{b}", dm, "mid", tint=WATER)
+    f0 = 168 + 72 * rnd.random() ** .7; lane = b % 7; a = math.radians(yaw(f0)) + lane * 2 * math.pi / 7 + rnd.gauss(0, .05); s = .0035 + .0035 * rnd.random() ** 3; o = add(f"Spray{b}", dm, "mid", tint=WATER)
     p0 = Vector((.60 * math.cos(a), .60 * math.sin(a), rnd.gauss(.86, .05))); vel = Vector((-math.sin(a), math.cos(a), 0)) * rnd.uniform(1.3, 2.3) + Vector((math.cos(a), math.sin(a), 0)) * rnd.uniform(.3, 1.0) + Vector((0, 0, rnd.uniform(.6, 1.7)))
     for i in range(1, n + 1, 2):
         t = scene(i) - scene(f0); p = p0 + vel * max(0., t) - Vector((0, 0, 4.9 * max(0., t) ** 2)); on = t > 0 and p.z > .02 and near(p, i) > .35; w = vel - Vector((0, 0, 9.8 * max(0., t))); long = 1 + .5 * min(1.5, w.length / 2)
