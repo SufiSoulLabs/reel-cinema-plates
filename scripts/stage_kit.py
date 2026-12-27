@@ -11,6 +11,8 @@ import bpy
 import numpy as np
 from mathutils import Vector, noise
 
+from scripts import blocks
+
 
 def tag(obj, role, tint=None):     # replaced by the world script with blender_worker's own
     return obj
@@ -120,3 +122,19 @@ def shoot(at, to, lens):
     bpy.context.scene.collection.objects.link(cam)
     bpy.context.scene.camera, cam.location, cam.data.lens = cam, at, lens
     cam.rotation_euler = (Vector(to) - Vector(at)).to_track_quat("-Z", "Y").to_euler()
+
+
+
+def capsule(a, b, ra, rb, tint, role="hero", sides=20):
+    """A smooth rounded limb, or with a and b close together a ball."""
+    return mesh("Block", *blocks.capsule(a, b, ra, rb, sides), role, tint=tint)
+
+
+def block_person(F, pose, colours, turn=None, **shape):
+    """The default person for a picture that will be painted: plain blocks with real hands (see `scripts/blocks.py` for why and `shape`).
+    `turn` is an extra 3x3 world turn; colours as for `dress`. Returns turns and joints."""
+    R, P = pose if isinstance(pose, tuple) else F.pose(pose)
+    turn = np.eye(3) if turn is None else np.asarray(turn, float)
+    for name, (v, f) in blocks.person(F, (R, P), **shape).items():
+        mesh(name, v @ turn.T, f, "hero", tint={**WEAR, **colours}.get(name))
+    return R, P

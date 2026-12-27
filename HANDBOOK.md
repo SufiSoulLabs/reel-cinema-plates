@@ -71,7 +71,7 @@ Two approved films set the minimum. New work must match or beat them.
 ## 4. The 3D layout: what the AI will copy
 
 1. **The AI paints exactly the shape you give it.** Four bars become a floating cage; real seats and straps become a train. Every object needs an unmistakable real silhouette.
-2. **No people built from spheres and cones.** Use a real CC0 sculpted mesh (playbook 3.6).
+2. **People are plain blocks with real hands and bare feet** ([`scripts/blocks.py`](scripts/blocks.py)), painted into a real still before any video. The same *Monsoon* shot was painted from both: our detailed figure came back as a stiff mannequin with its modelling faults copied, the blocks as a living woman in real wet cloth. A mitten hand was painted as a thumbs-up, so hands and feet stay real. The brief must say the shapes only mark where things are, and name what each stands for. Never give LTX a block person without a painted first picture: that made a puppet (v8.4).
 3. **Clay is opaque.** Leave windows as open frames, and hide broken pieces until the exact impact frame.
 4. **One continuous world.** An unbroken journey is one scene, taken in a single pass or in overlapping slices, never separate sets glued together.
 5. **Pace the layout like the finished film.** The render keeps its speed and timing.

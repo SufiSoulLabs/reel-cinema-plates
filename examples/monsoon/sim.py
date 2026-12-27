@@ -1,4 +1,4 @@
-import numpy as np,math,json,sys,time; from pathlib import Path; sys.path.insert(0,str(Path(__file__).resolve().parents[2])); import scripts.posed_figure as F
+import numpy as np,math,json,sys,time; from pathlib import Path; sys.path.insert(0,str(Path(__file__).resolve().parents[2])); import scripts.posed_figure as F; from scripts import blocks
 from clock import *
 t0=time.time(); A=lambda *a:np.array(a,float)
 stand=dict(pel=A(.035,0,.895),pit=2,yaw=0,roll=4,sp=1,tw=5,hp=-9,hy=-10,hl=A(.30,-.03,.90),hr=A(-.25,-.10,.90),el=A(.4,1,0),er=A(-.4,1,0),fl=A(.07,.02,.075,10,0),fr=A(-.13,-.13,.075,-24,0),kl=A(.1,-1,0),kr=A(-.25,-1,0),al=A(.10,-.15,-1),ar=A(-.05,-.25,-1),cl=16,cr=18,nl=A(0,0,0),sl=5,sr=5)
@@ -17,18 +17,7 @@ def pose_at(f):
         if f<=b: u=sm((f-a)/(b-a)); return {x:p[x]*(1-u)+q[x]*u for x in p}
     return KEY[-1][1]
 def Z(f): return F.rot((0,0,1),yaw(f))
-def mesh(fs): i=sorted({i for f in fs for i in f}); m={x:j for j,x in enumerate(i)}; return np.array(i),[[m[x] for x in f] for f in fs]
-V=F.V; ti=F.keep['tights']; top_=max(V[i][2] for f in F.keep['body'] for i in f)
-eye=F.EYE; bv=np.array(sorted({i for f in F.body for i in f})); brow=V[bv][(V[bv][:,2]>eye[2]+.03)][:,1].min()
-M={'Skin':mesh(F.keep['body']),'Hair':mesh([f for f in F.keep['hair'] if min(V[i][2] for i in f)>top_-.12]),
-   'Shirt':mesh([f for f in ti if min(V[i][2] for i in f)>.95 and max(abs(V[i][0]) for i in f)<.40]),'Trousers':mesh([f for f in ti if max(V[i][2] for i in f)<1.03 and min(V[i][2] for i in f)>.13 and max(abs(V[i][0]) for i in f)<.31]),'Skirt':mesh([f for f in F.keep['skirt'] if min(V[i][2] for i in f)>.36])}
-OFF={'Skin':0,'Hair':.004,'Skirt':1,'Shirt':.007,'Trousers':.012}
-q_=V[M['Skirt'][0]]; dn=np.clip((1.0-q_[:,2])/.6,0,1)
-LIFTED={'Skirt':(.012+.020*dn+.017*dn*np.sin(9*np.arctan2(q_[:,1],q_[:,0])))[:,None]}   # skirt falls in soft folds
-def normals(v,fs):
-    q=np.array([f[:4] if len(f)>3 else f+[f[-1]] for f in fs]); nn=np.cross(v[q[:,2]]-v[q[:,0]],v[q[:,3]]-v[q[:,1]]); o=np.zeros_like(v)
-    for c in range(4): np.add.at(o,q[:,c],nn)
-    return o/np.maximum(1e-9,np.linalg.norm(o,axis=1,keepdims=True))
+SHAPE=dict(skirt=.45,bun=True,build=.9)     # her body as plain blocks with real hands
 # rain cape to the knee: a near-full circle of cloth hung from the neck, open in front
 C,Rw,L=76,25,.92; th=np.radians(np.linspace(-82,262,C)); nk=F.H['neck_01']
 def ringpts(r): return np.stack([(.098+r)*np.cos(th),.012+(.088+r)*np.sin(th),np.zeros(C)],1)
@@ -55,29 +44,17 @@ def rig_at(f):
     return top,caps,(q['neck_01'],z@S@A(0,0,1))
 top,caps,up=rig_at(1)
 for i in range(420): X,Xo=step(X,Xo,top,caps,1/150,i/150,up)
-out={m:[] for m in M}; cape=[]; bun=[]; wisp=[]; info=[]; tS=0; last=1/150
-import itertools
-u,v=np.meshgrid(np.linspace(0,2*np.pi,16,endpoint=False),np.linspace(.15,np.pi-.15,9)); ball=np.stack([np.sin(v)*np.cos(u),np.sin(v)*np.sin(u),np.cos(v)],-1).reshape(-1,3)
-bf=[[r*16+c,(r+1)*16+c,(r+1)*16+(c+1)%16,r*16+(c+1)%16] for r in range(8) for c in range(16)]+[list(range(16)),list(range(128,144))[::-1]]
-def lock(pts,r):   # one loose wet strand
-    p=np.array(pts,float); k=np.linspace(0,len(p)-1,14); c=np.stack([np.interp(k,range(len(p)),p[:,j]) for j in range(3)],1); e=r*np.linspace(1,.25,14)[:,None]
-    return np.concatenate([c+e*[math.cos(q),math.sin(q),0] for q in (0,2.1,4.2)])
-WISP=np.concatenate([lock([(s*.050,brow+.022,eye[2]+.058),(s*.066,brow+.024,eye[2]+.025),(s*(.071+j*.003),brow+.034+j*.010,eye[2]-.02),(s*(.066+j*.002),brow+.032+j*.012,eye[2]-.055-j*.018)],.0017) for s,j in ((1,0),(1,1),(-1,0))])
-wf=[[o*42+a*14+c,o*42+a*14+c+1,o*42+((a+1)%3)*14+c+1,o*42+((a+1)%3)*14+c] for o in range(3) for a in range(3) for c in range(13)]
+out={'Cape':[]}; faces={}; info=[]; tS=0; last=1/150
 for i in range(N):
     f=1+i
     if i:
         dT=scene(f)-scene(f-1); ns=max(2,math.ceil(dT*220)); dt=dT/ns
         for j in range(ns): top,caps,up=rig_at(f-1+(j+1)/ns); Xo=X-(X-Xo)*(dt/last); X,Xo=step(X,Xo,top,caps,dt,tS,up); last=dt; tS+=dt
-    p=pose_at(f); z=Z(f)
-    for m,(idx,fs) in M.items():
-        w,R,Q=F.skin(p,idx)
-        if OFF[m]: w=w+normals(w,fs)*LIFTED.get(m,OFF[m])
-        out[m].append(w@z.T)
-    bun.append(((ball*[.05,.045,.05]+[0,.085,top_-.05]-F.H['head'])@R['head'].T+Q['head'])@z.T); cape.append(X.reshape(-1,3).copy()); wisp.append(((WISP-F.H['head'])@R['head'].T+Q['head'])@z.T)
-    info.append(float(out['Skin'][-1][:,2].max()))
-out.update(Cape=cape,Bun=bun,Wisps=wisp); fc={m:M[m][1] for m in M}
-fc['Cape']=[[r*C+c,r*C+c+1,(r+1)*C+c+1,(r+1)*C+c] for r in range(Rw-1) for c in range(C-1)]; fc['Bun']=bf; fc['Wisps']=wf
+    z=Z(f)
+    for m,(v,fc) in blocks.person(F,pose_at(f),**SHAPE).items():
+        m={'Tunic':'Skirt'}.get(m,m); out.setdefault(m,[]).append(v@z.T); faces[m]=fc
+    out['Cape'].append(X.reshape(-1,3).copy()); info.append(float(out['Hair'][-1][:,2].max()))
+faces['Cape']=[[r*C+c,r*C+c+1,(r+1)*C+c+1,(r+1)*C+c] for r in range(Rw-1) for c in range(C-1)]
 for m in out: F.pc2(m+'.pc2',out[m])
-json.dump(dict(mesh={m:dict(v=np.asarray(out[m][0]).tolist(),f=fc[m]) for m in out},top=info),open('fig.json','w'))
-print('OK',round(time.time()-t0),'s; top',[round(info[i],2) for i in range(0,361,24)],'cape',np.array(cape).min((0,1)).round(2),np.array(cape).max((0,1)).round(2),'finite',np.isfinite(np.array(cape)).all())
+json.dump(dict(mesh={m:dict(v=np.asarray(out[m][0]).tolist(),f=faces[m]) for m in out},top=info),open('fig.json','w'))
+print('OK',round(time.time()-t0),'s; top',[round(info[i],2) for i in range(0,361,24)],'finite',np.isfinite(np.array(out['Cape'])).all())

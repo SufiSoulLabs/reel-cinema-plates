@@ -27,7 +27,7 @@ from mathutils import Vector, noise
 import scripts.posed_figure as F
 from scripts.mocap import Clip, look, mix
 import scripts.stage_kit as stage
-from scripts.stage_kit import box, clod, dress, grid, mesh, rod, shoot
+from scripts.stage_kit import block_person, box, clod, dress, grid, mesh, rod, shoot
 
 tag = stage.tag = RCP_BLENDER["tag_clay_role"]                          # noqa: F821
 rnd = random.Random(5)
@@ -85,7 +85,7 @@ if MOMENT == "strike":
     go = air[1]["foot_" + s] - air[1]["calf_" + s]
     go = go / np.linalg.norm(go)                       # lands along the shin
     at = air[1]["foot_" + s] + go * 0.135
-    R, P, top = dress(F, look(F, air, at), colours=WEAR)
+    R, P = block_person(F, look(F, air, at), WEAR)
     ball(at, go, 0.50)
     S0, C0 = R["pelvis"], P["pelvis"]
     def apron(u, v):            # a long cook's apron streaming back between the legs

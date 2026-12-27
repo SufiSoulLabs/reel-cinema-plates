@@ -19,6 +19,7 @@ Grey 3D layout in Blender → painted look frames → video model follows the la
 - Prompts name what is there, never the feared fault: "without stains" painted stains. Models draw the unwanted thing in 8 to 19% of cases. Enforce it with a test.
 - Give every main thing in the grey model its true colour: garments, skin, hair, props. What stays grey, the painter guesses. When a fault survives two prompt rewrites, stop rewriting and look at the model.
 - Describe only what is inside the frame: mention feet in a portrait and the shot pulls back to show them.
+- **Block people, let the AI draw them.** Plain rounded shapes in true colours, real hands and feet, and words saying what each shape stands for. A detailed 3D person is painted as the mannequin it is. The owner saw this before we did: when results stay stiff, question the method, not the wording.
 - People move like people only when a person moved: use recorded clips (ACCAD, CMU) on your figure, join two for the impossible, turn the head to the target. `mocap.py` does all three.
 - Measure each painted key picture against its 3D frame before video (`layout_fit.py`). A beautiful picture of the wrong pose makes the film jump.
 - When a guide video drives motion, the prompt describes materials, light and sound only.
