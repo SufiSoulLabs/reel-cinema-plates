@@ -10,6 +10,7 @@ a piece, so an alarm means LOOK, not reject. It cannot see an extra limb lying i
 from __future__ import annotations
 
 import sys
+from pathlib import Path
 from typing import Any
 
 import numpy as np
@@ -66,9 +67,12 @@ def main(argv: list[str] | None = None) -> int:
         print(__doc__)
         return 2
     from rembg import new_session
+
+    sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+    from scripts.layout_fit import crop_to
     truth, s, found = Image.open(a[0]).convert("L"), new_session("u2net_human_seg"), []
     for name in a[1:]:
-        found.append((name, check(truth, outline(Image.open(name), s).resize(truth.size))))
+        found.append((name, check(truth, crop_to(outline(Image.open(name), s), *truth.size).convert("L"))))
     good = lambda r: not r["rows"] and not r["columns"] and r["moved"] <= MOVED
     for name, r in sorted(found, key=lambda f: (not good(f[1]), len(f[1]["rows"]) + len(f[1]["columns"]), f[1]["moved"])):
         print("ok  " if good(r) else "LOOK", name, r)

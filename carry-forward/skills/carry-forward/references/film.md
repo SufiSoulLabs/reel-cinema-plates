@@ -61,3 +61,6 @@ Grey 3D layout in Blender → painted look frames → video model follows the la
 - Numbers miss bad hands, soft edges and dull ideas. Always look at the fastest frames at full size.
 - A steady soft background is a look; a sudden loss of detail is a fault. Compare a film with itself.
 - AI clips often carry no colour label. Convert them to bt709; labelling alone shifts strong colours visibly.
+- **Compare every painting with the 3D by program** (outline against outline: extra pieces, moved person). It found a three-legged picture people had passed, and a picture 5% off its place that made her legs slide in the film.
+- **Faults in the film come from the pictures given to it.** Same place, same pose, exactly the video's shape, or the video repairs the difference on screen.
+- **Free models for drafts, the best paid one for the final,** when the budget allows; the 3D scene serves both.

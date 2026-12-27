@@ -2,6 +2,8 @@
 
 > One list, so nothing is studied twice. **Nothing under "To test" is proven here.** Move an idea into the [`HANDBOOK.md`](../HANDBOOK.md) only after it wins a side-by-side test, and move a failure into [`history.md`](history.md). No text or code was copied from these sources.
 
+The full survey of free tools, December 2026, with licence traps and a test order: [`free_film_tools.md`](free_film_tools.md).
+
 ## 1. To test, biggest gap first
 
 | Gap or idea | Next step | Source |

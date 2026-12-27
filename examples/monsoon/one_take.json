@@ -1,0 +1,14 @@
+{
+ "name": "one take",
+ "prompt": "A finished live-action film shot with the materials, light and palette of the first picture, one unbroken camera move around her. Dusk in a flooded old market street under heavy grey cloud, warm paper lanterns glowing on black water. A woman of about thirty in a soaked saffron-orange cotton rain cape over a deep teal dress with elbow sleeves and slim teal trousers, barefoot, wet black hair in a small bun. In very slow motion she bends low under small solid copper bullets, rises and turns, the heavy wet cape swinging wide and throwing clear drops from its hem, then lifts one open palm, and a flock of small copper bullets comes to rest in the empty air before it. She lowers her hand, the bullets drop straight down, and the camera closes on her calm face, brow smooth, lips closed, water running down it. Raindrops are clear and colourless. Real water, real wet cotton, natural skin with pores, live-action 35mm film footage. The sound is dense rain that slows into a deep, soft hush, one soft low note as the bullets stop, then full heavy rain.",
+ "layout": "film/plain_film.mp4",
+ "first": "opening, frame 4",
+ "pins": {
+  "120": "stills/under_the_bullets.jpg",
+  "304": "stills/stopping_the_bullets.jpg"
+ },
+ "end": "stills/her_portrait.jpg",
+ "frames": 353,
+ "seed": 42,
+ "size": "576x1024"
+}

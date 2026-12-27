@@ -11,3 +11,4 @@ outputs/
 !references/taste_anchors/*.jpg
 !references/floor_*.jpg
 !examples/*/stills/*.jpg
+!examples/*/film/*

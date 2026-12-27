@@ -77,6 +77,7 @@ def rank(briefs: list[dict[str, Any]], base: Path, out_dir: Path) -> dict[str, s
         subprocess.run([sys.executable, "-m", "pip", "install", "-q", "rembg", "onnxruntime"], check=True)
     from PIL import Image
     from rembg import new_session
+    from scripts.layout_fit import crop_to
     from scripts.limb_check import check, outline
     session, groups = new_session("u2net_human_seg"), {}
     for b in (b for b in briefs if b.get("mask")):
@@ -84,7 +85,7 @@ def rank(briefs: list[dict[str, Any]], base: Path, out_dir: Path) -> dict[str, s
         if made:
             truth = Image.open(b["mask"] if Path(b["mask"]).is_absolute() else base / b["mask"]).convert("L")
             try:
-                found = check(truth, outline(Image.open(made[-1]), session).resize(truth.size))
+                found = check(truth, crop_to(outline(Image.open(made[-1]), session), *truth.size).convert("L"))
             except ValueError as e:
                 print("CHECK", b["name"], e, flush=True)
                 found = {"rows": [], "columns": [], "moved": 9.0}
