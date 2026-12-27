@@ -37,7 +37,9 @@ This page is the short version.
 - Everything average looks like a shop dummy: give a character one or two honest oddities and write them down.
 - **Sizes may be bent for style, joints may not. The more real the skin, the closer to real sizes.**
 
-The ranges are in [`numbers.json`](numbers.json).
+The ranges are in [`numbers.json`](numbers.json), written by `measure.py`: never edit them by hand.
+
+![](proportions.png)
 
 ## How far joints go (degrees, women; men a few less)
 
@@ -87,9 +89,15 @@ Never "the anatomy looks good". Write down what was seen.
 
 A wrong count: make it again. One bad hand: repaint it large with some arm around it. Wrong sizes: fix the 3D body, words will not hold.
 
+## How far to trust `check.py`
+
+- Four or more marks "RARE" out of 14: redraw. One to three may simply be somebody. (Of the survey's own people, 95 in 100 collect at most three; strangers will do a little worse. An invented bad body got ten.)
+- Points are marked by eye, by a person or an agent looking at the picture, and that decides everything. Not yet tried on photographs or on a real AI sketch.
+- `body-man.png`, `body-woman.png` and `hand.png` are plain true bodies to draw from or to give a picture model.
+
 ## What is weak
 
-Children: only heads high at two ages. Very thin, very heavy and old people are missing (the survey is of fit soldiers, 17 to 58). No free numbers for hip turning, chest turning, toes. Faces: three groups measured, small ones. *Monsoon* is the first film made with these pages: write here what they caught and what they missed.
+Children: only heads high at two ages. Nothing on hair, teeth, skin colour, bodies with a disability or pregnancy. Origin changes proportions; the survey mixes all. Very thin, very heavy and old people are missing (the survey is of fit soldiers, 17 to 58). No free numbers for hip turning, chest turning, toes. Faces: three groups measured, small ones. *Monsoon* is the first film made with these pages: write here what they caught and what they missed.
 
 ## Sources and terms
 
