@@ -6,7 +6,7 @@ As of December 2026.
 - Agree a budget. Set an automatic stop timer when a GPU starts. Stop it afterwards and **confirm** zero use (`Usage rate: 0.00/hr`, `Active assignments: 0`).
 - Do everything possible on the CPU first. Queue GPU jobs so it never sits idle.
 - Load big models once and feed them jobs from a watched folder. First load takes minutes and shows 0% GPU use while weights move into memory; that is not a hang.
-- The Colab command line needs a one-time Google sign-in by the owner. In a network-restricted cloud session each new machine address may also need allowing.
+- The Colab command line needs a one-time Google sign-in by the owner. In a network-restricted cloud session each new machine address needs allowing (the first upload fails with 403), so do all the GPU work on one machine; A100 and L4 are often refused and a T4 is the realistic plan.
 - Upload straight into `/content/`. Confirm every upload and download, and fetch results as soon as they finish.
 - Keep a tool with difficult dependencies in its own Python environment. WanGP and Blender 4.5 (`bpy`) both use Python 3.11.
 

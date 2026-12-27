@@ -149,6 +149,8 @@ Anything seen more than once (person, animal, object, vehicle, place) goes in th
 
 - Upload straight to `/content/`; missing subfolders give HTTP 500.
 - On HTTP 503 (no capacity), try another GPU: A100, then L4, then T4 `--high-mem`.
+- **One machine for everything.** The account gets one GPU at a time and big ones are often refused, so keep the machine you get: paint the stills and render the video in the same session.
+- **Every new machine has a new web address.** In a cloud session with limited network, the first upload fails with `403 ... no rule`. Ask the owner to allow that exact address and drop the old one.
 - Check the log after 5 minutes. On `Connection was lost`, run `restart-kernel` and start again.
 - On runs over 10 minutes, check status at least every 8 minutes and download the result at once.
 - Confirm every upload and download. A dropped connection can lose a hand-off without an error.
