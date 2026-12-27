@@ -31,12 +31,14 @@ def boxes(name, L):
 def keyf(o, *p, f):
     for q in p: o.keyframe_insert(q, frame=f)
 COPPER, WATER = (.72, .34, .16), (.86, .86, .86)   # true colours. Pale blue drops were painted as glowing blue beads
+TEAL, BLACK = (.05, .20, .22), (.035, .03, .03)
+WEAR = dict(Skin=(.50, .29, .19), Hair=BLACK, Bun=BLACK, Wisps=BLACK, Shirt=TEAL, Skirt=TEAL, Trousers=(.03, .13, .15), Cape=(.80, .33, .04))   # left grey, the painter cannot tell cape from dress and smears one over the other
 water = mat("Water", (.75, .95, 1), .0, Transmission_Weight=1., IOR=1.33)
 mats = dict(Skin=mat("Skin", (.36, .20, .13), .45), Hair=mat("Hair", (.02, .015, .02), .35), Bun=mat("Bun", (.02, .015, .02), .35), Wisps=mat("Wisps", (.02, .015, .02), .35), Shirt=mat("Shirt", (.02, .14, .16), .7), Trousers=mat("Trousers", (.02, .16, .18), .7), Skirt=mat("Skirt", (.02, .14, .16), .7), Cape=mat("Cape", (.95, .42, .03), .35, Coat_Weight=.5))
 for nm, d in FIG["mesh"].items():
     me = bpy.data.meshes.new(nm); me.from_pydata([tuple(v) for v in d["v"]], [], d["f"]); me.update()
     for p in me.polygons: p.use_smooth = True
-    o = add(nm, me, "hero", mats[nm]); c = o.modifiers.new("Cache", "MESH_CACHE"); c.cache_format = "PC2"; c.filepath = HERE + nm + ".pc2"; c.frame_start = 1
+    o = add(nm, me, "hero", mats[nm], tint=WEAR.get(nm)); c = o.modifiers.new("Cache", "MESH_CACHE"); c.cache_format = "PC2"; c.filepath = HERE + nm + ".pc2"; c.frame_start = 1
     if nm == "Cape": s = o.modifiers.new("Thick", "SOLIDIFY"); s.thickness = .008; s.offset = 0
     s = o.modifiers.new("Sub", "SUBSURF"); s.levels = s.render_levels = 1
 
