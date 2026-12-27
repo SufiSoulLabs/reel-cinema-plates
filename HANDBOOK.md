@@ -194,7 +194,7 @@ The owner chose four films, in this order. Each folder's README holds its story 
 
 | Film | The scene it honours | State | Next |
 | :--- | :--- | :--- | :--- |
-| **1. *Monsoon*** ([folder](examples/monsoon)), 15 s | Neo stopping the bullets | Grey film finished. Owner approved the framing of the bullet moment (`stills/palm_and_bullets.jpg`). Its five key pictures are being repainted without its three faults: blue drops, stained cape, stray bullets | Show all five; close pass on the face; then four video beats, each from one key picture to the next (`film_briefs.json`); sound, checks, owner |
+| **1. *Monsoon*** ([folder](examples/monsoon)), 15 s | Neo stopping the bullets | Lit block film and five key pictures done with the new painter (`stills/all_five.jpg`); hands counted enlarged | Owner's word on the five; then three video beats, each from one key picture to the next (`film_briefs.json`); sound, checks, owner |
 | **2. *Iron Kick*** ([folder](examples/iron_kick)) | *Shaolin Soccer*: impossible kung fu, awe, then a laugh | Both key pictures work | Animate the leap, the frozen strike with a circling camera, and the broom. Try a real recorded kick (ACCAD, [ideas](references/ideas.md)) |
 | **3. *First Flight*** ([folder](examples/first_flight)) | Superman's first flight. No cape, no emblem | Both key pictures work: real water, flight reads as flight | Close pass on the face, then animate |
 | **4. *One Mile*** ([folder](examples/one_mile)) | The long bullet in *Wanted*: a mile through many things, slow motion, a 360 | Planned | Agree the ending with the owner, then build |
