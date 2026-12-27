@@ -39,7 +39,7 @@ Blender directs the camera and physics in grey clay → look frames set the styl
 | `scripts/cinema_optics.py` | Palettes, look presets, anchor comparison. |
 | **Check** | |
 | `scripts/body_check.py` | Before painting: sizes, joints, balance, overlaps, sliding feet. |
-| `scripts/layout_fit.py`, `scripts/hand_check.py`, `scripts/strays.py` | After painting: does it match the 3D, are the hands right, what was invented. |
+| `scripts/limb_check.py`, `scripts/layout_fit.py`, `scripts/hand_check.py`, `scripts/strays.py` | After painting: does it match the 3D, are the hands right, what was invented. |
 | `scripts/tempo_gate.py` | Motion, freezes, cadence and sound on any MP4. |
 | `scripts/picture_check.py` | Sudden smearing, flicker and colour drift on any MP4. |
 

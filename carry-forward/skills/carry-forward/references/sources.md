@@ -17,8 +17,17 @@ As of December 2026. **Check here before searching.** Search again only for some
 ## Good, not tested here yet
 | What | For | Note |
 | :--- | :--- | :--- |
-| [RefControl depth](https://huggingface.co/thedeoxen/refcontrol-FLUX.2-klein-4B-reference-depth-lora) | Makes FLUX.2 klein follow a depth picture, against extra limbs | Apache-2.0. First try failed only because WanGP did not find the file |
+| [RefControl depth](https://huggingface.co/thedeoxen/refcontrol-FLUX.2-klein-4B-reference-depth-lora) | Makes FLUX.2 klein follow a depth picture, against extra limbs | Apache-2.0. Untested. Needs the undistilled model at about 50 steps, depth as the first picture, trigger word `refcontrol` |
 | [Z-Image-Turbo depth](https://huggingface.co/alibaba-pai/Z-Image-Turbo-Fun-Controlnet-Union-2.1) | A painter that follows depth | Apache-2.0, inside WanGP |
+| [RefControl pose](https://huggingface.co/xocialize/refcontrol-FLUX.2-klein-4B-pose-lora) | The same painter follows a skeleton; says "two legs, here" where a cape hides them from a depth map | Apache-2.0, shown at 4 steps. Untested |
+| [MOSS-Image controls](https://huggingface.co/thedeoxen/MOSS-Image-pose-control-lora) | Another painter with pose, depth and normal control | Apache-2.0. In reserve; the look must come from words |
+| [bullet-time-comfyui](https://github.com/apsolut/bullet-time-comfyui) | Eight painted views of one frozen instant, one pinned every 24 frames, LTX-2.5 between them | MIT. Invented backs are its weak spot; a 3D scene supplies the true back |
+| [Sapiens2](https://github.com/facebookresearch/sapiens2) | Colours every body part, left and right apart, to compare with the 3D | Open weights, own licence bans surveillance and "biometric processing". Untested |
+| [PixRenderer](https://huggingface.co/Enderfga/PixRenderer) | Grey 3D film to finished film, any length | Apache-2.0, but part of its training data had restricted terms. Landscape only, 24 GB, days old. Watch |
+| [Poly Haven](https://polyhaven.com) | Japanese wood, roof tiles, cobbles, lanterns, night lighting | CC0, no login |
+| [MakeHuman asset packs](https://static.makehumancommunity.org/assets/assetpacks.html) | Skins, hair, dresses for the MPFB body | Listed as CC0, check each. Site was closing in October 2026: keep copies |
+| MiniMax-H3 and all built on it (SolarRenderer, Viggle Remake, H3 orbit LoRA) | Best limb scores among 3D-to-film models | **Rejected:** licence excludes the US, EU, UK and South Korea |
+| "Anything2Real" klein files | Render to photo | **Rejected for klein 4B:** built for the non-commercial 9B |
 | [Anything2Real](https://huggingface.co/lrzjason/Anything2Real) | Helps Qwen-Image-Edit make people look real | Untested |
 | [Kimodo SOMA](https://github.com/nv-tlabs/kimodo) | Human movement from words, pinned to key poses, hands, feet and a path | Commercial use allowed (NVIDIA Open Model License); the SMPL-X version is research only. BVH out, under 3 GB with the text part on the processor |
 | [MOSS Image Edit](https://github.com/OpenMOSS/MOSS-Image) | Another painter for layouts, untested | Apache-2.0, inside WanGP. (klein 9B is non-commercial) |

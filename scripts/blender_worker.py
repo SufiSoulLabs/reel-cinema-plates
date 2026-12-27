@@ -340,9 +340,10 @@ def _make_rcp_blender_helpers(bpy_mod: Any, *, work_dir: Path | None = None) -> 
                 pass
 
     def mark_ttm_mask(objs: list[Any], index: int = 1) -> None:
+        """These objects are the white shape in a `ttm_guide` mask, whatever colour or clay role they also have. Everything else is black."""
         for obj in objs:
             if obj is not None:
-                obj.pass_index = int(index)
+                obj["rcp_mask"] = int(index)
 
     def _drift_linearly(anim_owner: Any) -> None:
         """Constant-speed ambient motion that never eases to a stop or freezes past its last key."""
@@ -2067,6 +2068,9 @@ def _render_blender_chunk_impl(
                 lo_sun.rotation_euler = (0.85, 0.2, 0.7)
         elif mode == "ttm_guide":
             # Single-pass dual export: RGB guide (Composite) + binary Object-Index=1 motion mask (OutputFile)
+            if any("rcp_mask" in o for o in bpy.data.objects):       # clay roles and tints use the same index, so the marked ones win
+                for o in bpy.data.objects:
+                    o.pass_index = int(o.get("rcp_mask", 0))
             vl = scene.view_layers[0]
             vl.use_pass_object_index = True
             scene.use_nodes = True

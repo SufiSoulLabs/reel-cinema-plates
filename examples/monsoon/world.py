@@ -43,7 +43,7 @@ mats = dict(Skin=mat("Skin", (.36, .20, .13), .45), Hair=mat("Hair", (.02, .015,
 for nm, d in FIG["mesh"].items():
     me = bpy.data.meshes.new(nm); me.from_pydata([tuple(v) for v in d["v"]], [], d["f"]); me.update()
     for p in me.polygons: p.use_smooth = True
-    o = add(nm, me, "hero", mats[nm], tint=WEAR.get(nm)); c = o.modifiers.new("Cache", "MESH_CACHE"); c.cache_format = "PC2"; c.filepath = HERE + nm + ".pc2"; c.frame_start = 1
+    o = add(nm, me, "hero", mats[nm], tint=WEAR.get(nm)); c = o.modifiers.new("Cache", "MESH_CACHE"); c.cache_format = "PC2"; c.filepath = HERE + nm + ".pc2"; c.frame_start = 1; R["mark_ttm_mask"]([o])     # her true outline, for limb_check.py
     if nm == "Cape": s = o.modifiers.new("Thick", "SOLIDIFY"); s.thickness = .008; s.offset = 0
     s = o.modifiers.new("Sub", "SUBSURF"); s.levels = s.render_levels = 1
 
