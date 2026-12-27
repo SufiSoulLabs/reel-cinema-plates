@@ -16,6 +16,10 @@ As of December 2026. **Check here before searching.** Search again only for some
 ## Good, not tested here yet
 | What | For | Note |
 | :--- | :--- | :--- |
+| [Kimodo SOMA](https://github.com/nv-tlabs/kimodo) | Human movement from words, pinned to key poses, hands, feet and a path | Commercial use allowed (NVIDIA Open Model License); the SMPL-X version is research only. BVH out, under 3 GB with the text part on the processor |
+| [FLUX.2 klein 4B](https://huggingface.co/black-forest-labs/FLUX.2-klein-4B), [MOSS Image Edit](https://github.com/OpenMOSS/MOSS-Image) | Other painters for layouts | Apache-2.0, both inside WanGP. klein 9B is non-commercial |
+| [FlashVSR](https://github.com/OpenImagingLab/FlashVSR), [SeedVR2](https://github.com/ByteDance-Seed/SeedVR) | Final enlargement | Apache-2.0, inside WanGP. SeedVR2 can over-sharpen AI video |
+| [SAM 3D Body](https://github.com/facebookresearch/sam-3d-body) | Body pose from a photo, frame by frame from video | SAM License: no commercial ban, no weapons or military use. Gated |
 | [Physika](https://github.com/voyager-so/physika) | Collapses, liquids, cloth, smoke for Blender 4.5+ | MIT or Apache engine, GPL add-on. First to try for big destruction |
 | [WorldCast](https://github.com/PixCtrol/WorldCast) | 360 degree orbit round one character | Apache-2.0, about 48 GB, output 480x832 |
 | [redetail](https://github.com/Bambushu/redetail) | Detail pass after rendering | MIT, 24 GB or more |
@@ -40,6 +44,9 @@ As of December 2026. **Check here before searching.** Search again only for some
 | SnapMoGen (text to movement) | Non-commercial licence |
 | HY-Motion 1.0 (text to movement) | Needs 24 GB or more; licence unchecked |
 | LTX Ingredients adapter (face sheet) | Gated, needs 32 GB, not documented to work with a 3D layout |
+| Qwen-Image-2.1 | Research licence: no commercial use. Newer than our painter, but not ours to use |
+| FLUX.3 klein | Gated; commercial pictures only for users under $5M a year. Owner has not accepted the terms |
+| Boogu-Image Edit | Apache-2.0, but its makers say keeping a layout is "still not stable enough" |
 | MiniMax-H3 | Licence excludes the US, EU and UK |
 | Depth-warping a single picture for camera moves | Flattens the hero on real orbits |
 | MMAudio, Hunyuan3D, Apple SHARP, DA3 | Licences do not allow commercial work freely |
