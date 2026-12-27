@@ -95,3 +95,19 @@ def test_comparisons_are_flagged_because_they_get_painted(text):
 
 def test_plain_size_and_material_words_are_not_flagged():
     assert find_set_words("Clear water flows round her. Small copper bullets, a larger crowd than before, a stone wall.") == []
+
+
+def test_prompts_say_what_is_there_not_what_is_unwanted():
+    """'Without stains' painted stains and 'no casing' painted casings, so every stored brief is written in positive words."""
+    import json
+
+    from scripts.hero_director import find_negations, lint_antislop_prompts
+
+    assert find_negations("A cape without stains, no casing.") == ["without stains", "no casing"]
+    assert find_negations("One even colour. Another northern note.") == []
+    warn = lint_antislop_prompts({"beats": [{"key": "a", "engine": "ltx25_layout", "prompt": "Rain on water without wind. The sound is rain."}]})
+    assert any("unwanted" in w for w in warn)
+    root = Path(__file__).resolve().parent.parent
+    for f in sorted((root / "examples").glob("*/*briefs.json")):
+        for b in json.loads(f.read_text(encoding="utf-8")):
+            assert not find_negations(b["prompt"]), (f.parent.name, b["name"], find_negations(b["prompt"]))

@@ -1,6 +1,30 @@
 [
- {"name": "b1", "from": 4, "to": 124, "seed": 42, "prompt": "Dusk monsoon rain in a flooded old market street. A woman in a wet saffron rain cape stands still. Copper bullets fly in past the camera, time slows, falling raindrops drift to a near stop, and she drops smoothly under the bullets into a deep low spin, her heavy wet cape opening into a flat wheel around her. The camera travels round her in one steady unbroken move. Bullets keep their shape and glide straight. Her feet stay planted when they carry her weight. Real water, real wet cloth, natural skin, live-action film."},
- {"name": "b2", "from": 124, "to": 204, "seed": 42, "prompt": "In very slow motion, seen from behind and then from the front, the woman in the wet saffron rain cape rises out of her low spin, turning on the ball of one foot. The soaked cape swings out like a wide bell and throws clear drops from its hem. Raindrops hang in the air. The camera keeps circling at the same steady speed. Real water, real wet cloth, natural skin, live-action film."},
- {"name": "b3", "from": 204, "to": 308, "seed": 42, "prompt": "In very slow motion the woman in the wet saffron rain cape finishes her turn and lifts one open palm. A flock of small copper bullets glides in from the right, slows, and stops dead in empty air just in front of her hand, points toward her, each one hanging perfectly still. Her face is calm, brow smooth, lips closed. The cape settles. The camera keeps circling and moves closer. Real water, real wet cloth, natural skin, live-action film."},
- {"name": "b4", "from": 308, "to": 356, "seed": 42, "prompt": "She lowers her hand. The hanging copper bullets lose their hold and drop straight down out of the picture, and the rain begins to fall again at full speed. The camera moves in to a close portrait. She looks into the lens, calm, lips closed, the very beginning of a smile, water running down her face. Natural skin with pores, wet black hair, live-action film."}
+ {
+  "name": "b1",
+  "from": 4,
+  "to": 124,
+  "seed": 42,
+  "prompt": "A finished live-action film shot with the materials, light and palette of the first picture. Dusk in a flooded old market street under heavy grey cloud, warm paper lanterns glowing on black water. A woman of about thirty in a soaked saffron-orange cotton rain cape over a deep teal dress, wet black hair tied in a low knot. Small solid copper bullets, each one keeping its shape. Raindrops are clear and colourless. The cape is heavy wet cloth. Real water, real wet cotton, natural skin with pores, live-action 35mm film footage. The sound is dense rain on water that slows into a deep, soft hush."
+ },
+ {
+  "name": "b2",
+  "from": 124,
+  "to": 204,
+  "seed": 42,
+  "prompt": "A finished live-action film shot with the materials, light and palette of the first picture. In very slow motion the woman in the soaked saffron cotton cape rises, the heavy wet cloth swinging wide and throwing clear drops from its hem. Warm lantern light comes through the cloth and glints on each drop. Black rippling water under her bare feet. Real water, real wet cotton, natural skin with pores, live-action 35mm film footage. The sound is a low hush, slow heavy cloth, and single drops of water."
+ },
+ {
+  "name": "b3",
+  "from": 204,
+  "to": 308,
+  "seed": 42,
+  "prompt": "A finished live-action film shot with the materials, light and palette of the first picture. In very slow motion the woman lifts one open palm and a flock of small solid copper bullets comes to rest in the empty air in front of it, points toward her hand, lantern light sliding along the polished copper. Her face is calm, brow smooth, lips closed. The wet saffron cape settles in heavy folds. Real water, real wet cotton, natural skin with pores, live-action 35mm film footage. The sound thins to near silence, then one soft low note as the bullets stop."
+ },
+ {
+  "name": "b4",
+  "from": 308,
+  "to": 356,
+  "seed": 42,
+  "prompt": "A finished live-action film shot with the materials, light and palette of the first picture. She lowers her hand, the small copper bullets drop straight down, and rain falls again at full speed. A close portrait: she looks into the lens, calm, lips closed, the very beginning of a smile, water running down her face, wet black hair in separate strands. Real water, real wet cotton, natural skin with pores, live-action 35mm film footage. The sound is bullets plopping into water, then full heavy rain."
+ }
 ]

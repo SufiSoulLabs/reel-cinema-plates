@@ -100,7 +100,8 @@ Two approved films set the minimum. New work must match or beat them.
 - Name what can be seen. Hollow words (`cinematic`, `masterpiece`, `8k`, `epic`, `stunning`, `beautiful lighting`) are rejected by `lint_antislop_prompts()`.
 - **Say what the eye sees, never what the crew does or what it resembles.** `crane`, `dolly` and `pan` draw the object; "black flags" gave real flags, "window light" a window, "hangs" wires. "A rope of water" gave real rope, "thinner than a pencil" gave pencils. The director warns about these. Rig names belong only in the `camera_motion` field.
 - Give each small thing its own silhouette in the clay: teardrop and oval rain beside bullets was painted as extra bullets, twice. Near bullets, hanging drops are round and tiny.
-- **Describe what you want, never the fault you fear.** "Without stains or holes" put cracks and stains on the cape. Say "plain, freshly dyed one even colour".
+- **Describe what is there, never what you fear.** "Without stains or holes" put stains on the cape; "no casing" sat beside painted casings. In a 2026 study, models still drew the unwanted thing in 8 to 19% of cases. `find_negations()` warns, and a test keeps every stored brief free of no, not, never and without.
+- **Video prompts describe the look; the grey film directs the motion.** LTX's makers say the same: materials, light and palette, no camera or timing words. Say "very slow motion" only where the grey film is slow, and never mix it with fast words.
 - With people in the shot, say "Live-action 35mm film footage".
 - For Wan 2.2: state what stays still, give a clear end state, and write `locked-off static frame` on static beats.
 - Pass `look="custom"` when the look frames already carry the grade.

@@ -129,6 +129,14 @@ def find_set_words(text: str) -> list[str]:
     return [m.group(0) for w in SET_WORDS if (m := re.search(rf"\b{w}\b", text.lower()))]
 
 
+NEGATIONS = re.compile(r"\b(?:no|not|never|without|nothing|none|nobody|avoid|don't|isn't)\b[^.,;:]{0,40}", re.I)
+
+
+def find_negations(prompt: str) -> list[str]:
+    """Phrases that name something unwanted. Image and video models often draw the named thing, so say what is there instead."""
+    return [m.group(0).strip() for m in NEGATIONS.finditer(str(prompt or ""))]
+
+
 def lint_antislop_prompts(spec: dict[str, Any], *, base_dir: Path | None = None) -> list[str]:
     """Flag hollow buzzwords, homonym rig words, static beats missing camera-lock, LTX-2.5 tag soup, and 180-deg screen flips."""
     warnings: list[str] = []
@@ -161,6 +169,8 @@ def lint_antislop_prompts(spec: dict[str, Any], *, base_dir: Path | None = None)
                 f"beats[{i}] ({key}): crew term(s) {set_hits} may be painted as real objects; describe what the eye sees instead "
                 "('soft light from the left', 'floats', 'dark reflections along the metal edges')."
             )
+        if neg_hits := find_negations(raw_prompt):
+            warnings.append(f"beats[{i}] ({key}): prompt names what is unwanted {neg_hits}; models often draw it. Describe what is there instead.")
         if mot == "static" and eng in ("i2v_a14b", "i2v_ttm", "i2v_ti2v_5b") and prompt_l:
             if not any(cue in prompt_l for cue in STATIC_CAMERA_CUES):
                 warnings.append(
@@ -284,7 +294,7 @@ def look_frame_brief(spec: dict[str, Any], beat_key: str, clay_frame: str) -> di
     subs, refs = spec.get("subjects") or {}, [str(clay_frame)]
     named = dict.fromkeys([*re.findall(r"\{([A-Za-z_]\w*)\}", str(raw.get("prompt") or "")), *map(str, raw.get("subjects") or [])])
     lines = ["Repaint image 1, a plain 3D layout, as a finished film frame. Keep its camera, framing, and the position, pose, size and separation of everything in it. "
-        "Add no new objects and join nothing that is apart."]
+        "Everything in the finished frame is already in image 1, and separate things stay separate."]
     for sid in named:
         if subs.get(sid, {}).get("sheet"):
             refs.append(str(subs[sid]["sheet"]))
