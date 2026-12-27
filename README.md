@@ -38,6 +38,7 @@ Blender directs the camera and physics in grey clay → look frames set the styl
 | Example | Shows |
 | :--- | :--- |
 | [`monsoon`](examples/monsoon), [`iron_kick`](examples/iron_kick), [`first_flight`](examples/first_flight) | The three films in progress. |
+| [`curve`](examples/curve) | The curving bullet; first version saved, to be remade with people. |
 | [`range`](examples/range) | Whale, floating islands, dune jump, exploded watch. |
 | [`kit_demo`](examples/kit_demo), [`shatter`](examples/shatter) | The smallest starting points: no people, and a break. |
 
