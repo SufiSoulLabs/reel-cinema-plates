@@ -8,5 +8,9 @@ def ramp(f,K):   # smooth keys [(frame,value)]
     return K[-1][1]
 SPEED=[(1,.5),(20,.45),(50,.16),(196,.16),(225,.30),(258,.22),(280,.03),(318,.03),(332,.9)]   # scene seconds per film second
 def scene(f): return sum(ramp(1+i*.25,SPEED) for i in range(int(round((f-1)*4))))*.25/24
-def yaw(f):   # two full turns at an even rate, eased at both ends
-    L,e=236,44; g=min(L,max(0,f-24)); v=1/(L-e); u=v*g*g/(2*e) if g<e else 1-v*(L-g)**2/(2*e) if g>L-e else v*(g-e/2); return 720*u
+TURN=[(62,0,0),(124,156,5.0),(204,592,4.4),(262,720,0)]   # (frame, degrees, degrees per frame): she ducks facing us, then whips round twice
+def yaw(f):
+    if f<=TURN[0][0]: return 0.
+    for (a,x,m),(b,y,n) in zip(TURN,TURN[1:]):
+        if f<=b: w=b-a; u=(f-a)/w; return (2*u**3-3*u*u+1)*x+(u**3-2*u*u+u)*w*m+(3*u*u-2*u**3)*y+(u**3-u*u)*w*n
+    return float(TURN[-1][1])

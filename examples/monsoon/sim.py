@@ -3,8 +3,8 @@ from clock import *
 t0=time.time(); A=lambda *a:np.array(a,float)
 stand=dict(pel=A(.035,0,.895),pit=2,yaw=0,roll=4,sp=1,tw=5,hp=-9,hy=-10,hl=A(.30,-.03,.90),hr=A(-.25,-.10,.90),el=A(.4,1,0),er=A(-.4,1,0),fl=A(.07,.02,.075,10,0),fr=A(-.13,-.13,.075,-24,0),kl=A(.1,-1,0),kr=A(-.25,-1,0),al=A(.10,-.15,-1),ar=A(-.05,-.25,-1),cl=16,cr=18,nl=A(0,0,0),sl=5,sr=5,tl=0,tr=0)
 P=lambda **q:{**stand,**q}
-low=P(pel=A(.02,.10,.50),pit=-50,roll=8,sp=-5,tw=14,hp=10,hl=A(.72,-.30,1.02),hr=A(-.60,-.42,.42),el=A(.2,1,.3),er=A(-.2,.6,1),al=A(1,-.2,.35),ar=A(-1,-.3,-.2),cl=2,cr=2,sl=8,sr=8,tl=20,tr=20,fl=A(.10,-.06,.128,20,30),fr=A(-.80,.20,.075,-50,0),kl=A(.5,-1,.2),kr=A(-.2,-.5,1))
-low2={**low,'pel':A(.02,.08,.54),'roll':-6,'tw':-14,'hl':A(.74,-.28,.62),'hr':A(-.66,-.34,.86)}
+low=P(pel=A(0,.03,.475),pit=-19,roll=44,sp=-2,tw=0,hp=8,hl=A(.74,-.30,.57),hr=A(-.50,-.20,1.03),el=A(.2,1,-.2),er=A(-.2,1,-.4),al=A(1,-.3,-.05),ar=A(-1,-.2,.45),cl=6,cr=6,sl=8,sr=8,tl=20,tr=20,fl=A(.12,-.06,.113,30,26),fr=A(-.90,.04,.075,-40,0),kl=A(.8,-1,.2),kr=A(-.5,-1,.6))   # one long line from the far foot to the near hand, face and both arms clear of the cape
+low2={**low,'pel':A(.02,.05,.52),'roll':24,'tw':-12,'hl':A(.74,-.28,.74),'hr':A(-.62,-.24,.98)}
 rise=P(pel=A(.05,.02,.84),pit=-10,roll=-5,sp=-1,tw=-10,hp=-4,hl=A(.64,-.26,1.20),hr=A(-.62,-.12,1.02),al=A(1,-.2,.2),ar=A(-1,-.1,.1),cl=2,cr=2,sl=8,sr=8,tl=20,tr=20,fl=A(.08,0,.075,10,0),fr=A(-.30,.22,.16,-20,22),kr=A(-.5,-1,0))
 hold=P(pel=A(.03,.01,.89),pit=5,roll=5,sp=2.5,tw=-9,hp=-10,hy=10,hl=A(.48,-.33,1.43),hr=A(-.56,.06,.98),el=A(.5,.3,-1),er=A(-.4,1,.1),al=A(.20,-.13,.97),nl=A(.475,-.88,0),ar=A(-1,.05,-.25),cl=-10,sl=9,tl=28,cr=14,fl=A(.07,-.04,.075,14,0),fr=A(-.17,.14,.105,-34,16))
 end={**stand,'hp':-4,'hy':-6}
@@ -17,9 +17,9 @@ def pose_at(f):
         if f<=b: u=sm((f-a)/(b-a)); return {x:p[x]*(1-u)+q[x]*u for x in p}
     return KEY[-1][1]
 def Z(f): return F.rot((0,0,1),yaw(f))
-SHAPE=dict(skirt=.45,bun=True,build=.9)     # her body as plain blocks with real hands
-# rain cape to the knee: a near-full circle of cloth hung from the neck, open in front
-C,Rw,L=76,25,.92; th=np.radians(np.linspace(-82,262,C)); nk=F.H['neck_01']
+SHAPE=dict(skirt=.66,bun=True,build=.9)     # her body as plain blocks with real hands
+# rain cape to the knee: a wide cloak of cloth hung from the neck, open in front so the body and both arms stay in sight
+C,Rw,L=74,25,.80; th=np.radians(np.linspace(-75,255,C)); nk=F.H['neck_01']
 def ringpts(r): return np.stack([(.098+r)*np.cos(th),.012+(.088+r)*np.sin(th),np.zeros(C)],1)
 rest=np.array([ringpts(.80*L*r/(Rw-1))+[0,0,-.6*L*r/(Rw-1)] for r in range(Rw)]); dv=np.linalg.norm(rest[1:]-rest[:-1],axis=2); dh=np.linalg.norm(rest[:,1:]-rest[:,:-1],axis=2); db=np.linalg.norm(rest[2:]-rest[:-2],axis=2)
 X=rest+nk; Xo=X.copy()

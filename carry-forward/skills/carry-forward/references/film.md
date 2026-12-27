@@ -21,6 +21,7 @@ Grey 3D layout in Blender → painted look frames → video model follows the la
 - Describe only what is inside the frame: mention feet in a portrait and the shot pulls back to show them.
 - **Stuck after three rewordings? Swap the model and run the same input through both.** That one test did more than weeks of wording.
 - **Give the painter a true body in plain colours.** Real proportions, real hands and feet, clothes without folds or texture, and words saying what each shape stands for. Tube bodies were painted as deformed people. Check sizes, joints and balance with numbers before painting (`scripts/body_check.py`, `references/anatomy/README.md` in the main repo): nearly all drawn hands and feet are too small. When results stay wrong, compare the painting with the 3D scene beside it before changing the painter.
+- **The painter invents what it cannot see.** From behind, under a cape, a person came back with three hands; better words did not help. At each key picture keep the face, both arms and both legs in plain sight: turn the body, move the camera or open the clothes. Try several versions as tiny drafts first.
 - People move like people only when a person moved: use recorded clips (ACCAD, CMU) on your figure, join two for the impossible, turn the head to the target. `mocap.py` does all three.
 - Measure each painted key picture against its 3D frame before video (`layout_fit.py`). A beautiful picture of the wrong pose makes the film jump.
 - When a guide video drives motion, the prompt describes materials, light and sound only.

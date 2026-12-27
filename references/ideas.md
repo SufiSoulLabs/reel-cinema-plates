@@ -6,10 +6,8 @@
 
 | Gap or idea | Next step | Source |
 | :--- | :--- | :--- |
-| **Real body movement** | Our figures are posed by hand, and movement is what viewers notice first in fake video. Start from recorded movement: Ohio State's ACCAD library is CC BY 3.0 (confirmed on their page; credit "Open Motion Project by ACCAD/The Ohio State University"). `Male2_bvh.zip` covers general and martial-arts movement, with kicks, punches and stances: first use is *Iron Kick*. CMU's terms are described differently by different sites. Map one clip onto our figure and compare side by side | [ACCAD](https://accad.osu.edu/research/motion-lab/mocap-system-and-data), [viewer study](https://dl.acm.org/doi/10.1145/3772318.3791799) |
 | **Pictures at full quality** | We paint in 4 fast steps; the normal setting is 40 steps with guidance 4, about 10 times slower. Reports disagree on whether it looks better. Test one still on a bigger GPU | [ComfyUI guide](https://docs.comfy.org/tutorials/image/qwen/qwen-image-edit-2511) |
 | **Made-to-order body movement** | Kimodo turns words into human movement, trained on 700 hours of recorded people, and can be pinned to key poses, hand and foot positions and a path. The SOMA versions are cleared for commercial use, export BVH for Blender, and need under 3 GB if the text part runs on the processor. Known fault: sliding feet. Try after one ACCAD clip, on the same kick, side by side. The SMPL-X version is research only | [Kimodo](https://github.com/nv-tlabs/kimodo), [model card](https://huggingface.co/nvidia/Kimodo-SOMA-RP-v1.1) |
-| **A better painter** | Same coloured layout and words, compared close up: FLUX.2 klein 4B and MOSS Image Edit HQ, both Apache-2.0 and already inside WanGP. Neither has a published comparison with our painter on layouts | [klein](https://huggingface.co/black-forest-labs/FLUX.2-klein-4B), [MOSS](https://github.com/OpenMOSS/MOSS-Image) |
 | **Finishing at 1080x1920** | FlashVSR and SeedVR2 are both inside WanGP and Apache-2.0. SeedVR2's authors warn it over-sharpens AI video and struggles with very large motion, so start with FlashVSR | [FlashVSR](https://github.com/OpenImagingLab/FlashVSR), [SeedVR2](https://github.com/ByteDance-Seed/SeedVR) |
 | **Real faces and hands** | The close pass (`scripts/close_pass.py`) fixes stills; whether it survives the video render is not known yet. There is no automatic check; consider a similarity score against the subject sheet | our stills, [VBench-2.0](https://arxiv.org/abs/2503.21755) |
 | **Large orbits round one character** | Compare our chained beats with a model made for 360 degree orbits. Wants about 48 GB, output 480x832 | [WorldCast](https://github.com/PixCtrol/WorldCast) |
@@ -56,7 +54,7 @@
 
 **Looked for and not found:** how long a slow-motion hold should last, and how the long bullet shot in *Wanted* was planned.
 
-## Hands and plain blocks (searched 27 December 2026)
+## 4. Hands and plain blocks (searched 27 December 2026)
 
 - **Hand checkers are weak.** Best free one tested on real pictures: HADM-L, AUC 0.72; at 10% false alarms it finds 28 to 37% of broken hands; "not five fingers" condemns good half-hidden hands ([test](https://github.com/tablesizedogo/ai-hand-defect-detector)). Small sample, wide error. Its weights have no stated licence, so it is not used here.
 - **Repair that people agree on:** more pixels for the hand, a tight crop, a short hand-only text ([guide](https://zsky.ai/blog/ai-hands-fix-guide)); a 3D hand as the guide ([paper](https://arxiv.org/pdf/2506.12680v2)).

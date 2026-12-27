@@ -13,6 +13,9 @@ Blender directs the camera and physics in grey clay → look frames set the styl
 | [`references/directing_playbook.md`](references/directing_playbook.md) | Planning a scene, writing prompts, Blender physics and actors. |
 | [`references/history.md`](references/history.md) | Retired ideas and the version log. |
 | [`references/ideas.md`](references/ideas.md) | What to try next, and craft borrowed from others. |
+| [`references/film_lessons.md`](references/film_lessons.md) | What the owner's words mean; staging, fights, great moments, sound. |
+| [`references/anatomy`](references/anatomy/README.md), [`references/motion`](references/motion/README.md) | True bodies and poses, measured; 45 recorded moves and hand shapes ready to use. |
+| [`references/why_ai_deforms_people.md`](references/why_ai_deforms_people.md) | The research, and what to try if bodies still fail. |
 | `references/taste_anchors/`, `references/floor_*.jpg` | The 20 approved looks and the two films to match or beat. |
 | [`references/cinematography_patterns.json`](references/cinematography_patterns.json), [`references/license_manifest.json`](references/license_manifest.json) | 14 shot patterns; every licence. |
 
@@ -22,6 +25,8 @@ Blender directs the camera and physics in grey clay → look frames set the styl
 | `scripts/blender_worker.py` | 3D layout, camera rigs, physics checks, native Blender beauty. |
 | `scripts/shot_kit.py` | Time, travel, cloth and rigged bodies for any subject. |
 | `scripts/stage_kit.py` | People, ground and props for quick first stills. |
+| `scripts/blocks.py` | **People for painting:** a true body in plain colours. |
+| `scripts/mocap.py` | Real recorded movement and hand shapes on our figure. |
 | `scripts/human_body.py`, `scripts/posed_figure.py` | A CC0 person of any age or build, and posing by hand and foot targets. |
 | `scripts/shatter.py` | Breaks any solid object, with pieces that can freeze mid-air. |
 | **Paint and render** | |
@@ -32,6 +37,8 @@ Blender directs the camera and physics in grey clay → look frames set the styl
 | `scripts/soundstage.py` | Score, sound effects and the mix. |
 | `scripts/cinema_optics.py` | Palettes, look presets, anchor comparison. |
 | **Check** | |
+| `scripts/body_check.py` | Before painting: sizes, joints, balance, overlaps, sliding feet. |
+| `scripts/layout_fit.py`, `scripts/hand_check.py`, `scripts/strays.py` | After painting: does it match the 3D, are the hands right, what was invented. |
 | `scripts/tempo_gate.py` | Motion, freezes, cadence and sound on any MP4. |
 | `scripts/picture_check.py` | Sudden smearing, flicker and colour drift on any MP4. |
 

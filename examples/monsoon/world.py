@@ -75,7 +75,7 @@ if not beauty:
 # --- one unbroken move round the dancer, turning the same way as the spin ---
 def cam_state(f):
     L, e = 330, 46; g = min(L, max(0, f - 12)); v = 1 / (L - e); u = v * g * g / (2 * e) if g < e else 1 - v * (L - g) ** 2 / (2 * e) if g > L - e else v * (g - e / 2); a = math.radians(-62 + 345 * u)
-    r = ramp(f, [(1, 2.75), (70, 2.6), (120, 2.35), (180, 2.45), (240, 2.9), (284, 1.86), (320, 1.74), (352, .69), (361, .65)]); z = ramp(f, [(1, 1.25), (80, .50), (150, .62), (225, 1.40), (286, 1.24), (320, 1.28), (352, 1.48), (361, 1.48)])
+    r = ramp(f, [(1, 2.75), (70, 2.6), (120, 2.72), (180, 2.50), (240, 2.9), (284, 1.86), (320, 1.74), (352, .69), (361, .65)]); z = ramp(f, [(1, 1.25), (80, .50), (150, .62), (225, 1.40), (286, 1.24), (320, 1.28), (352, 1.48), (361, 1.48)])
     tz = ramp(f, [(1, 1.18), (80, .72), (170, .74), (230, 1.05), (286, 1.20), (320, 1.20), (352, 1.47), (361, 1.47)]); off = ramp(f, [(1, .28), (90, .10), (200, .14), (240, .20), (286, .47), (322, .45), (352, .09), (361, .07)])
     return Vector((r * math.cos(a), r * math.sin(a), z)), Vector((0, 0, tz)) + Vector((-math.sin(a), math.cos(a), 0)) * off
 cams = [cam_state(i)[0] for i in range(1, n + 1)]
@@ -106,7 +106,7 @@ dm = bm_mesh("Drop", lambda b: bmesh.ops.create_icosphere(b, subdivisions=2, rad
 path = lambda i: Vector((1.24, -3.5, 1.16)).lerp(Vector((.30, 0, 1.56)), (i - 6) / 30)
 trail("NearTrail", path, (path(1) - path(2)).normalized(), lambda i: i > 100)
 # slow time explains them: the camera glides past three life-size rounds, close enough to see each one turn
-for b, (f0, side, up, dist) in enumerate(((88, -.02, .045, .36), (118, .10, .05, .75), (150, .04, .10, .80))):
+for b, (f0, side, up, dist) in enumerate(((88, -.02, .045, .36), (118, .16, .165, .80), (124, .30, .27, 1.05), (150, .04, .10, .80))):
     c, t = cam_state(f0); v = (t - c).normalized(); r_ = v.cross(Vector((0, 0, 1))).normalized(); p0 = c + v * dist + r_ * side + Vector((0, 0, up)); o = add(f"Drift{b}", bm, "hero", tint=COPPER); at = lambda i, p0=p0, f0=f0: p0 + Vector((0, RUN[i] - RUN[f0], 0)); hid = lambda i, at=at: abs(at(i).y) > 6 or near(at(i), i) < .22 or i < 52 or i > 200
     for i in range(1, n + 1): o.location = at(i); o.rotation_euler = (RUN[i] * 9, 0, math.pi / 2); o.hide_render = hid(i); keyf(o, "location", "rotation_euler", "hide_render", f=i)
     trail(f"DriftTrail{b}_", at, Vector((0, -1, 0)), hid)

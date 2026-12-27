@@ -21,6 +21,7 @@ Follow the steps in order. The reasons and exact rules are in [`HANDBOOK.md`](HA
 ## 2. Direct it in 3D
 1. Build one continuous Blender world with real silhouettes and an axis-breaking camera rig: `rig_bullet_time_orbit`, `rig_chase_follow`, `rig_fpv_spline`, `rig_keyhole_portal`, `rig_dolly_zoom` or `rig_pano_360_pan`.
 2. Take time, travel, cloth and bodies from `scripts/shot_kit.py`; `examples/kit_demo/world.py` shows them together.
+   **A person in the shot?** Follow *People* in handbook section 4, step by step, before anything is painted.
 3. Tag shades with `tag_clay_role()`, render a few close-ups, then the full clay strip (`clay_layout`, `544×960`, 4 samples).
 4. Run the checks from `RCP_BLENDER`:
    - `check_scene_obb_overlaps()` at frame 1
@@ -35,7 +36,7 @@ Paint look frames with `scripts/look_frames.py` from `look_frame_brief()` output
 0. Put everything seen more than once in the manifest's `subjects` table (handbook section 6).
 1. Paint the first frame over `[clay_f0.png]` alone, and the end frame over `[clay_fend.png, f0]`.
    Then run `scripts/layout_fit.py` on every pair with a `--hero` box, and `scripts/strays.py` where small coloured things fly.
-2. Is there a person? Give the face a close pass with `scripts/close_pass.py` (handbook section 3), then compare with the anchor using `make_reference_comparison_strip()`.
+2. Is there a person? Give the face a close pass with `scripts/close_pass.py` (handbook section 4, *People*), then compare with the anchor using `make_reference_comparison_strip()`.
 3. Write the prompt in the playbook 2.2 order, sound included, and run `validate_hero_sequence()`.
 
 ## 4. Render
