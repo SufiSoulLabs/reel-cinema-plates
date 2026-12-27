@@ -81,6 +81,7 @@ Two approved films set the minimum. New work must match or beat them.
 9. **The stranger test, before any painting.** Crop each key thing in the grey frame. If a stranger could not name it, the painter will guess, and guess differently each time. The bullets, the water ring, the feet and the splash were all this one mistake. Do three things:
    - Run `RCP_BLENDER["check_props"]({"bullets": [...]}, frame)`: it flags anything too small, covered up or pointing at the lens.
    - Give small things a marker colour, `tag_clay_role(obj, "hero", tint=(.72, .34, .16))`, and tell the painter what it is. **Use the thing's true colour:** draft colours often survive ([research](references/ideas.md)). Copper bullets marked copper came out right; clear rain marked pale blue came out as glowing blue beads. Mark water light grey.
+   - **Colour the big things too: each garment, skin, hair.** Left the same grey, *Monsoon*'s cape and dress were smeared into each other in three paintings running, whatever the prompt said. Tinted, they came out clean first time. Whatever is left grey, the painter guesses.
    - Show a thing from the side where its shape reads, in clear air. Half-buried bullets seen from behind became screws and shell casings.
 10. **Anything thrown is made of bits, never a skin:** water, sand, sparks, dust, snow. A smooth closed water shape was painted as glass (a tube became a pipe, a splash sheet a glass crown). Use `stage_kit.spray()`: thousands of drops and torn threads, dense where they start and ragged where they end.
 11. **Cause and effect in one look.** An open palm facing a flock of stopped bullets needs no explaining; a ring of water did.
@@ -91,6 +92,8 @@ Two approved films set the minimum. New work must match or beat them.
 - Make them with [`scripts/look_frames.py`](scripts/look_frames.py): free on a T4, about 4 to 7 minutes each. Compare two or three seeds.
 - Paint the first frame over `[clay_f0.png]` **alone**, because a second picture can pull the framing off the 3D. Add a subject sheet only when the subject must match another shot, then compare the framing with the clay.
 - **Never repaint a painted picture.** The second pass bakes it: crusty freckles, posterised cloth. Go back to the clay or the first painting and put every wish in one brief.
+- **Take out what the painter invented** with [`scripts/strays.py`](scripts/strays.py). It compares the painting with the layout, numbers copper-coloured extras, and erases the ones you name. Extras left in would flicker in the video, because the layout does not have them.
+- Words like "a few faint freckles" are painted at full strength. Leave a small detail out, or expect a lot of it.
 - For long takes, paint the last frame over `[clay_fend.png, f0]` so palette and light match at both ends.
 - **Show every key element in the first frame.** Anything the model has not seen, it will invent.
 - Never start a beat on a frozen splash. Begin on tension just before the event, or in smooth motion.

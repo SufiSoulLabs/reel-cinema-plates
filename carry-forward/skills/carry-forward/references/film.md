@@ -17,6 +17,7 @@ Grey 3D layout in Blender → painted look frames → video model follows the la
 - The stranger test: crop each key thing in the grey frame; if a stranger could not name it, fix the shape, angle or size before painting. Give small things a marker colour close to their true colour (draft colours leak into the video in 27 to 64% of published tests) and name them in the prompt.
 - Viewers spot fakes first by how people move, then by missing skin, hair and cloth texture. Fix movement in the grey model; the video model copies stiffness.
 - Prompts name what is there, never the feared fault: "without stains" painted stains. Models draw the unwanted thing in 8 to 19% of cases. Enforce it with a test.
+- Give every main thing in the grey model its true colour: garments, skin, hair, props. What stays grey, the painter guesses. When a fault survives two prompt rewrites, stop rewriting and look at the model.
 - When a guide video drives motion, the prompt describes materials, light and sound only.
 - Build water from thousands of drops and torn threads. Any smooth water shape is painted as glass.
 - Never repaint a painted picture: go back to the layout and put every wish in one brief.
