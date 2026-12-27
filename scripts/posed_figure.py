@@ -3,6 +3,7 @@
 `import scripts.posed_figure as F`, then `F.skin(pose, vertex_indices)`. The body is chosen when the module loads, from the environment:
 MPFB_DATA (<clone of makehumancommunity/mpfb2>/src/mpfb/data), HERO_SEX ("female" or "male") or BODY_SHAPE (JSON for `load_human`).
 Signs: `pit`, `sp` and `hp` above zero lean BACK; a foot's fifth number above zero points the toes DOWN.
+A pose may also be a ready (R, P) pair, such as `mocap.Clip.pose()` gives for recorded movement.
 Optional `nl` / `nr` turn a palm to face a direction; their length (0 to 1) is how far, so a pose can ease into it.
 """
 import json,math,os,struct,numpy as np
@@ -49,7 +50,7 @@ def pose(p):
         R[b]=r
     return R,P
 def skin(p,idx):
-    R,P=pose(p); out=np.zeros((len(idx),3)); v=V[idx]
+    R,P=p if isinstance(p,tuple) else pose(p); out=np.zeros((len(idx),3)); v=V[idx]
     for k,b in enumerate(order):
         w=Wm[idx,k]; m=w>1e-5
         if m.any(): out[m]+=w[m,None]*((v[m]-H[b])@R[b].T+P[b])

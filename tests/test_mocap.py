@@ -1,0 +1,80 @@
+"""Recorded movement must land on our figure upright, facing the right way, in our sizes."""
+import sys
+from pathlib import Path
+from types import SimpleNamespace
+
+import numpy as np
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+from scripts.mocap import Clip
+
+SPINE = [("Hips", None, (0, 90, 0)), ("Spine", "Hips", (0, 10, 0)), ("Spine1", "Spine", (0, 20, 0)), ("Neck", "Spine1", (0, 20, 0)), ("Head", "Neck", (0, 10, 0))]
+LIMBS = [(s + n, s + p if p in ("Shoulder", "Arm", "ForeArm", "UpLeg", "Leg", "Foot") else p, tuple(np.array(o) * [k, 1, 1])) for s, k in (("Left", 1), ("Right", -1)) for n, p, o in (
+    ("Shoulder", "Spine1", (5, 15, 0)), ("Arm", "Shoulder", (12, 0, 0)), ("ForeArm", "Arm", (28, 0, 0)), ("Hand", "ForeArm", (25, 0, 0)),
+    ("UpLeg", "Hips", (9, 0, 0)), ("Leg", "UpLeg", (0, -42, 0)), ("Foot", "Leg", (0, -42, 0)), ("ToeBase", "Foot", (0, -5, 14)))]
+JOINTS = SPINE + LIMBS
+
+
+def _bvh(path, frames):
+    """frames: list of (hip xyz, {joint: (z, x, y) degrees})."""
+    order, out = [], []
+
+    def walk(name, depth):
+        off = next(o for n, _, o in JOINTS if n == name)
+        order.append(name)
+        out.append(f"{'ROOT' if not depth else 'JOINT'} {name}\n{{\nOFFSET {off[0]} {off[1]} {off[2]}")
+        out.append("CHANNELS 6 Xposition Yposition Zposition Zrotation Xrotation Yrotation" if not depth else "CHANNELS 3 Zrotation Xrotation Yrotation")
+        kids = [n for n, p, _ in JOINTS if p == name]
+        for k in kids:
+            walk(k, depth + 1)
+        if not kids:
+            out.append("End Site\n{\nOFFSET 0 1 0\n}")
+        out.append("}")
+
+    walk("Hips", 0)
+    rows = [" ".join(map(str, [*hip, *(v for j in order for v in turn.get(j, (0, 0, 0)))])) for hip, turn in frames]
+    path.write_text("HIERARCHY\n" + "\n".join(out) + f"\nMOTION\nFrames: {len(rows)}\nFrame Time: 0.5\n" + "\n".join(rows) + "\n")
+    return path
+
+
+def _figure():
+    """Half the recorded person's size, arms hanging lower than the recording's T-pose."""
+    H, PAR = {}, {}
+    def add(n, p, at): H[n], PAR[n] = np.array(at, float), p
+    add("pelvis", "root", (0, 0, .45)); add("spine_01", "pelvis", (0, 0, .5)); add("spine_02", "spine_01", (0, 0, .55)); add("spine_03", "spine_02", (0, 0, .6)); add("neck_01", "spine_03", (0, 0, .7)); add("head", "neck_01", (0, 0, .75))
+    for s, k in (("l", 1), ("r", -1)):
+        for n, p, at in (("clavicle", "spine_03", (.02, 0, .68)), ("upperarm", "clavicle", (.08, 0, .68)), ("lowerarm", "upperarm", (.18, 0, .58)), ("hand", "lowerarm", (.27, 0, .49)),
+                         ("thigh", "pelvis", (.045, 0, .45)), ("calf", "thigh", (.045, 0, .24)), ("foot", "calf", (.045, 0, .03)), ("ball", "foot", (.045, -.07, 0))):
+            add(f"{n}_{s}", p if p in ("pelvis", "spine_03") else f"{p}_{s}", (at[0] * k, at[1], at[2]))
+    return SimpleNamespace(H=H, T={n: v + [0, 0, .05] for n, v in H.items()}, PAR=PAR, order=list(H))
+
+
+def test_standing_is_upright_faces_us_and_uses_our_size(tmp_path):
+    F = _figure()
+    _, P = Clip(_bvh(tmp_path / "a.bvh", [((0, 90, 0), {})])).pose(F, 0)
+    assert P["head"][2] > P["pelvis"][2] > P["foot_l"][2]
+    assert P["ball_l"][1] < P["foot_l"][1]                      # toes toward -y
+    assert P["hand_l"][0] > .2 and abs(P["hand_l"][2] - P["upperarm_l"][2]) < 1e-6   # the recording's T-pose, not our hanging arms
+    assert np.linalg.norm(P["calf_l"] - P["thigh_l"]) == pytest.approx(.21)
+    assert P["pelvis"][2] == pytest.approx(.45)
+
+
+def test_a_front_kick_goes_forward_and_in_between_times_are_smooth(tmp_path):
+    F = _figure()
+    clip = Clip(_bvh(tmp_path / "k.bvh", [((0, 90, 0), {}), ((0, 90, 20), {"RightUpLeg": (0, -90, 0)})]))
+    end, mid = clip.pose(F, .5)[1], clip.pose(F, .25)[1]
+    assert end["foot_r"][1] - end["thigh_r"][1] < -.4 and abs(end["foot_r"][2] - end["thigh_r"][2]) < 1e-6
+    assert end["foot_l"][2] < .1
+    d = mid["foot_r"] - mid["thigh_r"]
+    assert d[1] == pytest.approx(d[2], abs=1e-6)                 # 45 degrees, halfway
+    assert end["pelvis"][1] == pytest.approx(-.1)                # 20 recorded cm forward is 10 of ours
+    turned = clip.pose(F, .5, heading=90, place=(2, 0))[1]
+    assert turned["foot_r"][0] - turned["thigh_r"][0] > .4 and turned["pelvis"][0] == pytest.approx(2.1)
+
+
+def test_broken_files_are_refused(tmp_path):
+    p = _bvh(tmp_path / "a.bvh", [((0, 90, 0), {}), ((0, 90, 0), {})])
+    p.write_text("\n".join(p.read_text().splitlines()[:-1]))
+    with pytest.raises(ValueError, match="cut-off"):
+        Clip(p)

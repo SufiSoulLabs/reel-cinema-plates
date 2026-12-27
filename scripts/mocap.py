@@ -1,0 +1,158 @@
+"""Put a real person's recorded movement on our figure. Reads BVH, the format of ACCAD, CMU, Mixamo converters and Kimodo.
+
+    import scripts.posed_figure as F
+    from scripts.mocap import Clip
+    kick = Clip("Male2_G4_SpinningBackKick.bvh")
+    points, R, P = F.skin(kick.pose(F, t), vertex_indices)      # t in seconds, any fraction: slow it down as far as you like
+    dress(F, kick.pose(F, t), colours=...)                      # or straight into stage_kit
+
+Bone directions come from the recording and lengths from our figure, so any body can wear any clip. numpy only; z up, facing -y, metres.
+Check the licence of each clip. ACCAD is CC BY 3.0: credit "Open Motion Project by ACCAD/The Ohio State University".
+"""
+from __future__ import annotations
+
+import math
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+
+# our bone: (recorded joint that turns it, joint at its far end)
+BONES = {"pelvis": ("hips", "spine"), "spine_01": ("spine", "chest"), "spine_02": ("spine", "chest"), "spine_03": ("chest", "neck"), "neck_01": ("neck", "head"), "head": ("head", "")}
+for _s, _side in (("l", "left"), ("r", "right")):
+    BONES |= {f"clavicle_{_s}": (_side + "shoulder", _side + "arm"), f"upperarm_{_s}": (_side + "arm", _side + "forearm"), f"lowerarm_{_s}": (_side + "forearm", _side + "hand"),
+              f"hand_{_s}": (_side + "hand", ""), f"thigh_{_s}": (_side + "upleg", _side + "leg"), f"calf_{_s}": (_side + "leg", _side + "foot"),
+              f"foot_{_s}": (_side + "foot", _side + "toebase"), f"ball_{_s}": (_side + "toebase", "")}
+# other spellings seen in the wild, tried in order
+NAMES = {"spine": ["spine", "tospine", "spine1", "lowerback", "abdomen"], "chest": ["spine2", "spine1", "chest", "spine3"], "neck": ["neck", "neck1"], "head": ["head"], "hips": ["hips", "hip", "root", "pelvis"]}
+for _side in ("left", "right"):
+    NAMES |= {_side + "shoulder": [_side + "shoulder", _side + "collar"], _side + "arm": [_side + "arm", _side + "uparm", _side + "upperarm"], _side + "forearm": [_side + "forearm", _side + "lowarm", _side + "lowerarm"],
+              _side + "hand": [_side + "hand"], _side + "upleg": [_side + "upleg", _side + "thigh", _side + "upperleg"], _side + "leg": [_side + "leg", _side + "shin", _side + "calf", _side + "lowerleg"],
+              _side + "foot": [_side + "foot", _side + "ankle"], _side + "toebase": [_side + "toebase", _side + "toe", _side + "foot"]}
+TO_Z_UP = np.array([[1.0, 0, 0], [0, 0, -1], [0, 1, 0]])        # recorded: y up, facing z. Ours: z up, facing -y
+
+
+def _turn(axis: str, deg: np.ndarray) -> np.ndarray:
+    a, c, s = np.radians(deg), None, None
+    c, s = np.cos(a), np.sin(a)
+    o, z = np.ones_like(a), np.zeros_like(a)
+    m = {"X": (o, z, z, z, c, -s, z, s, c), "Y": (c, z, s, z, o, z, -s, z, c), "Z": (c, -s, z, s, c, z, z, z, o)}[axis]
+    return np.stack(m, -1).reshape(*a.shape, 3, 3)
+
+
+def _swing(a: np.ndarray, b: np.ndarray) -> np.ndarray:
+    """Shortest turn that takes direction a to direction b."""
+    a, b = a / np.linalg.norm(a), b / np.linalg.norm(b)
+    v, c = np.cross(a, b), float(a @ b)
+    if c < -0.9999:
+        raise ValueError("bone points the opposite way in the recording's rest pose")
+    k = np.array([[0, -v[2], v[1]], [v[2], 0, -v[0]], [-v[1], v[0], 0]])
+    return np.eye(3) + k + k @ k / (1 + c)
+
+
+def _between(a: np.ndarray, b: np.ndarray, u: float) -> np.ndarray:
+    """A rotation part of the way from a to b."""
+    d = a.T @ b
+    ang = math.acos(max(-1.0, min(1.0, (np.trace(d) - 1) / 2)))
+    if ang < 1e-6 or u <= 0:
+        return a
+    w = np.array([d[2, 1] - d[1, 2], d[0, 2] - d[2, 0], d[1, 0] - d[0, 1]]) / (2 * math.sin(ang) + 1e-12)
+    k = np.array([[0, -w[2], w[1]], [w[2], 0, -w[0]], [-w[1], w[0], 0]])
+    return a @ (np.eye(3) + math.sin(ang * u) * k + (1 - math.cos(ang * u)) * k @ k)
+
+
+class Clip:
+    def __init__(self, path: str | Path):
+        names, parent, offset, chans, stack = [], [], [], [], []
+        lines = iter(Path(path).read_text(errors="ignore").splitlines())
+        for line in lines:
+            w = line.split()
+            if not w:
+                continue
+            if w[0] in ("ROOT", "JOINT", "End"):
+                names.append((w[-1] if w[0] != "End" else names[stack[-1]] + "_end").lower().split(":")[-1].replace("_", "" if w[0] != "End" else "_"))
+                parent.append(stack[-1] if stack else -1)
+                chans.append([])
+                stack.append(len(names) - 1)
+            elif w[0] == "OFFSET":
+                offset.append([float(v) for v in w[1:4]])
+            elif w[0] == "CHANNELS":
+                chans[stack[-1]] = w[2:]
+            elif w[0] == "}":
+                stack.pop()
+            elif w[0] == "Frames:":
+                n = int(w[1])
+            elif w[0] == "Frame":
+                self.step = float(w[2])
+                break
+        data = np.array([[float(v) for v in x.split()] for x in lines if x.strip()], float)[:n]
+        if len(data) != n or data.shape[1] != sum(map(len, chans)):
+            raise ValueError(f"{path}: broken or cut-off BVH")
+        self.names, self.parent, self.offset, self.frames = names, parent, np.array(offset), n
+        self.turn, self.at = np.zeros((n, len(names), 3, 3)), np.zeros((n, len(names), 3))
+        c = 0
+        for j, ch in enumerate(chans):
+            local, move = np.broadcast_to(np.eye(3), (n, 3, 3)), np.tile(self.offset[j], (n, 1))
+            for k in ch:
+                v, c = data[:, c], c + 1
+                if k.lower().endswith("position"):
+                    move[:, "XYZ".index(k[0].upper())] = v
+                else:
+                    local = local @ _turn(k[0].upper(), v)
+            p = parent[j]
+            self.turn[:, j] = local if p < 0 else self.turn[:, p] @ local
+            self.at[:, j] = move if p < 0 else self.at[:, p] + np.einsum("nij,nj->ni", self.turn[:, p], move)
+        self.seconds = (n - 1) * self.step
+        self.map = {}
+        for ours, tries in NAMES.items():
+            hit = next((t for t in tries if t in names), None)
+            if hit is None:
+                raise ValueError(f"{path}: no joint for {ours!r}; found {names}")
+            self.map[ours] = names.index(hit)
+        rest = np.zeros((len(names), 3))
+        for j, p in enumerate(parent):
+            rest[j] = 0 if p < 0 else rest[p] + self.offset[j]
+        self.rest = rest
+        self._fits: dict[int, dict[str, np.ndarray]] = {}
+
+    def _fit(self, F: Any) -> dict[str, np.ndarray]:
+        """Once per figure: how each of our bones sits against the recorded one when both stand at rest."""
+        if id(F) not in self._fits:
+            fix = {}
+            for b, (j, end) in BONES.items():
+                fix[b] = np.eye(3)
+                if end and b in F.H and self.map[j] != self.map[end]:
+                    child = {"pelvis": "spine_01", "spine_01": "spine_03", "spine_02": "spine_03", "spine_03": "neck_01", "neck_01": "head"}.get(b)
+                    far = F.H[child] if child else F.T[b] if b not in _NEXT else F.H[_NEXT[b]]
+                    there = TO_Z_UP @ (self.rest[self.map[end]] - self.rest[self.map[j]])
+                    fix[b] = _swing(np.asarray(far) - F.H[b], there)
+            self._fits[id(F)] = fix
+        return self._fits[id(F)]
+
+    def pose(self, F: Any, t: float, *, heading: float = 0.0, place: tuple[float, float] = (0.0, 0.0)) -> tuple[dict, dict]:
+        """Our figure's bone turns and joint positions at `t` seconds. `heading` turns the whole clip (degrees); `place` moves it."""
+        x = max(0.0, min(self.frames - 1.0, t / self.step))
+        i, u = int(x), x - int(x)
+        k = min(i + 1, self.frames - 1)
+        fix, R, P = self._fit(F), {}, {}
+        h = _turn("Z", np.array(heading))
+        size = (np.linalg.norm(F.H["thigh_l"] - F.H["calf_l"]) + np.linalg.norm(F.H["calf_l"] - F.H["foot_l"])) / sum(
+            np.linalg.norm(self.offset[self.map[j]]) for j in ("leftleg", "leftfoot"))
+        for b in F.order:
+            q = F.PAR[b]
+            if b in BONES:
+                j = self.map[BONES[b][0]]
+                R[b] = h @ TO_Z_UP @ _between(self.turn[i, j], self.turn[k, j], u) @ TO_Z_UP.T @ fix[b]
+            else:
+                R[b] = R[q if q in R else "pelvis"]             # fingers and helpers follow their parent
+            if b == "pelvis":
+                hip = self.at[i, self.map["hips"]] * (1 - u) + self.at[k, self.map["hips"]] * u
+                start = self.at[0, self.map["hips"]] * [1, 0, 1]
+                P[b] = h @ (TO_Z_UP @ (hip - start) * size) + [place[0], place[1], 0]
+            else:
+                q = q if q in P else "pelvis"
+                P[b] = P[q] + R[q] @ (F.H[b] - F.H[q])
+        return R, P
+
+
+_NEXT = {f"{a}_{s}": f"{b}_{s}" for s in "lr" for a, b in (("clavicle", "upperarm"), ("upperarm", "lowerarm"), ("lowerarm", "hand"), ("thigh", "calf"), ("calf", "foot"), ("foot", "ball"))}
