@@ -32,9 +32,9 @@ def keyf(o, *p, f):
     for q in p: o.keyframe_insert(q, frame=f)
 COPPER, WATER = (.72, .34, .16), (.86, .86, .86)   # true colours. Pale blue drops were painted as glowing blue beads
 TEAL, BLACK = (.05, .20, .22), (.035, .03, .03)
-WEAR = dict(Skin=(.50, .29, .19), Hair=BLACK, Bun=BLACK, Wisps=BLACK, Shirt=TEAL, Skirt=TEAL, Trousers=(.03, .13, .15), Cape=(.80, .33, .04))   # left grey, the painter cannot tell cape from dress and smears one over the other
+WEAR = dict(Skin=(.50, .29, .19), Hair=BLACK, Bun=BLACK, Wisps=BLACK, Shirt=TEAL, Skirt=TEAL, Trousers=(.03, .13, .15), Cape=(.80, .33, .04), Eyes=(.72, .69, .65), Iris=(.035, .02, .012))   # left grey, the painter cannot tell cape from dress and smears one over the other
 water = mat("Water", (.75, .95, 1), .0, Transmission_Weight=1., IOR=1.33)
-mats = dict(Skin=mat("Skin", (.36, .20, .13), .45), Hair=mat("Hair", (.02, .015, .02), .35), Bun=mat("Bun", (.02, .015, .02), .35), Wisps=mat("Wisps", (.02, .015, .02), .35), Shirt=mat("Shirt", (.02, .14, .16), .7), Trousers=mat("Trousers", (.02, .16, .18), .7), Skirt=mat("Skirt", (.02, .14, .16), .7), Cape=mat("Cape", (.95, .42, .03), .35, Coat_Weight=.5))
+mats = dict(Skin=mat("Skin", (.36, .20, .13), .45), Hair=mat("Hair", (.02, .015, .02), .35), Bun=mat("Bun", (.02, .015, .02), .35), Wisps=mat("Wisps", (.02, .015, .02), .35), Shirt=mat("Shirt", (.02, .14, .16), .7), Trousers=mat("Trousers", (.02, .16, .18), .7), Skirt=mat("Skirt", (.02, .14, .16), .7), Eyes=mat("Eyes", (.8, .78, .74), .15), Iris=mat("Iris", (.05, .025, .012), .1), Cape=mat("Cape", (.95, .42, .03), .35, Coat_Weight=.5))
 for nm, d in FIG["mesh"].items():
     me = bpy.data.meshes.new(nm); me.from_pydata([tuple(v) for v in d["v"]], [], d["f"]); me.update()
     for p in me.polygons: p.use_smooth = True
@@ -62,8 +62,15 @@ wire = []
 for r, y in enumerate([-30, -24, -19, -14.5, -10.5, -7, -4, 4, 7, 10.5, 14.5, 19, 24, 30]):
     for i in range(9):
         u = i / 8; x = -5.4 + 10.8 * u; z = 4.6 - .9 * 4 * u * (1 - u) + .25 * math.sin(r * 2.1); m = lan.copy(); m.materials.clear(); m.materials.append(lcol[(i * 3 + r) % 4 if rnd.random() < .5 else (i + r) % 2]); o = add(f"Lan{r}_{i}", m, "hero", None, (x, y, z - .3)); R["tag_clay_role"](o, "hero", (1, .42, .10), .16); o.rotation_euler = (0, math.pi / 2, rnd.uniform(0, 3)); s = rnd.uniform(.85, 1.35); o.scale = (s,) * 3
-        if i < 8: u2 = (i + 1) / 8; wire.append((x + .675, y, z - .9 * 2 * (u2 * (1 - u2) - u * (1 - u)), 1.36, .015, .015))
-add("Wires", boxes("Wires", wire), "bg", mats["Hair"])
+        o.location.z = z - .24 * s - .02      # the top of the paper touches the cord
+    cord = [(-6.3 + 12.6 * k / 60, 4.6 - 3.6 * (q := (k * .21 + -.9) / 10.8) * (1 - q) + .25 * math.sin(r * 2.1)) for k in range(61)]
+    wire.append([(x, y, z) for x, z in cord])
+def cords(b):   # one unbroken sagging cord a row. Separate straight bars were painted as sticks poking out of the lanterns
+    for line in wire:
+        rings = [[b.verts.new((x, y + .007 * math.cos(a), z + .007 * math.sin(a))) for a in (.8, 2.4, 3.9, 5.5)] for x, y, z in line]
+        for A, B in zip(rings, rings[1:]):
+            for k in range(4): b.faces.new((A[k], A[(k + 1) % 4], B[(k + 1) % 4], B[k]))
+add("Cords", bm_mesh("Cords", cords), "bg", mats["Hair"], tint=(.05, .04, .035))
 
 # --- the light is in the layout too: the video model and the painter both read it ---
 if not beauty:
@@ -85,12 +92,14 @@ for i in range(1, n + 1):
     if lastq and q.dot(lastq) < 0: q.negate()
     lastq = q; cam.location = p; cam.rotation_quaternion = q; cam.data.dof.focus_distance = max(.6, (Vector((0, 0, 1)) - p).length - .1); keyf(cam, "location", "rotation_quaternion", f=i); cam.data.dof.keyframe_insert("focus_distance", frame=i)
 
-# --- bullets: life size (4 cm), one smooth pointed shape. Grooves and rims get painted as screws and shell casings ---
-bm = lathe("Bullet", [(.0004, .0215), (.0018, .0185), (.0034, .0135), (.0049, .007), (.0060, -.001), (.0062, -.006), (.0062, -.0135), (.0052, -.0195), (.0008, -.0197)]); bm.materials.append(mat("Copper", (.85, .42, .22), .2, Metallic=1.))
+# --- bullets: life size (3 cm), one smooth pointed shape. Grooves and rims get painted as screws and shell casings ---
+bm = lathe("Bullet", [(.0004, .0215), (.0018, .0185), (.0034, .0135), (.0049, .007), (.0060, -.001), (.0062, -.006), (.0062, -.0135), (.0052, -.0195), (.0008, -.0197)]); bm.transform(Matrix.Scale(.73, 4)); bm.materials.append(mat("Copper", (.85, .42, .22), .2, Metallic=1.))
 RUN = [0.]
 for i in range(1, n + 1): RUN.append(RUN[-1] + ramp(i, [(1, .06), (22, .07), (56, .017), (176, .017), (206, .20), (240, .3)]))
 near = lambda p, i: (p - cams[i - 1]).length
 FIRST = [(-.10, 1.20, .10), (.22, 1.31, -.30), (-.34, 1.36, -.55), (.42, 1.18, .45), (.06, 1.50, .70), (-.50, 1.22, .85), (.30, 1.58, -.95), (-.18, 1.66, -1.25), (.55, 1.42, -1.5), (-.02, 1.28, -1.75), (-.42, 1.52, 1.35), (.14, 1.40, 1.6)]   # x, z, y at frame 124
+FIRST = [q for q in FIRST if min((Vector((q[0], q[2] + RUN[i] - RUN[124], q[1])) - cams[i - 1]).length for i in range(52, 206)) > 1.3]   # a round nearer the lens than she is looks huge beside her
+print("FIRST FLIGHT", len(FIRST), "rounds")
 for b, (x, z, y1) in enumerate(FIRST):
     o = add(f"Shot{b}", bm, "hero", tint=COPPER)
     for i in range(1, n + 1):
@@ -100,13 +109,13 @@ for i in range(1, n + 1):
     u = (i - 6) / 30; p = Vector((1.24, -3.5, 1.16)).lerp(Vector((.30, 0, 1.56)), u); big.location = p; big.rotation_euler = (i * .55, 0, math.pi / 2 + .262); big.hide_render = i > 100; keyf(big, "location", "rotation_euler", "hide_render", f=i)
 def trail(name, at, back, hide, m=16):   # raindrops strung out behind a bullet, finer with distance. Never rings: they read as hoops
     for k in range(m):
-        q = add(f"{name}{k}", dm, "mid", tint=WATER); u = (k + 1) / m; s0 = .0052 * (1 - .75 * u) * rnd.uniform(.7, 1.3); w = Vector((rnd.uniform(-1, 1), rnd.uniform(-1, 1), rnd.uniform(-1, 1))) * .012 * u
+        q = add(f"{name}{k}", dm, "mid", tint=WATER); u = (k + 1) / m; s0 = .0032 * (1 - .75 * u) * rnd.uniform(.7, 1.3); w = Vector((rnd.uniform(-1, 1), rnd.uniform(-1, 1), rnd.uniform(-1, 1))) * .012 * u
         for i in range(1, n + 1, 2): q.location = at(i) + back * (.028 + .30 * u ** 1.3) + w; q.scale = (s0,) * 3; q.hide_render = hide(i); keyf(q, "location", "scale", "hide_render", f=i)
 dm = bm_mesh("Drop", lambda b: bmesh.ops.create_icosphere(b, subdivisions=2, radius=1)); dm.materials.append(water)
 path = lambda i: Vector((1.24, -3.5, 1.16)).lerp(Vector((.30, 0, 1.56)), (i - 6) / 30)
 trail("NearTrail", path, (path(1) - path(2)).normalized(), lambda i: i > 100)
-# slow time explains them: the camera glides past three life-size rounds, close enough to see each one turn
-for b, (f0, side, up, dist) in enumerate(((88, -.02, .045, .36), (118, .16, .165, .80), (124, .30, .27, 1.05), (150, .04, .10, .80))):
+# slow time explains them: rounds that cross close over her, at her own distance from the lens, so their size reads true beside her
+for b, (f0, side, up, dist) in enumerate(((92, .10, .62, 2.2), (118, .40, .42, 2.0), (124, .55, .50, 2.2), (150, .20, .55, 2.1))):
     c, t = cam_state(f0); v = (t - c).normalized(); r_ = v.cross(Vector((0, 0, 1))).normalized(); p0 = c + v * dist + r_ * side + Vector((0, 0, up)); o = add(f"Drift{b}", bm, "hero", tint=COPPER); at = lambda i, p0=p0, f0=f0: p0 + Vector((0, RUN[i] - RUN[f0], 0)); hid = lambda i, at=at: abs(at(i).y) > 6 or near(at(i), i) < .22 or i < 52 or i > 200
     for i in range(1, n + 1): o.location = at(i); o.rotation_euler = (RUN[i] * 9, 0, math.pi / 2); o.hide_render = hid(i); keyf(o, "location", "rotation_euler", "hide_render", f=i)
     trail(f"DriftTrail{b}_", at, Vector((0, -1, 0)), hid)
@@ -117,7 +126,7 @@ PALM, GUN, STOP = Vector((.55, -.40, 1.36)), Vector((11.3, -6.6, 1.5)), []
 OUT = (GUN - PALM).normalized(); ACROSS = OUT.cross(Vector((0, 0, 1))).normalized()
 while len(STOP) < 32:
     far = .09 + .62 * rnd.random() ** 1.2; wide = .035 + .42 * far; p = PALM + OUT * far + ACROSS * rnd.gauss(0, wide) + Vector((0, 0, rnd.gauss(0, wide * 1.2)))
-    if .5 < p.z < 2.0 and all((p - q).length > .075 for q in STOP) and (p - cams[307]).length > .55: STOP.append(p)
+    if .5 < p.z < 2.0 and (p - cams[307]).length > .97 * (PALM - cams[307]).length and all((p - q).length > .075 for q in STOP) and (p - cams[307]).length > .55: STOP.append(p)
 STOP.sort(key=lambda p: -(p - PALM).length)
 for b, p0 in enumerate(STOP):   # the outer ones stop first, the last one stops a hand's width away
     o = add(f"Stop{b}", bm, "hero", tint=COPPER); aim = (PALM + (p0 - PALM) * .25 - GUN).normalized(); q0 = aim.to_track_quat("X", "Z"); stop, rel, tw = 262 + 32 * b / len(STOP), 323 + 6 * rnd.random(), rnd.uniform(-1, 1); o.rotation_mode = "QUATERNION"
@@ -130,8 +139,8 @@ for b, p0 in enumerate(STOP):   # the outer ones stop first, the last one stops 
 
 # --- rain: threads when time runs, hanging beads when it slows ---
 for b in range(760):
-    a = rnd.uniform(0, 2 * math.pi); h = .45 + 4.4 * rnd.random() ** .8; z = rnd.uniform(0, 3.4); s = rnd.uniform(.004, .0085)
-    if min((Vector((h * math.cos(a), h * math.sin(a))) - c.xy).length for c in cams[::9]) < .7: continue   # a big oval drop near the lens is painted as a bullet
+    a = rnd.uniform(0, 2 * math.pi); h = .45 + 4.4 * rnd.random() ** .8; z = rnd.uniform(0, 3.4); s = rnd.uniform(.0025, .0045)
+    if min((Vector((h * math.cos(a), h * math.sin(a))) - c.xy).length for c in cams[::9]) < 1.1: continue   # a big oval drop near the lens is painted as a bullet
     o = add(f"Rain{b}", dm, "mid", tint=WATER); last = None
     for i in range(1, n + 1, 2):
         zz = (z - 5.2 * scene(i)) % 3.4; v = ramp(i, [(1, 1), (64, 0), (318, 0), (332, 1)]); k = 1
@@ -150,4 +159,4 @@ for ac in bpy.data.actions:
 
 # would a stranger see what these are? Printed for every key moment
 for f in (124, 300, 308):
-    r = R["check_props"]({"bullets": [o for o in sc.objects if o.name.rstrip("0123456789") == ("Shot" if f < 200 else "Stop")]}, f)["groups"]["bullets"]; q = sorted(o["px"] for o in r["objects"]); print("PROPS", f, "ok" if r["ok"] else "LOOK", "in frame", r["in_frame"], "bad", len(r["bad"]), "px", q[:1] + q[len(q) // 2:len(q) // 2 + 1] + q[-1:], "seen", [o["seen"] for o in r["objects"]][:8], flush=True)
+    r = R["check_props"]({"bullets": [o for o in sc.objects if o.name.rstrip("0123456789") in (("Shot", "Drift") if f < 200 else ("Stop",))]}, f, beside=Vector((0, 0, 1.0)) if f < 200 else PALM)["groups"]["bullets"]; q = sorted(o["px"] for o in r["objects"]); print("PROPS", f, "ok" if r["ok"] else "LOOK", "in frame", r["in_frame"], "bad", len(r["bad"]), "px", q[:1] + q[len(q) // 2:len(q) // 2 + 1] + q[-1:], "seen", [o["seen"] for o in r["objects"]][:8], flush=True)

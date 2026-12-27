@@ -30,6 +30,8 @@ def test_buried_tiny_and_end_on_props_are_caught():
     assert r["groups"]["good"]["ok"] and not r["ok"] and not r["groups"]["missing"]["ok"]
     assert set(r["groups"]["bad"]["bad"]) == {"EndOn", "Tiny", "Buried"}
     by = {o["name"]: o for o in r["groups"]["bad"]["objects"]}
+    near = check({"good": [clear]}, 1, beside=bpy.context.scene.camera.location.lerp(clear.location, 3.0))
+    assert near["groups"]["good"]["bad"] == [clear.name] and 2.8 < near["groups"]["good"]["objects"][0]["zoom"] < 3.2   # three times too big beside the hero
     assert by["EndOn"]["side"] < 0.2 and by["Tiny"]["px"] < 12 and by["Buried"]["seen"] < 0.6
 
 

@@ -992,11 +992,14 @@ def _make_rcp_blender_helpers(bpy_mod: Any, *, work_dir: Path | None = None) -> 
             obj.pass_index = idx
         return idx
 
-    def check_props(groups: dict[str, list[Any]], frame: int, *, min_px: float = 12.0, min_seen: float = 0.75, min_side: float = 0.5) -> dict[str, Any]:
+    def check_props(groups: dict[str, list[Any]], frame: int, *, min_px: float = 12.0, min_seen: float = 0.75, min_side: float = 0.5,
+                    beside: Any = None, max_zoom: float = 1.5) -> dict[str, Any]:
         """Can the camera really see each small thing at `frame`? Run it on every key moment before painting.
 
         Per object: length on screen in pixels, the share of its near side that nothing covers, and how side-on it is (1 = full length,
         near 0 = pointing at the lens). A buried, tiny or end-on prop gets painted as something else. `crop` is the box to look at.
+        `beside` is the point the viewer judges size against, usually the hero's head or hand. `zoom` is how much bigger a prop looks than it
+        would there: a life-size bullet 1 m from the lens with the hero at 3 m looks three times too big, because a painted still is sharp all over.
         """
         from bpy_extras.object_utils import world_to_camera_view
 
@@ -1006,6 +1009,7 @@ def _make_rcp_blender_helpers(bpy_mod: Any, *, work_dir: Path | None = None) -> 
         cam = sc.camera
         eye = cam.evaluated_get(dg).matrix_world.translation
         rw, rh = float(sc.render.resolution_x), float(sc.render.resolution_y)
+        beside_d = 0.0 if beside is None else (eye.__class__(beside) - eye).length
         out: dict[str, Any] = {"ok": True, "frame": int(frame), "groups": {}}
         for name, objs in groups.items():
             rows = []
@@ -1031,8 +1035,9 @@ def _make_rcp_blender_helpers(bpy_mod: Any, *, work_dir: Path | None = None) -> 
                     near_side += 1
                     seen += (not hit) or who.name == o.name
                 rows.append({"name": o.name, "px": round(max(max(x) - min(x), max(y) - min(y)), 1), "seen": round(seen / max(1, near_side), 2),
-                             "side": round(side, 2), "crop": [round(v) for v in (min(x), min(y), max(x), max(y))]})
-            bad = [r["name"] for r in rows if r["px"] < min_px or r["seen"] < min_seen or r["side"] < min_side]
+                             "side": round(side, 2),
+                             "zoom": round((beside_d / max(1e-6, (sum(pts, pts[0] * 0) / len(pts) - eye).length)) if beside_d else 1.0, 2), "crop": [round(v) for v in (min(x), min(y), max(x), max(y))]})
+            bad = [r["name"] for r in rows if r["px"] < min_px or r["seen"] < min_seen or r["side"] < min_side or r["zoom"] > max_zoom]
             ok = bool(rows) and len(bad) <= 0.25 * len(rows)
             out["groups"][name] = {"ok": ok, "in_frame": len(rows), "bad": bad, "objects": rows}
             out["ok"] = out["ok"] and ok

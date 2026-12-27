@@ -13,7 +13,7 @@ import json,math,os,struct,numpy as np
 from scripts.human_body import hero_shape,load_human
 _rig,_g=load_human(os.environ['MPFB_DATA'],json.loads(os.environ['BODY_SHAPE']) if os.environ.get('BODY_SHAPE') else hero_shape(os.environ.get('HERO_SEX','female')))
 V,H,T,PAR,order,Wm=_rig.v,_rig.heads,_rig.tails,_rig.parents,_rig.order,_rig.w
-body=_g['body']; keep={'body':_g['skin'],'tights':_g['helper-tights'],'hair':_g['helper-hair'],'skirt':_g['helper-skirt']}
+body=_g['body']; keep={'body':_g['skin'],'tights':_g['helper-tights'],'hair':_g['helper-hair'],'skirt':_g['helper-skirt'],'eyes':[_g['helper-l-eye'],_g['helper-r-eye']]}
 EYE=V[sorted({i for f in _g['helper-l-eye'] for i in f})].mean(0)
 def _true_ends():
     """The free body has hands and feet a tenth and more too small, as nearly all drawn bodies do. Set them to the middle of 6,000 measured people."""

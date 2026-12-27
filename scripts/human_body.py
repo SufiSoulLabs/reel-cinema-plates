@@ -85,4 +85,4 @@ def load_human(data_dir: Path | str, shape: dict[str, float] | None = None) -> t
     used = {b: r for b, r in bones.items() if b != "Root"}
     rig = SkinnedRig(v, {b: joint(r["head"]) for b, r in used.items()}, {b: joint(r["tail"]) for b, r in used.items()},
                      {b: r.get("parent") for b, r in used.items()}, weights)
-    return rig, {"skin": skin, **{k: groups[k] for k in ("body", "helper-l-eye", "helper-tights", "helper-skirt", "helper-hair")}}
+    return rig, {"skin": skin, **{k: groups[k] for k in ("body", "helper-l-eye", "helper-r-eye", "helper-tights", "helper-skirt", "helper-hair")}}

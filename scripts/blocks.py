@@ -45,7 +45,8 @@ def _join(bits: list[tuple[np.ndarray, list[list[int]]]]) -> tuple[np.ndarray, l
 def _real(F: Any, pose: tuple[dict, dict], names: tuple[str, ...]) -> tuple[np.ndarray, list[list[int]]]:
     """The faces of the real body that belong to these bones. Each face goes to exactly one bone, so the parts meet without gaps."""
     own = np.array([b.split("_")[0] in names for b in F.order])
-    faces = [f for f in F.keep["body"] if own[F.Wm[list(f)].sum(0).argmax()]]
+    balls = {i for eye in F.keep["eyes"] for f in eye for i in f}
+    faces = [f for f in F.keep["body"] if f[0] not in balls and own[F.Wm[list(f)].sum(0).argmax()]]
     idx = np.array(sorted({i for f in faces for i in f}))
     at = {x: j for j, x in enumerate(idx)}
     return F.skin(pose, idx)[0], [[at[i] for i in f] for f in faces]
@@ -64,6 +65,34 @@ def _loose(v: np.ndarray, faces: list[list[int]], rounds: int = 150) -> np.ndarr
             mean = np.stack([np.bincount(a, v[b, k], len(v)) for k in range(3)], 1) / n
             v = v + push * free[:, None] * (mean - v)
     return v
+
+
+def _eyes(F: Any, pose: tuple[dict, dict], look: Any, limit: float = 28.0) -> dict[str, tuple[np.ndarray, list[list[int]]]]:
+    """White eyeballs and a dark iris turned toward `look`. Blank balls left the painter to guess the gaze, and it guessed badly."""
+    R, P = pose
+    ahead = R["head"] @ np.array([0, -1.0, 0])
+    whites, iris = [], []
+    for eye in F.keep["eyes"]:
+        idx = np.array(sorted({i for f in eye for i in f}))
+        at = {x: j for j, x in enumerate(idx)}
+        v = F.skin(pose, idx)[0]
+        mid = (v.max(0) + v.min(0)) / 2
+        r = float(np.linalg.norm(v - mid, axis=1).max())
+        d = ahead if look is None else np.asarray(look, float) - mid
+        d = d / (np.linalg.norm(d) + 1e-9)
+        off = np.degrees(np.arccos(np.clip(d @ ahead, -1, 1)))
+        if off > limit:                                              # past this the head turns, not the eye
+            side = d - (d @ ahead) * ahead
+            side = side / (np.linalg.norm(side) + 1e-9)
+            d = np.cos(np.radians(limit)) * ahead + np.sin(np.radians(limit)) * side
+        u = np.cross(d, R["head"][:, 2])
+        u = u / np.linalg.norm(u)
+        w = np.cross(u, d)
+        q = np.linspace(0, 2 * np.pi, SIDES, endpoint=False)[:, None]
+        rings = [mid + 1.02 * r * (np.cos(a) * d + np.sin(a) * (np.cos(q) * u + np.sin(q) * w)) for a in np.radians([1, 10, 20, 29])]
+        whites.append((v, [[at[i] for i in f] for f in eye]))
+        iris.append((np.concatenate(rings), [[i * SIDES + j, i * SIDES + (j + 1) % SIDES, (i + 1) * SIDES + (j + 1) % SIDES, (i + 1) * SIDES + j] for i in range(3) for j in range(SIDES)]))
+    return {"Eyes": _join(whites), "Iris": _join(iris)}
 
 
 def _hair(F: Any, pose: tuple[dict, dict]) -> tuple[np.ndarray, list[list[int]]]:
@@ -120,8 +149,9 @@ def _skirt(R: dict, P: dict, skirt: float, build: float) -> tuple[np.ndarray, li
     return np.concatenate(points), [[i * n + j, i * n + (j + 1) % n, (i + 1) * n + (j + 1) % n, (i + 1) * n + j] for i in range(len(rows) - 1) for j in range(n)]
 
 
-def person(F: Any, pose: Any, skirt: float = 0.0, bun: bool = False, build: float = 1.0, barefoot: bool = True) -> dict[str, tuple[np.ndarray, list[list[int]]]]:
-    """`skirt` is the hem height in metres (0 for none); `build` widens the skirt (the body's own build comes from `posed_figure`)."""
+def person(F: Any, pose: Any, skirt: float = 0.0, bun: bool = False, build: float = 1.0, barefoot: bool = True, look: Any = None) -> dict[str, tuple[np.ndarray, list[list[int]]]]:
+    """`skirt` is the hem height in metres (0 for none); `build` widens the skirt (the body's own build comes from `posed_figure`).
+    `look` is the point the eyes rest on, in the same space as the pose; without it they look straight ahead."""
     pose = pose if isinstance(pose, tuple) else F.pose(pose)
     R, P = pose
     skull = lambda *v: P["head"] + R["head"] @ (np.array(v, float) - F.H["head"])        # a point given where it is on the standing body
@@ -132,7 +162,7 @@ def person(F: Any, pose: Any, skirt: float = 0.0, bun: bool = False, build: floa
     shirt = _real(F, pose, (*SHIRT, "pelvis") if skirt else SHIRT)
     legs = tuple(n for n in LEGS if not (skirt and n == "pelvis"))
     out = {"Skin": _real(F, pose, (*SKIN, *FOOT) if barefoot else SKIN), "Hair": _join(hair), "Shirt": (_loose(*shirt), shirt[1]),
-           "Trousers": _real(F, pose, legs if barefoot else (*legs, *FOOT))}
+           "Trousers": _real(F, pose, legs if barefoot else (*legs, *FOOT)), **_eyes(F, pose, look)}
     if skirt:
         out["Tunic"] = _skirt(R, P, skirt, build)
     return out

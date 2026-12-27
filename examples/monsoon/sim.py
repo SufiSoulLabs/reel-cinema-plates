@@ -17,6 +17,10 @@ def pose_at(f):
         if f<=b: u=sm((f-a)/(b-a)); return {x:p[x]*(1-u)+q[x]*u for x in p}
     return KEY[-1][1]
 def Z(f): return F.rot((0,0,1),yaw(f))
+LOOK=[(1,(.6,-9,1.5)),(52,(.6,-9,1.5)),(72,(.4,2.2,1.05)),(140,(.2,2.2,1.05)),(168,None),(244,None),(262,(1.6,-1.1,1.4)),(322,(1.4,-1.0,1.3)),(344,(.15,-.66,1.48)),(361,(.15,-.66,1.48))]     # what her eyes rest on, in the street: far off, the bullets, the flock, us
+def gaze(f):
+    for (a,p),(b,q) in zip(LOOK,LOOK[1:]):
+        if f<=b: return None if p is None or q is None else (A(*p)+(A(*q)-A(*p))*sm((f-a)/(b-a)))@Z(f)
 SHAPE=dict(skirt=.66,bun=True,build=.9)     # her body as plain blocks with real hands
 # rain cape to the knee: a wide cloak of cloth hung from the neck, open in front so the body and both arms stay in sight
 C,Rw,L=74,25,.80; th=np.radians(np.linspace(-75,255,C)); nk=F.H['neck_01']
@@ -53,7 +57,7 @@ for i in range(N):
         dT=scene(f)-scene(f-1); ns=max(2,math.ceil(dT*220)); dt=dT/ns
         for j in range(ns): top,caps,up=rig_at(f-1+(j+1)/ns); Xo=X-(X-Xo)*(dt/last); X,Xo=step(X,Xo,top,caps,dt,tS,up); last=dt; tS+=dt
     z=Z(f)
-    for m,(v,fc) in blocks.person(F,pose_at(f),**SHAPE).items():
+    for m,(v,fc) in blocks.person(F,pose_at(f),look=gaze(f),**SHAPE).items():
         m={'Tunic':'Skirt'}.get(m,m); out.setdefault(m,[]).append(v@z.T); faces[m]=fc
     out['Cape'].append(X.reshape(-1,3).copy()); info.append(float(out['Hair'][-1][:,2].max()))
 faces['Cape']=[[r*C+c,r*C+c+1,(r+1)*C+c+1,(r+1)*C+c] for r in range(Rw-1) for c in range(C-1)]

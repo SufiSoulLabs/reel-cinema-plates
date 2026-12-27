@@ -64,7 +64,7 @@ def clod(p, r, rnd, role="mid", tint=None):     # a torn lump of earth, stone, i
     tag(o, role, tint)
 
 
-WEAR = {"Skin": (.50, .29, .19), "Hair": (.035, .03, .03)}
+WEAR = {"Skin": (.50, .29, .19), "Hair": (.035, .03, .03), "Eyes": (.72, .69, .65), "Iris": (.035, .02, .012)}
 
 
 def dress(F, pose, tunic=0.0, colours=None):
