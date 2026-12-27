@@ -154,6 +154,10 @@ The painter copies the body it is given and **invents whatever it cannot see.** 
 - **Breaking things:** `shatter()` in `scripts/shatter.py` turns any closed solid into pieces that fly on the scene clock, so a break can slow or freeze while the camera travels round it.
 - **Water:** drops and torn threads, never one smooth skin (section 4).
 - **Before rendering:** `find_camera_hits()` lists whatever passes too close to the lens.
+- **Skirts, tunics, coat tails:** `scripts/skirt.py`, real cloth round the real body. A stiff cone let the legs poke through and the painter copied the patch.
+- **Water that answers:** `scripts/water.py` gives rings and drops from footsteps; `tag_clay_role(..., wet=True)` makes a surface mirror the lights.
+- **An old street:** `scripts/street.py`. Plain boxes were painted as a different street each time.
+- **Do not perfect stills for long.** Look for a ready-made free model before building one, and put a rough version through the video step early: only the film shows which faults matter.
 - **Quick first stills:** `scripts/stage_kit.py` (with `scripts/posed_figure.py` for the body) has people in fitted clothes, ground, rods, rubble and a camera. `dress(..., colours=...)` gives skin, hair and each garment its true colour. Build two key moments as single grey frames before animating anything.
 - **Start from** [`examples/kit_demo`](examples/kit_demo) (no people), [`examples/shatter`](examples/shatter) (a break) or [`examples/monsoon`](examples/monsoon) (a person). Copy the structure, never the subject.
 
@@ -205,7 +209,7 @@ The owner chose four films, in this order. Each folder's README holds its story 
 
 | Film | The scene it honours | State | Next |
 | :--- | :--- | :--- | :--- |
-| **1. *Monsoon*** ([folder](examples/monsoon)), 15 s | Neo stopping the bullets | True body, and the duck turned to face us: whole on three seeds of four. The owner then named three faults: bullets too big, wrong eyes, sticks on the lanterns. All three came from our layout; **fixed in the layout and seen in small test renders of 124 and 308, not yet painted.** At 124 the bullets are now so small they are easy to miss: bring one or two to just above her face, at her distance | Run `sim.py`, look at frames 4, 124, 192, 308 and 356 enlarged, read the `PROPS` lines, repaint (seeds 21, 3, 11; seed 7 grows a third arm), close pass on small faces, send all five. Then the block film, `body_check.moving`, three video beats (`film_briefs.json`), sound, checks |
+| **1. *Monsoon*** ([folder](examples/monsoon)), 15 s | Neo stopping the bullets | True body, and the duck turned to face us: whole on three seeds of four. The owner then named three faults: bullets too big, wrong eyes, sticks on the lanterns. All three came from our layout; fixed in the layout. The layout now also has a cloth dress and cape, rippling and mirroring water, a solid street and looser stances. **Not yet painted; no video made yet.** The bullets at the duck are still hard to see. | Owner looks at the plain scenes, repaint the five (seeds 21, 3, 11; seed 7 grows a third arm), then a rough video straight away (`film_briefs.json`); fix only what the film shows. Then sound and checks |
 | **2. *Iron Kick*** ([folder](examples/iron_kick)) | *Shaolin Soccer*: impossible kung fu, awe, then a laugh | Both key pictures work | Animate the leap, the frozen strike with a circling camera, and the broom. Rebuild the kicker on a real recorded kick (`Move("kick")`) and check him with `body_check.py`; his hands were wrong |
 | **3. *First Flight*** ([folder](examples/first_flight)) | Superman's first flight. No cape, no emblem | Both key pictures work: real water, flight reads as flight | Close pass on the face, then animate |
 | **4. *One Mile*** ([folder](examples/one_mile)) | The long bullet in *Wanted*: a mile through many things, slow motion, a 360 | Planned | Agree the ending with the owner, then build |

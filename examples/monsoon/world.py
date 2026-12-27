@@ -3,6 +3,11 @@ from mathutils import Vector, Matrix
 HERE = os.environ["MONSOON_DIR"].rstrip("/") + "/"   # this folder, after sim.py has run
 sys.path.insert(0, HERE)
 from clock import ramp, scene, sm, yaw
+from scripts.street import shophouses
+from scripts.water import crowns, footfalls, ripples
+import numpy as np
+import scripts.stage_kit as stage
+stage.tag = RCP_BLENDER["tag_clay_role"]
 R = RCP_BLENDER; n = NUM_FRAMES; sc = bpy.context.scene; beauty = RENDER_CONFIG["mode"] == "beauty"; rnd = random.Random(11); FIG = json.load(open(HERE + "fig.json"))
 def mat(name, col, rough, **k):
     m = bpy.data.materials.new(name); m.use_nodes = True; b = m.node_tree.nodes["Principled BSDF"]; b.inputs["Base Color"].default_value = (*col, 1); b.inputs["Roughness"].default_value = rough
@@ -43,20 +48,10 @@ for nm, d in FIG["mesh"].items():
     s = o.modifiers.new("Sub", "SUBSURF"); s.levels = s.render_levels = 1
 
 # --- flooded lantern street running along y ---
-bpy.ops.mesh.primitive_plane_add(size=160); fl = bpy.context.object; fl.name = "Flood"; R["tag_clay_role"](fl, "mid", (.05, .08, .12)); fl.data.materials.append(mat("Flood", (.004, .03, .045), .04))
-H, AW, SIGN = [], [], []
-for side in (-1, 1):
-    y = -46
-    while y < 46:
-        w = rnd.uniform(2.6, 4.2); h = rnd.uniform(5, 10.5); x = side * (6.2 + rnd.uniform(0, .5)); H.append((x + side * 2, y + w / 2, h / 2, 4, w - .08, h)); fx = x - side * .05
-        AW.append((fx - side * .55, y + w / 2, 2.75, 1.3, w * .86, .10))
-        for q in range(int((h - 3) // 2.1)): H.append((fx, y + w / 2, 4.1 + q * 2.1, .5, w * .7, .10)); AW.append((fx, y + w * .3, 4.7 + q * 2.1, .12, w * .22, 1.0)); AW.append((fx, y + w * .7, 4.7 + q * 2.1, .12, w * .22, 1.0))
-        for q in (.06, .5, .94): H.append((fx - side * 1.05, y + w * q, 1.36, .09, .09, 2.72))
-        H.append((fx, y + w / 2, .35, .9, w * .7, .7))
-        if rnd.random() < .6: SIGN.append((fx - side * .7, y + w * .2, rnd.uniform(3.6, 4.6), .9, .10, 1.3))
-        y += w
-H += [(-3, 52, 6, 9, 5, 12), (5, 54, 8, 8, 5, 16), (-4, -52, 7, 9, 5, 14), (4, -54, 5, 9, 5, 10)]
-add("Houses", boxes("Houses", H), "bg", mat("Wood", (.09, .035, .05), .5), tint=(.12, .085, .065)); add("Awnings", boxes("Awnings", AW), "mid", mat("Awning", (.10, .22, .25), .6), tint=(.20, .17, .14)); add("Signs", boxes("Signs", SIGN), "mid", mat("Sign", (.5, .08, .12), .5), tint=(.11, .10, .09))
+bpy.ops.mesh.primitive_plane_add(size=160); fl = bpy.context.object; fl.name = "Flood"; R["tag_clay_role"](fl, "mid", (.012, .020, .030), wet=True); fl.data.materials.append(mat("Flood", (.004, .03, .045), .04))
+for nm, (v, f, col, glow) in shophouses(seed=11).items():      # solid houses: plain boxes came back as a different street in every picture
+    me = bpy.data.meshes.new(nm); me.from_pydata([tuple(p) for p in v], [], f); me.update(); o = add(nm, me, "bg", mat(nm, col, .6), tint=col); R["tag_clay_role"](o, "bg", col, glow)
+add("Ends", boxes("Ends", [(-3, 52, 6, 9, 5, 12), (5, 54, 8, 8, 5, 16), (-4, -52, 7, 9, 5, 14), (4, -54, 5, 9, 5, 10)]), "bg", mat("Wood", (.09, .035, .05), .5), tint=(.09, .06, .05))
 lan = lathe("Lantern", [(.05, -.24), (.13, -.22), (.205, -.12), (.225, 0), (.205, .12), (.13, .22), (.05, .24)]); lcol = [mat(f"Glow{i}", c, .5, Emission_Color=(*c, 1), Emission_Strength=6.) for i, c in enumerate(((1, .36, .08), (1, .62, .20), (.95, .18, .16), (.15, .75, .70)))]
 wire = []
 for r, y in enumerate([-30, -24, -19, -14.5, -10.5, -7, -4, 4, 7, 10.5, 14.5, 19, 24, 30]):
@@ -72,11 +67,27 @@ def cords(b):   # one unbroken sagging cord a row. Separate straight bars were p
             for k in range(4): b.faces.new((A[k], A[(k + 1) % 4], B[(k + 1) % 4], B[k]))
 add("Cords", bm_mesh("Cords", cords), "bg", mats["Hair"], tint=(.05, .04, .035))
 
+# --- the water answers her feet: rings on a fine grid, keyed at every frame, and crowns of drops ---
+T_ = [scene(i) for i in range(1, n + 1)]; HITS = [h for side in ("foot_l", "foot_r") for h in footfalls(FIG["feet"][side], T_)] + [(T_[0] - .5 - .35 * k, x, y, .5) for k, (x, y) in enumerate(((.07, -.05), (-.15, -.15)))]
+pour = random.Random(8); HITS_RAIN = [(pour.uniform(T_[0] - 1, T_[-1]), pour.uniform(-3.2, 3.2), pour.uniform(-3.2, 3.2), .05) for _ in range(260)]
+G = 180; ax = np.linspace(-1, 1, G + 1); ax = 14 * np.sign(ax) * (.18 * np.abs(ax) + .82 * np.abs(ax) ** 2.4); XY = np.stack(np.meshgrid(ax, ax, indexing="xy"), -1); FADE = np.clip((14 - np.abs(XY).max(-1)) / 2, 0, 1); NEAR = np.clip((4.5 - np.abs(XY).max(-1)) / 2, 0, 1)      # fine near her, coarse far off
+SWELL = [(random.Random(k).uniform(0, 6.28), random.Random(k + 50).uniform(.35, 1.6), random.Random(k + 90).uniform(0, 6.28)) for k in range(14)]
+me = bpy.data.meshes.new("Pool"); me.from_pydata([(x, y, .004) for y in ax for x in ax], [], [[j * (G + 1) + i, j * (G + 1) + i + 1, (j + 1) * (G + 1) + i + 1, (j + 1) * (G + 1) + i] for j in range(G) for i in range(G)]); me.update()
+for p in me.polygons: p.use_smooth = True
+pool = add("Pool", me, "mid", mats.get("Flood")); R["tag_clay_role"](pool, "mid", (.012, .020, .030), wet=True)
+def surface(sc_, *_):
+    t = T_[min(n, max(1, sc_.frame_current)) - 1]; z = (ripples(XY, t, HITS) + ripples(XY, t, HITS_RAIN, wave=.06, height=.005)) * NEAR + .006
+    for a, w, ph in SWELL: z = z + FADE * .0011 * w * np.cos((XY[..., 0] * math.cos(a) + XY[..., 1] * math.sin(a)) * 6.28 / w - t * 2.2 / math.sqrt(w) + ph)
+    pool.data.vertices.foreach_set("co", np.concatenate([XY, z[..., None]], -1).reshape(-1).astype("f4")); pool.data.update()
+    bits = list(crowns(t, HITS)); old = bpy.data.objects.get("Crown"); keep = stage.spray("Crown_", bits, "mid", tint=WATER) if bits else None
+    if old: bpy.data.objects.remove(old)
+    if keep: keep.name = "Crown"
+bpy.app.handlers.frame_change_post.append(surface)
 # --- the light is in the layout too: the video model and the painter both read it ---
 if not beauty:
     sc["clay_sky"] = (.060, .100, .18, 1.5)     # deep blue dusk
     for k, (x, y, e) in enumerate([(sx * 4.6, y, 130) for sx in (-1, 1) for y in (-20, -11, -4.5, 4.5, 11, 20)]):
-        L = bpy.data.lights.new(f"Lamp{k}", "POINT"); L.energy = e; L.color = (1, .46, .14); L.shadow_soft_size = .5; o = bpy.data.objects.new(f"Lamp{k}", L); sc.collection.objects.link(o); o.location = (x, y, 3.0)
+        L = bpy.data.lights.new(f"Lamp{k}", "POINT"); L.energy = e; L.color = (1, .46, .14); L.shadow_soft_size = .5; o = bpy.data.objects.new(f"Lamp{k}", L); sc.collection.objects.link(o); o.location = (x, y, 3.0); o.visible_glossy = False      # the lanterns shine in the water, the lamps behind them do not
     L = bpy.data.lights.new("Dusk", "SUN"); L.energy = 2.4; L.color = (.45, .62, 1); L.angle = 1.2; o = bpy.data.objects.new("Dusk", L); sc.collection.objects.link(o); o.rotation_euler = (.5, .2, .7)
 
 # --- one unbroken move round the dancer, turning the same way as the spin ---
@@ -92,8 +103,8 @@ for i in range(1, n + 1):
     if lastq and q.dot(lastq) < 0: q.negate()
     lastq = q; cam.location = p; cam.rotation_quaternion = q; cam.data.dof.focus_distance = max(.6, (Vector((0, 0, 1)) - p).length - .1); keyf(cam, "location", "rotation_quaternion", f=i); cam.data.dof.keyframe_insert("focus_distance", frame=i)
 
-# --- bullets: life size (3 cm), one smooth pointed shape. Grooves and rims get painted as screws and shell casings ---
-bm = lathe("Bullet", [(.0004, .0215), (.0018, .0185), (.0034, .0135), (.0049, .007), (.0060, -.001), (.0062, -.006), (.0062, -.0135), (.0052, -.0195), (.0008, -.0197)]); bm.transform(Matrix.Scale(.73, 4)); bm.materials.append(mat("Copper", (.85, .42, .22), .2, Metallic=1.))
+# --- bullets: life size (3.4 cm), one smooth pointed shape. Grooves and rims get painted as screws and shell casings ---
+bm = lathe("Bullet", [(.0004, .0215), (.0018, .0185), (.0034, .0135), (.0049, .007), (.0060, -.001), (.0062, -.006), (.0062, -.0135), (.0052, -.0195), (.0008, -.0197)]); bm.transform(Matrix.Scale(.83, 4)); bm.materials.append(mat("Copper", (.85, .42, .22), .2, Metallic=1.))
 RUN = [0.]
 for i in range(1, n + 1): RUN.append(RUN[-1] + ramp(i, [(1, .06), (22, .07), (56, .017), (176, .017), (206, .20), (240, .3)]))
 near = lambda p, i: (p - cams[i - 1]).length
@@ -115,8 +126,8 @@ dm = bm_mesh("Drop", lambda b: bmesh.ops.create_icosphere(b, subdivisions=2, rad
 path = lambda i: Vector((1.24, -3.5, 1.16)).lerp(Vector((.30, 0, 1.56)), (i - 6) / 30)
 trail("NearTrail", path, (path(1) - path(2)).normalized(), lambda i: i > 100)
 # slow time explains them: rounds that cross close over her, at her own distance from the lens, so their size reads true beside her
-for b, (f0, side, up, dist) in enumerate(((92, .10, .62, 2.2), (118, .40, .42, 2.0), (124, .55, .50, 2.2), (150, .20, .55, 2.1))):
-    c, t = cam_state(f0); v = (t - c).normalized(); r_ = v.cross(Vector((0, 0, 1))).normalized(); p0 = c + v * dist + r_ * side + Vector((0, 0, up)); o = add(f"Drift{b}", bm, "hero", tint=COPPER); at = lambda i, p0=p0, f0=f0: p0 + Vector((0, RUN[i] - RUN[f0], 0)); hid = lambda i, at=at: abs(at(i).y) > 6 or near(at(i), i) < .22 or i < 52 or i > 200
+for b, (f0, side, up) in enumerate(((92, .10, .20), (124, -.02, .25), (124, -.34, .33), (150, .05, .22))):     # side and height are measured from her head
+    c, t = cam_state(f0); v = (t - c).normalized(); r_ = v.cross(Vector((0, 0, 1))).normalized(); p0 = Vector(FIG["head"][f0 - 1]) - v * .10 + r_ * side + Vector((0, 0, up)); o = add(f"Drift{b}", bm, "hero", tint=COPPER); at = lambda i, p0=p0, f0=f0: p0 + Vector((0, RUN[i] - RUN[f0], 0)); hid = lambda i, at=at: abs(at(i).y) > 6 or near(at(i), i) < .22 or i < 52 or i > 200
     for i in range(1, n + 1): o.location = at(i); o.rotation_euler = (RUN[i] * 9, 0, math.pi / 2); o.hide_render = hid(i); keyf(o, "location", "rotation_euler", "hide_render", f=i)
     trail(f"DriftTrail{b}_", at, Vector((0, -1, 0)), hid)
 # --- the stop: a flock from her left, halted in open air before her raised palm. Seen from the side, noses toward her, nothing covering them ---
@@ -145,7 +156,7 @@ for b in range(760):
     for i in range(1, n + 1, 2):
         zz = (z - 5.2 * scene(i)) % 3.4; v = ramp(i, [(1, 1), (64, 0), (318, 0), (332, 1)]); k = 1
         if last is not None and zz > last + .4: k = 0; keyf(o, "scale", f=i - 1) if o.scale.x == 0 else (setattr(o, "scale", (0, 0, 0)), keyf(o, "scale", f=i - 1))
-        o.scale = (s * (1 - .72 * v) * k, s * (1 - .72 * v) * k, s * (1 + 4.5 * v) * k); o.location = (h * math.cos(a), h * math.sin(a), zz); keyf(o, "scale", "location", f=i); last = zz
+        o.scale = (s * (1 - .45 * v) * k, s * (1 - .45 * v) * k, s * (1 + 16 * v) * k); o.location = (h * math.cos(a), h * math.sin(a), zz); keyf(o, "scale", "location", f=i); last = zz
 # --- spray: water flung off the hem of the spinning cape, leaving along the spin and falling like thrown water ---
 for b in range(300):
     f0 = 168 + 72 * rnd.random() ** .7; lane = b % 7; a = math.radians(yaw(f0)) + lane * 2 * math.pi / 7 + rnd.gauss(0, .05); s = .0035 + .0035 * rnd.random() ** 3; o = add(f"Spray{b}", dm, "mid", tint=WATER)

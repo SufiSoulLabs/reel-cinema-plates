@@ -24,6 +24,7 @@ Blender directs the camera and physics in grey clay → look frames set the styl
 | **Build the scene** | |
 | `scripts/blender_worker.py` | 3D layout, camera rigs, physics checks, native Blender beauty. |
 | `scripts/shot_kit.py` | Time, travel, cloth and rigged bodies for any subject. |
+| `scripts/skirt.py`, `scripts/water.py`, `scripts/street.py` | A cloth skirt, water that answers footsteps, an old street. |
 | `scripts/stage_kit.py` | People, ground and props for quick first stills. |
 | `scripts/blocks.py` | **People for painting:** a true body in plain colours. |
 | `scripts/mocap.py` | Real recorded movement and hand shapes on our figure. |

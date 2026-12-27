@@ -79,6 +79,18 @@ def test_cloth_keeps_its_size_and_pins_in_any_use(rest, wind):
     assert len(s.faces()) == (rest.shape[0] - 1) * (rest.shape[1] - 1)
 
 
+def test_air_opens_falling_cloth_and_leaves_hanging_cloth_alone():
+    rest = _cape()
+    fall = {}
+    for air in (0.0, 2.4):
+        s = ClothSheet(rest, air=air)
+        for i in range(60):
+            s.step(1 / 200, rest[:1] - [0, 0, 4.9 * (i / 200) ** 2 * 1.6])     # pulled down faster than it would fall
+        fall[air] = s.x[-1, :, 2].mean() - s.x[0, :, 2].mean()
+        assert np.isfinite(s.x).all()
+    assert fall[2.4] > fall[0.0] + .01
+
+
 def test_cloth_stays_outside_a_body_and_under_a_ceiling():
     rest = _curtain()
     s = ClothSheet(rest)

@@ -99,10 +99,14 @@ Capsule = tuple[Sequence[float], Sequence[float], float]
 class ClothSheet:
     """A light sheet pinned along its first rows: cape, coat tail, flag, curtain, sail or banner.
 
+    `air` (about 2.4 for cotton, 1 for heavy wet cloth, 5 for silk) is air resistance: cloth billows when a body drops and fans out when it turns.
+    `crisp` (0 to 1, about .8) keeps folds broad and soft instead of stringy.
+    `closed=True` joins the last column to the first: a skirt, sleeve or lantern skin.
     `rest` is (rows, columns, 3). Each step takes where the pinned rows are now, and capsules to stay outside of.
     """
 
-    def __init__(self, rest: np.ndarray, *, pinned_rows: int = 1, stiffness: float = 0.82, damping: float = 0.99, floor: float | None = None):
+    def __init__(self, rest: np.ndarray, *, pinned_rows: int = 1, stiffness: float = 0.82, damping: float = 0.99, floor: float | None = None, closed: bool = False, crisp: float = 0.0,
+                 air: float = 0.0):
         self.rest = np.asarray(rest, float)
         if self.rest.ndim != 3 or self.rest.shape[0] <= pinned_rows or self.rest.shape[1] < 2:
             raise ValueError("ClothSheet: rest must be (rows, columns, 3) with free rows below the pinned ones")
@@ -110,6 +114,9 @@ class ClothSheet:
         self.pinned, self.stiffness, self.damping, self.floor, self._dt = pinned_rows, stiffness, damping, floor, None
         self._down = np.linalg.norm(self.rest[1:] - self.rest[:-1], axis=2)
         self._across = np.linalg.norm(self.rest[:, 1:] - self.rest[:, :-1], axis=2)
+        self.closed, self._seam = closed, np.linalg.norm(self.rest[:, :1] - self.rest[:, -1:], axis=2)
+        self.air = air
+        self.crisp, self._wide = crisp, [np.linalg.norm(np.roll(self.rest, -k, 1) - self.rest, axis=2) for k in (2, 4)]
         self._bend = np.linalg.norm(self.rest[2:] - self.rest[:-2], axis=2)
 
     @staticmethod
@@ -121,25 +128,50 @@ class ClothSheet:
         b -= c
 
     def step(self, dt: float, pins: np.ndarray, *, wind: Sequence[float] = (0.0, 0.0, 0.0), gravity: float = 9.8,
-             capsules: Sequence[Capsule] = (), ceiling: tuple[Sequence[float], Sequence[float]] | None = None, passes: int = 14) -> np.ndarray:
-        """Advance `dt` scene seconds (keep it under about 1/150). `ceiling` is (point, up): the sheet stays below it."""
+             capsules: Sequence[Capsule] = (), surface: tuple[np.ndarray, np.ndarray, float] | None = None, ceiling: tuple[Sequence[float], Sequence[float]] | None = None, passes: int = 14) -> np.ndarray:
+        """Advance `dt` scene seconds (keep it under about 1/150). `surface` is (points, outward normals, gap) of a real body to stay outside of. `ceiling` is (point, up): the sheet stays below it."""
         if dt <= 0:
             return self.x
         ratio = 1.0 if self._dt is None else dt / self._dt      # keeps momentum right when the clock changes speed
         push = np.asarray(wind, float) + np.array([0.0, 0.0, -gravity])
         new = self.x + (self.x - self._prev) * ratio * self.damping + push * dt * dt
+        if self.air:
+            speed = (self.x - self._prev) * ratio / dt - 1.5 * np.asarray(wind, float)
+            n = np.cross(np.gradient(self.x, axis=0), np.gradient(self.x, axis=1))
+            n /= np.maximum(1e-9, np.linalg.norm(n, axis=2, keepdims=True))
+            through = (speed * n).sum(2, keepdims=True)
+            new = new - through * (1 - 1 / (1 + self.air * np.abs(through) * dt)) * n * dt
         self._prev, self._dt, x = self.x, dt, new
-        for _ in range(passes):
+        who = None
+        for turn in range(passes):
             x[: self.pinned] = pins
+            if surface is not None and turn % 3 == 0:
+                p, q, gap = surface
+                flat = x.reshape(-1, 3)
+                if turn % 6 == 0:                                   # the nearest skin barely changes within one step
+                    who = ((flat**2).sum(1)[:, None] - 2 * flat @ p.T + (p**2).sum(1)[None]).argmin(1)
+                deep = ((flat - p[who]) * q[who]).sum(1)
+                close = np.linalg.norm(flat - p[who], axis=1) < .14
+                x = (flat + (np.clip(gap - deep, 0, .03) * close)[:, None] * q[who]).reshape(x.shape)
             for e in (0, 1):
                 self._pull(x[e:-1:2], x[e + 1::2], self._down[e::2])
                 self._pull(x[:, e:-1:2], x[:, e + 1::2], self._across[:, e::2])
+            if self.closed:
+                self._pull(x[:, -1:], x[:, :1], self._seam)
             if len(self._bend):
                 w = x[2:] - x[:-2]
                 n = np.linalg.norm(w, axis=2)
                 c = w * (np.minimum(0.0, n - self._bend * self.stiffness) / np.maximum(n, 1e-6) * 0.25)[..., None]
                 x[:-2] += c
                 x[2:] -= c
+            if self.crisp:
+                for k, want in zip((2, 4), self._wide):
+                    m = x.shape[1] if self.closed else x.shape[1] - k
+                    w = np.roll(x, -k, 1) - x
+                    n = np.linalg.norm(w, axis=2)
+                    c = w * (np.minimum(0.0, n - want * self.crisp) / np.maximum(n, 1e-6) * 0.25)[..., None]
+                    c[:, m:] = 0
+                    x = x + c - np.roll(c, k, 1)
             for a, b, r in capsules:
                 a, d = np.asarray(a, float), np.asarray(b, float) - np.asarray(a, float)
                 near = a + np.clip(((x - a) @ d) / max(1e-12, float(d @ d)), 0.0, 1.0)[..., None] * d
@@ -157,7 +189,8 @@ class ClothSheet:
 
     def faces(self) -> list[list[int]]:
         r, c = self.rest.shape[:2]
-        return [[i * c + j, i * c + j + 1, (i + 1) * c + j + 1, (i + 1) * c + j] for i in range(r - 1) for j in range(c - 1)]
+        return [[i * c + j, i * c + j + 1, (i + 1) * c + j + 1, (i + 1) * c + j] for i in range(r - 1) for j in range(c - 1)] + (
+            [[i * c + c - 1, i * c, (i + 1) * c, (i + 1) * c + c - 1] for i in range(r - 1)] if self.closed else [])
 
 
 # --- rigged bodies ------------------------------------------------------------------------------------------------------

@@ -13,6 +13,8 @@ from typing import Any
 
 import numpy as np
 
+from scripts.skirt import Skirt
+
 SIDES, CAP = 20, 9
 HAND, FOOT = ("hand", "thumb", "index", "middle", "ring", "pinky"), ("foot", "ball")
 SKIN, SHIRT, LEGS = ("head", "neck", "lowerarm", *HAND), ("spine", "clavicle", "upperarm"), ("pelvis", "thigh", "calf")
@@ -118,39 +120,9 @@ def skirt_rod(P: dict, skirt: float, build: float = 1.0) -> tuple[np.ndarray, np
     return hips, hem, .16 * build, min(.34, .19 + 0.35 * spread) * build
 
 
-def _skirt(R: dict, P: dict, skirt: float, build: float) -> tuple[np.ndarray, list[list[int]]]:
-    """Waist, hips, hem: wider than deep, like a person."""
-    hips, hem, _, wide = skirt_rod(P, skirt, build)
-    side = R["pelvis"] @ np.array([1.0, 0, 0])
-    keys = [(P["spine_02"], .130, .095), (0.5 * (P["spine_01"] + P["pelvis"]), .172, .120), (hips - [0, 0, .06], .195, .135), (hem, max(.2, wide), max(.15, .74 * wide))]
-    rows = []
-    for (a, xa, ya), (b, xb, yb) in zip(keys, keys[1:]):
-        rows += [((1 - t) * np.asarray(a) + t * np.asarray(b), (1 - t) * xa + t * xb, (1 - t) * ya + t * yb) for t in np.linspace(0, 1, 6, endpoint=False)]
-    rows.append(keys[-1])
-    q = np.linspace(0, 2 * np.pi, 32, endpoint=False)
-    points = []
-    for i, (c, x, y) in enumerate(rows):
-        d = rows[min(i + 1, len(rows) - 1)][0] - rows[max(i - 1, 0)][0]
-        d = d / np.linalg.norm(d)
-        u = side - (side @ d) * d
-        u = u / np.linalg.norm(u)
-        points.append(c + x * np.cos(q)[:, None] * u + y * np.sin(q)[:, None] * np.cross(d, u))
-    thigh = np.stack([P["thigh" + s] + t * (P["calf" + s] - P["thigh" + s]) for s in ("_l", "_r") for t in np.linspace(0, 1, 24)])
-    for i in range(6, len(rows)):                                    # the cloth goes round both thighs, so no leg comes through
-        c, ring = rows[i][0], points[i] - rows[i][0]
-        u, w = ring[0], ring[len(q) // 4]
-        d = np.cross(u, w) / np.linalg.norm(np.cross(u, w))
-        o = thigh - c
-        o = o[abs(o @ d) < .06]
-        if len(o):
-            x, y = np.linalg.norm(u), np.linalg.norm(w)
-            points[i] = c + ring * min(1.35, max(1, float(np.hypot(o @ u / x / x, o @ w / y / y).max()) + .45))      # a wide lunge parts the cloth instead of blowing it up
-    n = len(q)
-    return np.concatenate(points), [[i * n + j, i * n + (j + 1) % n, (i + 1) * n + (j + 1) % n, (i + 1) * n + j] for i in range(len(rows) - 1) for j in range(n)]
-
-
-def person(F: Any, pose: Any, skirt: float = 0.0, bun: bool = False, build: float = 1.0, barefoot: bool = True, look: Any = None) -> dict[str, tuple[np.ndarray, list[list[int]]]]:
-    """`skirt` is the hem height in metres (0 for none); `build` widens the skirt (the body's own build comes from `posed_figure`).
+def person(F: Any, pose: Any, skirt: float = 0.0, bun: bool = False, build: float = 1.0, barefoot: bool = True, look: Any = None, under: bool = False) -> dict[str, tuple[np.ndarray, list[list[int]]]]:
+    """`skirt` is the hem height in metres (0 for none), let fall as real cloth: about a second a picture. In a film give 0 here and step your own
+    `scripts.skirt.Skirt` with `under=True`, so it swings. `build` widens the skirt (the body's own build comes from `posed_figure`).
     `look` is the point the eyes rest on, in the same space as the pose; without it they look straight ahead."""
     pose = pose if isinstance(pose, tuple) else F.pose(pose)
     R, P = pose
@@ -159,10 +131,11 @@ def person(F: Any, pose: Any, skirt: float = 0.0, bun: bool = False, build: floa
     hair = [_hair(F, pose)]
     if bun:
         hair.append(capsule(skull(0, .045, top + .022), skull(0, .047, top + .03), .036, .036))
-    shirt = _real(F, pose, (*SHIRT, "pelvis") if skirt else SHIRT)
-    legs = tuple(n for n in LEGS if not (skirt and n == "pelvis"))
+    shirt = _real(F, pose, (*SHIRT, "pelvis") if skirt or under else SHIRT)
+    legs = tuple(n for n in LEGS if not ((skirt or under) and n == "pelvis"))
     out = {"Skin": _real(F, pose, (*SKIN, *FOOT) if barefoot else SKIN), "Hair": _join(hair), "Shirt": (_loose(*shirt), shirt[1]),
            "Trousers": _real(F, pose, legs if barefoot else (*legs, *FOOT)), **_eyes(F, pose, look)}
     if skirt:
-        out["Tunic"] = _skirt(R, P, skirt, build)
+        cloth = Skirt(F, skirt, flare=.14 * build)
+        out["Tunic"] = cloth.settle(pose), cloth.faces()
     return out

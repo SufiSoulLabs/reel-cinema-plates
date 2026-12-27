@@ -972,12 +972,13 @@ def _make_rcp_blender_helpers(bpy_mod: Any, *, work_dir: Path | None = None) -> 
 
     _CLAY_ROLE_INDEX = {"default": 0, "hero": 1, "mid": 2, "bg": 3}
 
-    def tag_clay_role(obj: Any, role: str = "hero", tint: tuple[float, float, float] | None = None, glow: float = 0.0) -> int:
+    def tag_clay_role(obj: Any, role: str = "hero", tint: tuple[float, float, float] | None = None, glow: float = 0.0, wet: bool = False) -> int:
         """Assign neutral clay value tier via pass_index (hero=1 bright, mid=2 medium, bg=3 dark) for LTX-2.5 silhouette clarity.
 
         `tint` colours a small thing the painter would otherwise have to guess at. Use its true colour (copper bullets, pale water),
         because draft colours often survive into the finished video. Name the thing in the brief as well. `glow` (0 to 1) makes a tinted
         thing shine, such as a lamp: the painter copies the light it sees, so light the layout. The sky colour is scene["clay_sky"] = (r, g, b, strength).
+        `wet` makes a tinted thing mirror the lights (flood water, wet stone, glass, polished metal), so reflections stay the same in every picture.
         Set RCP_CLAY_TINT=0 to render the same scene in plain grey.
         """
         r = str(role or "default").strip().lower()
@@ -985,7 +986,7 @@ def _make_rcp_blender_helpers(bpy_mod: Any, *, work_dir: Path | None = None) -> 
             raise ValueError(f"Invalid clay role {role!r}; allowed={sorted(_CLAY_ROLE_INDEX)}")
         idx = _CLAY_ROLE_INDEX[r]
         if tint is not None and os.environ.get("RCP_CLAY_TINT", "1") != "0":
-            idx = 4
+            idx = 5 if wet else 4
             if obj is not None:
                 obj.color = (*tint, 1.0 - max(0.0, min(1.0, float(glow))))
         if obj is not None:
@@ -2016,7 +2017,15 @@ def _render_blender_chunk_impl(
             cnt.links.new(c_ramp.outputs["Color"], c_mix.inputs[6])
             cnt.links.new(c_info.outputs["Color"], c_mix.inputs[7])
             cnt.links.new(c_mix.outputs[2], c_bsdf.inputs["Base Color"])
-            c_bsdf.inputs["Roughness"].default_value = 0.82
+            c_wet = cnt.nodes.new("ShaderNodeMath")        # index 5: a marker colour with a wet, mirroring surface
+            c_wet.operation = "GREATER_THAN"
+            c_wet.inputs[1].default_value = 4.5
+            cnt.links.new(c_info.outputs["Object Index"], c_wet.inputs[0])
+            c_rough = cnt.nodes.new("ShaderNodeMath")
+            c_rough.operation = "MULTIPLY_ADD"
+            c_rough.inputs[1].default_value, c_rough.inputs[2].default_value = -0.76, 0.82
+            cnt.links.new(c_wet.outputs["Value"], c_rough.inputs[0])
+            cnt.links.new(c_rough.outputs["Value"], c_bsdf.inputs["Roughness"])
             c_glow = cnt.nodes.new("ShaderNodeMath")       # marker colours can shine: alpha below 1
             c_glow.operation = "MULTIPLY_ADD"
             c_glow.inputs[1].default_value, c_glow.inputs[2].default_value = -8.0, 8.0
@@ -2028,7 +2037,11 @@ def _render_blender_chunk_impl(
             cnt.links.new(c_info.outputs["Color"], c_bsdf.inputs["Emission Color"])
             cnt.links.new(c_lit.outputs["Value"], c_bsdf.inputs["Emission Strength"])
             if "Specular IOR Level" in c_bsdf.inputs:
-                c_bsdf.inputs["Specular IOR Level"].default_value = 0.18
+                c_spec = cnt.nodes.new("ShaderNodeMath")
+                c_spec.operation = "MULTIPLY_ADD"
+                c_spec.inputs[1].default_value, c_spec.inputs[2].default_value = 0.42, 0.18
+                cnt.links.new(c_wet.outputs["Value"], c_spec.inputs[0])
+                cnt.links.new(c_spec.outputs["Value"], c_bsdf.inputs["Specular IOR Level"])
             cnt.links.new(c_bsdf.outputs["BSDF"], c_out.inputs["Surface"])
             clay_mat.cycles.emission_sampling = "NONE"      # a glowing thing only looks lit; real light comes from lamps (100 lanterns made a frame take minutes)
             scene.view_layers[0].material_override = clay_mat
