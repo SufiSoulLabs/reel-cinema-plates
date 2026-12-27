@@ -7,7 +7,7 @@ import numpy as np
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-from scripts.mocap import Clip
+from scripts.mocap import Clip, look, mix
 
 SPINE = [("Hips", None, (0, 90, 0)), ("Spine", "Hips", (0, 10, 0)), ("Spine1", "Spine", (0, 20, 0)), ("Neck", "Spine1", (0, 20, 0)), ("Head", "Neck", (0, 10, 0))]
 LIMBS = [(s + n, s + p if p in ("Shoulder", "Arm", "ForeArm", "UpLeg", "Leg", "Foot") else p, tuple(np.array(o) * [k, 1, 1])) for s, k in (("Left", 1), ("Right", -1)) for n, p, o in (
@@ -78,3 +78,27 @@ def test_broken_files_are_refused(tmp_path):
     p.write_text("\n".join(p.read_text().splitlines()[:-1]))
     with pytest.raises(ValueError, match="cut-off"):
         Clip(p)
+
+
+def test_mix_takes_one_leg_from_another_clip_and_leaves_the_rest(tmp_path):
+    F = _figure()
+    stand = Clip(_bvh(tmp_path / "a.bvh", [((0, 90, 0), {})])).pose(F, 0)
+    tuck = Clip(_bvh(tmp_path / "b.bvh", [((0, 90, 0), {"LeftUpLeg": (0, -90, 0), "RightUpLeg": (0, -90, 0), "Hips": (0, 0, 90)})])).pose(F, 0)
+    P = mix(F, stand, tuck, ("thigh_l",), lift=1.0)[1]
+    assert P["foot_l"][1] - P["thigh_l"][1] < -.4                # forward for the body it is now on, though that clip was turned
+    assert np.allclose(P["foot_r"], stand[1]["foot_r"] + [0, 0, 1]) and np.allclose(P["hand_r"], stand[1]["hand_r"] + [0, 0, 1])
+    half = mix(F, stand, tuck, ("thigh_l",), u=.5)[1]
+    assert np.linalg.norm(half["calf_l"] - half["thigh_l"]) == pytest.approx(.21)
+    with pytest.raises(ValueError, match="no such bones"):
+        mix(F, stand, tuck, ("tail",))
+
+
+def test_look_turns_the_face_to_the_target_within_reason(tmp_path):
+    F = _figure()
+    body = Clip(_bvh(tmp_path / "a.bvh", [((0, 90, 0), {})])).pose(F, 0)
+    ahead = np.array([0, -1.0, 0])
+    at = body[1]["head"] + [1, -1, 0]
+    assert np.allclose(look(F, body, at, u=1)[0]["head"] @ ahead, [.7071, -.7071, 0], atol=.02)
+    far = look(F, body, body[1]["head"] + [1, .5, 0], u=1, limit=60)[0]["head"] @ ahead
+    assert np.degrees(np.arccos(-far[1])) == pytest.approx(60, abs=1)
+    assert np.allclose(look(F, body, at)[1]["hand_l"], body[1]["hand_l"])

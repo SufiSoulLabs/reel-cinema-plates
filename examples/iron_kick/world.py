@@ -1,6 +1,7 @@
 """Iron Kick, first grey stills. MOMENT=strike: a noodle cook hits the ball in mid-air. MOMENT=stop: a grandmother stops it with her broom.
 
-Needs MPFB_DATA (see examples/monsoon/README.md). Kung fu football, original people, place and story.
+Needs MPFB_DATA (see examples/monsoon/README.md) and, for the strike, MOCAP: the unpacked folder of ACCAD `Male2_bvh.zip`.
+Movement: Open Motion Project by ACCAD/The Ohio State University, CC BY 3.0. Kung fu football, original people, place and story.
 """
 import json
 import math
@@ -24,11 +25,13 @@ import numpy as np
 from mathutils import Vector, noise
 
 import scripts.posed_figure as F
+from scripts.mocap import Clip, look, mix
 import scripts.stage_kit as stage
 from scripts.stage_kit import box, clod, dress, grid, mesh, rod, shoot
 
 tag = stage.tag = RCP_BLENDER["tag_clay_role"]                          # noqa: F821
 rnd = random.Random(5)
+EARTH, LEATHER = (.42, .31, .21), (.62, .58, .50)
 A = lambda *v: np.array(v, float)
 
 
@@ -39,7 +42,7 @@ def pitch(trench=False):        # beaten earth, with a furrow torn by the ball
         if trench and y < 0:
             z += -0.20 * math.exp(-(x / 0.22) ** 2) + 0.13 * math.exp(-((abs(x) - 0.42) / 0.16) ** 2) * (1 + noise.noise(Vector((x * 5, y * 3, 2))))
         return x, y, z
-    grid("Pitch", ground, 400, 260, "mid")
+    grid("Pitch", ground, 400, 260, "mid", tint=EARTH)
 
 
 def village(sign, shift=0):              # tiled houses on terraces, then mountains
@@ -62,7 +65,7 @@ def ball(at, push, squash):     # a leather football pressed flat along `push`
         q.co += d * (-h * squash if h < 0 else 0.12 * h) + (q.co - d * h) * 0.22 * squash
     for p in o.data.polygons:
         p.use_smooth = True
-    tag(o, "hero")
+    tag(o, "hero", LEATHER)
 
 
 base = dict(pit=0, yaw=0, roll=0, sp=0, tw=0, hp=0, el=A(.4, 1, 0), er=A(-.4, 1, 0), kl=A(.1, -1, 0), kr=A(-.1, -1, 0), al=A(.05, -.1, -1), ar=A(-.05, -.1, -1), cl=20, cr=20)
@@ -70,19 +73,29 @@ if MOMENT == "strike":
     pitch()
     village(1)
     village(1, -44)
-    R, P, top = dress(F, {**base, "pel": A(0, 0, 1.42), "pit": 38, "roll": 14, "yaw": 20, "sp": -7, "tw": -12, "hp": -34, "hl": A(.72, .30, 1.95), "hr": A(-.62, .52, 1.42), "al": A(1, .1, .6), "ar": A(-1, .4, -.3),
-                       "fr": A(-.10, -.86, 1.62, 14, -72), "fl": A(.26, .42, 1.02, 6, 62), "kr": A(-.2, -.3, 1), "kl": A(.5, -1, .5), "cl": 8, "cr": 12}, colours=WEAR)
-    go = A(0.0, -1, .26) / np.linalg.norm(A(0.0, -1, .26))                      # a thrust kick: foot square to the shin, sole flat on the ball
-    ball(0.80 * P["foot_r"] + 0.20 * P["ball_r"] + go * 0.150, go, 0.50)
+    # a recorded kick, with the standing leg tucked as in a recorded leap; heading turns the foot toward -y
+    clips, name, t = Path(os.environ["MOCAP"]), "G20_ReverseSpinCrescentRight", 1.0
+    clip = Clip(clips / f"Male2_{name}.bvh")
+    _, P = clip.pose(F, t)
+    s, tuck = ("r", "l") if P["foot_r"][2] > P["foot_l"][2] else ("l", "r")
+    foot = P["foot_" + s] - P["pelvis"]
+    air = mix(F, clip.pose(F, t, heading=-90 - math.degrees(math.atan2(foot[1], foot[0]))), Clip(clips / "Male2_C19_RunToJumpToWalk.bvh").pose(F, 0.87), ("thigh_" + tuck,), u=0.3, lift=0.45)
+    shift = A(*(-air[1]["pelvis"][:2]), 0)
+    air = air[0], {b: v + shift for b, v in air[1].items()}
+    go = air[1]["foot_" + s] - air[1]["calf_" + s]
+    go = go / np.linalg.norm(go)                       # lands along the shin
+    at = air[1]["foot_" + s] + go * 0.135
+    R, P, top = dress(F, look(F, air, at), colours=WEAR)
+    ball(at, go, 0.50)
     S0, C0 = R["pelvis"], P["pelvis"]
     def apron(u, v):            # a long cook's apron streaming back between the legs
         x = (u - 0.5) * (0.34 + 0.22 * v)
         return C0 + S0 @ A(x, -0.165 + 0.02 * math.cos(x * 9), 0.10) + v * A(0.10, 0.62, -0.42) * 0.95 + A(0, 0, 0.055) * math.sin(9 * v + 5 * u) * v + A(0.05 * math.sin(7 * v), 0, 0)
-    grid("Apron", apron, 24, 40, "hero", 0.006)
+    grid("Apron", apron, 24, 40, "hero", 0.006, tint=WEAR["Tunic"])
     for k in range(230):        # the pitch jumps: dust and clods in a low, uneven crown
         a, r = rnd.uniform(0, 6.283), 0.5 + 3.6 * rnd.random() ** 0.7
-        clod((r * math.cos(a), r * math.sin(a), 0.05 + rnd.random() ** 2.2 * (1.1 - 0.16 * r)), rnd.uniform(0.008, 0.045) * (1.5 if rnd.random() < 0.08 else 1), rnd)
-    shoot((2.35, -2.25, 0.42), (0.0, -0.36, 1.46), 28)      # from his side, so foot, ball and face all read
+        clod((r * math.cos(a), r * math.sin(a), 0.05 + rnd.random() ** 2.2 * (1.1 - 0.16 * r)), rnd.uniform(0.008, 0.045) * (1.5 if rnd.random() < 0.08 else 1), rnd, tint=EARTH)
+    shoot((2.35, -2.25, 0.42), (0.0, -0.40, 1.36), 31)      # from his side, so foot, ball and face all read
 else:
     pitch(trench=True)
     village(1)
@@ -102,7 +115,7 @@ else:
         c = P["pelvis"] + A(0, -0.02, 0.10) + v * A(0, 0.02, -0.50)
         r = 0.150 + 0.085 * v + 0.012 * v * math.sin(11 * a)
         return c + A(1.12 * r * math.cos(a), r * math.sin(a), 0)
-    grid("Skirt", skirt, 66, 14, "hero", 0.006)
+    grid("Skirt", skirt, 66, 14, "hero", 0.006, tint=WEAR["Tunic"])
     for s in (-1, 1):           # the goal: two bent poles and a bar
         rod((s * 2.2, 0.55, 0), (s * 2.12, 0.55, 2.25), 0.045, "mid")
     rod((-2.35, 0.55, 2.22), (2.35, 0.55, 2.28), 0.045, "mid")

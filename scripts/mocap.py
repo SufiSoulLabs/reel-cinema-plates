@@ -155,4 +155,40 @@ class Clip:
         return R, P
 
 
+def mix(F: Any, base: tuple[dict, dict], other: tuple[dict, dict], bones: tuple[str, ...], u: float = 1.0, lift: float = 0.0) -> tuple[dict, dict]:
+    """`base` with the named bones (and all below them) taken from `other`, `u` of the way; `lift` raises the body by metres.
+    A flying kick nobody recorded: kick for the body, `("thigh_l",)` from a leap. Limbs keep their angle to the pelvis."""
+    if missing := [b for b in bones if b not in F.PAR]:
+        raise ValueError(f"no such bones: {missing}")
+    (Ra, Pa), (Rb, _) = base, other
+    to, taken, R, P = Ra["pelvis"] @ Rb["pelvis"].T, set(), {}, {}
+    for b in F.order:
+        q = F.PAR[b]
+        if b in bones or q in taken:
+            taken.add(b)
+            R[b] = _between(Ra[b], to @ Rb[b], u)
+        else:
+            R[b] = Ra[b]
+        q = q if q in P else "pelvis"
+        P[b] = Pa[b] + [0, 0, lift] if b == "pelvis" else P[q] + R[q] @ (F.H[b] - F.H[q])
+    return R, P
+
+
+def look(F: Any, body: tuple[dict, dict], at: Any, u: float = 0.8, limit: float = 70.0) -> tuple[dict, dict]:
+    """Turn the head (and the neck by half) toward a point: recorded people look at nothing. No more than `limit` degrees off the chest."""
+    R, P = dict(body[0]), dict(body[1])
+    aim, face = np.asarray(at, float) - P["head"], np.array([0.0, -1.0, 0.0])
+    chest = R["spine_03"] @ face
+    aim = aim / np.linalg.norm(aim)
+    off = math.degrees(math.acos(max(-1.0, min(1.0, float(aim @ chest)))))
+    if off > 175:
+        raise ValueError("the target is straight behind; turn the body first")
+    if off > limit:
+        aim = _between(np.eye(3), _swing(chest, aim), limit / off) @ chest
+    want = _swing(chest, aim) @ R["spine_03"]          # keeps the head's own up, so it does not roll
+    R["neck_01"], R["head"] = _between(R["neck_01"], want, u / 2), _between(R["head"], want, u)
+    P["head"] = P["neck_01"] + R["neck_01"] @ (F.H["head"] - F.H["neck_01"])
+    return R, P
+
+
 _NEXT = {f"{a}_{s}": f"{b}_{s}" for s in "lr" for a, b in (("clavicle", "upperarm"), ("upperarm", "lowerarm"), ("lowerarm", "hand"), ("thigh", "calf"), ("calf", "foot"), ("foot", "ball"))}

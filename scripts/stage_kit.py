@@ -53,13 +53,13 @@ def box(x, y, z, sx, sy, sz, role, rz=0.0):
     tag(bpy.context.object, role)
 
 
-def clod(p, r, rnd, role="mid"):     # a torn lump of earth
+def clod(p, r, rnd, role="mid", tint=None):     # a torn lump of earth, stone, ice
     bpy.ops.mesh.primitive_ico_sphere_add(subdivisions=2, radius=r, location=p)
     o, k = bpy.context.object, rnd.uniform(0, 50)
     for q in o.data.vertices:
         q.co *= 1 + 0.75 * noise.noise(q.co / r * 1.3 + Vector((k, 0, 0)))
     o.scale = (rnd.uniform(0.8, 1.5), rnd.uniform(0.7, 1.2), rnd.uniform(0.5, 0.9))
-    tag(o, role)
+    tag(o, role, tint)
 
 
 WEAR = {"Skin": (.50, .29, .19), "Hair": (.035, .03, .03)}

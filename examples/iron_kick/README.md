@@ -4,4 +4,4 @@ Kung fu football with original people, place and story. A noodle cook leaps on a
 
 State: two grey key moments, being painted. Next: approve the look, then animate the run-up, the frozen strike with an orbit, the ball's flight and the stop.
 
-Run with `MOMENT=strike` or `MOMENT=stop`, and `MPFB_DATA` as in [`examples/monsoon`](../monsoon). Wording is in [`look_briefs.json`](look_briefs.json).
+Run with `MOMENT=strike` or `MOMENT=stop`, `MOCAP` (the unpacked ACCAD `Male2_bvh.zip`; movement credit: Open Motion Project by ACCAD/The Ohio State University, CC BY 3.0), and `MPFB_DATA` as in [`examples/monsoon`](../monsoon). Wording is in [`look_briefs.json`](look_briefs.json).
