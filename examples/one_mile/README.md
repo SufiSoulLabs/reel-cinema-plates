@@ -2,6 +2,8 @@
 
 The owner's words: "the bullet travelling a mile, through many things before reaching its goal. With slow motion, 360, etc." The feeling comes from the long shot in *Wanted*; the scene is ours. 15 seconds, vertical, one unbroken shot.
 
+The owner confirmed this reading of the scene. The ending is still open; proposed: the bullet shatters a blade an inch from someone's throat, so the shot is a rescue.
+
 **To beat:** *Mile-Long Bullet* (`references/floor_v84_one_take_bullet_sheet.jpg`), 7 seconds, no cuts. What held it back:
 
 - The camera sat behind the bullet's tail, so every obstacle felt the same. A bullet seen from behind is also just a grey disc.
