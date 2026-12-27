@@ -6,6 +6,7 @@
 
 | Gap or idea | Next step | Source |
 | :--- | :--- | :--- |
+| **Real body movement** | Our figures are posed by hand, and movement is what viewers notice first in fake video. Start from recorded movement: Ohio State's ACCAD library is listed as CC BY 3.0 (credit needed; confirm on their page), CMU's terms are described differently by different sites. Map one clip onto our figure and compare side by side | [ACCAD](https://accad.osu.edu/research/motion-lab/mocap-system-and-data), [viewer study](https://dl.acm.org/doi/10.1145/3772318.3791799) |
 | **Real faces and hands** | The close pass (`scripts/close_pass.py`) fixes stills; whether it survives the video render is not known yet. There is no automatic check; consider a similarity score against the subject sheet | our stills, [VBench-2.0](https://arxiv.org/abs/2503.21755) |
 | **Large orbits round one character** | Compare our chained beats with a model made for 360 degree orbits. Wants about 48 GB, output 480x832 | [WorldCast](https://github.com/PixCtrol/WorldCast) |
 | **Water, slow motion and detail** | Test the official adapters one at a time. The official copies need their terms accepted; WanGP hosts the detail one | [Lightricks](https://huggingface.co/Lightricks) |
@@ -16,6 +17,7 @@
 | **One low sun and real haze** | Depth and scale for very little render time | [Higgsfield](https://higgsfield.ai/@higgsfield.studio/blogs/how-10-ai-agents-built-a-cinematic-city-in-blenderr), [cinematic-city-blender](https://github.com/Prithvi-Web/cinematic-city-blender) |
 | **Hit stop** | About 0.1 s at 0.3 speed on contact, and something new every 1 to 2 s | [fight-kit](https://github.com/rogygt/fight-kit) |
 | **Shimmer and odd-frame checks** | Compare outside the repaired area; catches flicker the current gate misses | [blender-skills](https://github.com/EL4CTEO/blender-skills), [video-director](https://github.com/win4r/video-director) |
+| **Another renderer that takes a rough 3D scene plus a look** | Released code to look at only if LTX-2.5 stalls. Licences not checked | [SolarRenderer](https://github.com/Enderfga/SolarRenderer), [Coarse-to-Real](https://github.com/GonzaloGNogales/coarse2real), [list](https://github.com/GenRender-Hub/Awesome-Generative-Renderers) |
 
 ## 2. Borrowed craft, ready to use
 
@@ -31,3 +33,19 @@
 | Checking a scene before rendering | Sweep it in zoomed tiles and ask of each part: recognisable, right way round, touching what it should, physically plausible? Became our `check_props` and the stranger test | [blender-qa](https://github.com/nonsenseblue/blender-qa) (no licence stated: ideas only) |
 | Judging your own work | A separate reviewer who only looks for faults, given close crops one feature at a time, and no verdict words like "looks right" | [claude-modeling-skills](https://github.com/colinurbs/claude-modeling-skills) (MIT) |
 | Two similar characters or objects | One marker colour each in the grey model, worded as "only a marker, never its colour"; say exactly how many there are | [One Pair](https://higgsfield.ai/@khaledelrefay/blogs/one-pair-behind-the-film) |
+
+## 3. What research says (read December 2026)
+
+| Finding | What we do about it | Source |
+| :--- | :--- | :--- |
+| Draft colours bled into the finished video in 27 to 64% of probes, across 12 models | A marker colour must be the thing's **true** colour, never an arbitrary label | [survey of 72 systems](https://arxiv.org/abs/2612.02428) |
+| Stiff placeholder limbs give stiff people; the more detailed the grey model, the more literally it is copied | Fix the movement in grey. The video model will not loosen it | same |
+| A portrait used as reference also copies its pose and background | Take the face only: crop close, plain background, and say what may change | same |
+| Asking "is it better or worse?" caught only 17 to 30 of 45 harmful edits; narrow measured questions worked | Check one named thing at a time, close up | [ProxyVerse](https://arxiv.org/abs/2611.36315) |
+| 490 viewers: they judge by how people move and behave. A second study: movement is mentioned most, but missing skin, hair and cloth texture is what gives fakes away reliably | Spend first on movement, then on skin, hair and cloth close up | [study 1](https://dl.acm.org/doi/10.1145/3772318.3791799), [study 2](https://dl.acm.org/doi/10.1145/3772363.3799321) |
+| Awe comes from something vast that does not fit what we already know. An unfamiliar view scored 4.6 against 4.0 for a familiar one (40 students, still pictures in VR: a hint, not proof) | Every film needs one thing nobody has seen before, and room around it to feel its size | [Ochadleus 2023](https://pmc.ncbi.nlm.nih.gov/articles/PMC9992215/) |
+| 204 clips that give people chills, tested on 600 viewers; the top ten work about 9 times in 10 | Study the top ten with the owner. The papers do not say which moments cause it | [ChillsDB](https://www.nature.com/articles/s41597-023-02064-8) |
+| Slow motion (a game maker's advice): start it a split second *after* the hit, ease in and out, keep it short, let the hero move a little faster than the world | Try the hero at a slightly faster clock than the rain | [Slow-mo tips](https://gamedeveloper.com/design/slow-mo-tips-and-tricks) |
+| A near-silent beat before a loud hit makes it land harder; sound should slow with the picture | Plan the silence before the bullets stop | [Krotos](https://krotos.studio/blog/the-power-of-silence-times-when-less-was-more-in-sound-design), [CRI](https://blog.criware.com/index.php/2024/06/03/bullet-time/) |
+
+**Looked for and not found:** how long a slow-motion hold should last, and how the long bullet shot in *Wanted* was planned.

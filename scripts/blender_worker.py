@@ -975,8 +975,8 @@ def _make_rcp_blender_helpers(bpy_mod: Any, *, work_dir: Path | None = None) -> 
     def tag_clay_role(obj: Any, role: str = "hero", tint: tuple[float, float, float] | None = None) -> int:
         """Assign neutral clay value tier via pass_index (hero=1 bright, mid=2 medium, bg=3 dark) for LTX-2.5 silhouette clarity.
 
-        `tint` colours a small thing the painter would otherwise have to guess at (copper bullets, pale blue water). Name the thing in
-        the brief as well. Set RCP_CLAY_TINT=0 to render the same scene in plain grey.
+        `tint` colours a small thing the painter would otherwise have to guess at. Use its true colour (copper bullets, pale water),
+        because draft colours often survive into the finished video. Name the thing in the brief as well. Set RCP_CLAY_TINT=0 to render the same scene in plain grey.
         """
         r = str(role or "default").strip().lower()
         if r not in _CLAY_ROLE_INDEX:
