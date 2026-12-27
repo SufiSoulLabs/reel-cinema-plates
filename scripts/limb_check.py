@@ -15,7 +15,7 @@ from typing import Any
 import numpy as np
 from PIL import Image
 
-MOVED = 0.05         # more than this and the picture and the layout disagree
+MOVED = 0.03         # at .046 an opening picture made her legs cross and slide in the finished film; good pictures measured .008 to .02
 
 
 def _runs(line: np.ndarray, least: int) -> int:
