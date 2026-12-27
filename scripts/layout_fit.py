@@ -52,6 +52,14 @@ def fit(layout: Image.Image, painted: Image.Image, hero: tuple[int, int, int, in
     return float((a * b).sum() / (np.sqrt((a * a).sum() * (b * b).sum()) + 1e-9))
 
 
+def crop_to(picture: Image.Image, width: int, height: int) -> Image.Image:
+    """The middle of a picture at exactly the video's shape and size. A 768x1344 picture in a 9:16 film came back with a white line top and bottom."""
+    k = min(picture.width / width, picture.height / height)
+    w, h = round(width * k), round(height * k)
+    x, y = (picture.width - w) // 2, (picture.height - h) // 2
+    return picture.convert("RGB").crop((x, y, x + w, y + h)).resize((width, height), Image.Resampling.LANCZOS)
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("layout", type=Path)

@@ -325,6 +325,7 @@ def ensure_wangp_env(wangp_dir: Path | str, *, python_exe: str | None = None) ->
             subprocess.run(["git", "clone", "--no-checkout", "--depth", "1", WANGP_REPO_URL, str(wangp_dir)], check=True)
         subprocess.run(["git", "-C", str(wangp_dir), "fetch", "--depth", "1", "origin", WANGP_COMMIT], check=True)
         subprocess.run(["git", "-C", str(wangp_dir), "checkout", "-q", WANGP_COMMIT], check=True)
+    allow_pinned_pictures(wangp_dir)
     if python_exe:
         return str(python_exe)
     venv = wangp_dir.parent / "wangp-py311"
@@ -350,6 +351,25 @@ def ensure_wangp_env(wangp_dir: Path | str, *, python_exe: str | None = None) ->
     return str(py)
 
 
+def allow_pinned_pictures(wangp_dir: Path | str) -> bool:
+    """Let WanGP's layout-to-render mode take painted pictures inside a take, not only first and last.
+
+    Its engine pins them exactly like the end picture, but the mode's settings switch that off. True when it is on, also if it already was.
+    """
+    vfx = Path(wangp_dir) / "models" / "ltx2" / "vfx.py"
+    text = vfx.read_text(encoding="utf-8") if vfx.is_file() else ""
+    off = (('"TE", "custom_frames_injection": False,', '"TE", "custom_frames_injection": layout,'),
+           ('"one_image_ref_needed": True, "one_image_ref_only": True,', '"at_least_one_image_ref_needed": True,'))
+    if all(new in text for _, new in off):
+        return True
+    if not all(text.count(old) == 1 for old, _ in off):
+        return False
+    for old, new in off:
+        text = text.replace(old, new)
+    vfx.write_text(text, encoding="utf-8")
+    return True
+
+
 def build_wangp_ltx25_job(
     *,
     prompt: str,
@@ -358,6 +378,7 @@ def build_wangp_ltx25_job(
     extra_keyframes: list[Path | str] | None = None,
     end_frame: Path | str | None = None,
     audio_guide: Path | str | None = None,
+    pins: dict[int, Path | str] | None = None,
     guidance_phases: int = 2,
     tiled_phase2: bool | None = None,
     num_frames: int = 73,
@@ -366,7 +387,11 @@ def build_wangp_ltx25_job(
     seed: int = 42,
     vram_gb: float = 16.0,
 ) -> dict[str, Any]:
-    """Build validated WanGP headless settings JSON for LTX-2.5 22B INT8 ConvRot Layout-To-Render (T4/L4/A100)."""
+    """Build validated WanGP headless settings JSON for LTX-2.5 22B INT8 ConvRot Layout-To-Render (T4/L4/A100).
+
+    `pins` holds painted pictures at frames inside the take, {frame counted from 0: picture}, after `allow_pinned_pictures()`. Each must show
+    what the layout shows at that frame. Pictures of another shape than the video get white edges: crop them first with `layout_fit.crop_to`.
+    """
     n_f = snap_ltx25_frames(num_frames)
     # Default 768x1344 on 16GB T4 (~7 min/beat, proven crisp after 1080x1920 Lanczos finish); 1088x1920 on >=22GB
     def_w, def_h = (768, 1344) if float(vram_gb) < 22.0 else (1088, 1920)
@@ -399,6 +424,13 @@ def build_wangp_ltx25_job(
         "force_fps": "control",
         "seed": int(seed),
     }
+    if pins:
+        inside = sorted((int(f), str(p)) for f, p in pins.items())
+        if inside[0][0] < 1 or inside[-1][0] > n_f - 2:
+            raise ValueError(f"pins must lie inside the take, frames 1 to {n_f - 2}: {[f for f, _ in inside]}. Use hero_frame and end_frame for its ends")
+        job["video_prompt_type"] = vpt.replace("VGI", "VGIF")
+        job["image_refs"] = [p for _, p in inside] + refs                    # the pinned ones first, the look picture last
+        job["frames_positions"] = " ".join(str(f + 1) for f, _ in inside)    # WanGP counts from 1
     if end_frame:
         job["image_prompt_type"] = "TE"
         job["image_end"] = str(end_frame)
