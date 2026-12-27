@@ -9,19 +9,12 @@
  {
   "name": "b2",
   "from": 124,
-  "to": 204,
+  "to": 308,
   "seed": 42,
-  "prompt": "A finished live-action film shot with the materials, light and palette of the first picture. In very slow motion the woman in the soaked saffron cotton cape rises, the heavy wet cloth swinging wide and throwing clear drops from its hem. Warm lantern light comes through the cloth and glints on each drop. Black rippling water under her bare feet. Real water, real wet cotton, natural skin with pores, live-action 35mm film footage. The sound is a low hush, slow heavy cloth, and single drops of water."
+  "prompt": "A finished live-action film shot with the materials, light and palette of the first picture. In very slow motion the woman in the soaked saffron cotton cape rises, the heavy wet cloth swinging wide and throwing clear drops from its hem. Warm lantern light comes through the cloth and glints on each drop. Black rippling water under her bare feet. She turns to face us and lifts one open palm, and a flock of small solid copper bullets comes to rest in the empty air in front of it, points toward her hand, lantern light sliding along the polished copper. Her face is calm, brow smooth, lips closed. Real water, real wet cotton, natural skin with pores, live-action 35mm film footage. The sound is a low hush, slow heavy cloth and single drops of water, thinning to near silence, then one soft low note as the bullets stop."
  },
  {
   "name": "b3",
-  "from": 204,
-  "to": 308,
-  "seed": 42,
-  "prompt": "A finished live-action film shot with the materials, light and palette of the first picture. In very slow motion the woman lifts one open palm and a flock of small solid copper bullets comes to rest in the empty air in front of it, points toward her hand, lantern light sliding along the polished copper. Her face is calm, brow smooth, lips closed. The wet saffron cape settles in heavy folds. Real water, real wet cotton, natural skin with pores, live-action 35mm film footage. The sound thins to near silence, then one soft low note as the bullets stop."
- },
- {
-  "name": "b4",
   "from": 308,
   "to": 356,
   "seed": 42,
