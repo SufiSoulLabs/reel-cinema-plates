@@ -115,7 +115,7 @@ Every technical check had passed on a film whose story did not read. `scripts/st
 
 The painter copies the body it is given and **invents whatever it cannot see.** Work in this order; each step has cost us a round of deformed pictures.
 
-1. **A true body in plain colours:** [`scripts/blocks.py`](scripts/blocks.py), real hands and bare feet, each garment its own colour, clothes without folds. Tube bodies came back as deformed people ([why](references/why_ai_deforms_people.md)). Never give LTX a block person without a painted first picture: that made a puppet.
+1. **A true body in plain colours:** [`scripts/blocks.py`](scripts/blocks.py), real hands and bare feet, each garment its own colour, clothes without folds. Tube bodies came back as deformed people ([why](references/what_ai_gets_wrong.md)). Never give LTX a block person without a painted first picture: that made a puppet.
 2. **Movement from a real person.** 45 kicks, blows, flips, vaults and falls are ready: `Move("back").pose(F, t)` in [`scripts/mocap.py`](scripts/mocap.py), list and required credits in [`references/motion`](references/motion/README.md). Any BVH clip works too (`Clip`; ACCAD is CC BY 3.0). `mix` joins two for what nobody recorded, `look` turns the face to what matters. Pose by hand only what is left, with [`poses.md`](references/anatomy/poses.md) open: one long line, weight on one leg, no two limbs alike.
 3. **Hands from animators:** `mocap.hands(F, body, shape="open"|"loose"|"fist"|"reach")`. It also limits recorded wrists, which are often bent back double. For a flat palm to the camera, fan the fingers (`sl`, `sr`) and stand the thumb out (`tl`, `tr`, about 28), or it points at the lens and vanishes.
 4. **Face, both arms and both legs in sight of the camera, at every key picture.** *Monsoon*'s duck was seen from behind under a cape: the painter gave her three hands once and sat her up the next time, whatever the words said. So we turned her to face us and opened the cape behind her. Draw the pose from seven angles in one small sheet first (seconds), then change the turn, the camera or the clothes. A skirt that balloons or a cape that falls across the front hides limbs too. Keep whole feet inside the frame.
@@ -127,37 +127,41 @@ The painter copies the body it is given and **invents whatever it cannot see.** 
 
 ## 5. Look frames and prompts
 
-**Look frames**
-- Make them with [`scripts/look_frames.py`](scripts/look_frames.py): free on a T4, about a minute each. Compare two or three seeds.
-- **When pictures stay artificial, change the painter before the wording.** The owner asked "is it the model that turns Blender into stills?" after many rounds of rewording. It was: same layout, same subject, and FLUX.2 klein 4B painted a real woman, hand and street where Qwen-Image-Edit-2511 kept the doll look, dropped lanterns and invented three big bullets. klein is now the default; `"painter": "qwen"` brings the old one back. The two never saw word-for-word identical text, but the gap held on two films ([side by side](examples/monsoon/stills/two_painters.jpg)).
-- **Name what a thing looks like, never by a word that is also an object.** "A thread of torn rain behind each bullet" was painted as bullets hanging on threads from her hands. Say "a faint streak of mist", say where ("high above her"), and say the hands are empty.
-- **Small hard things are laid over the film, never painted.** Three wordings for the same bullets gave strings, bullets stuck on fingers and two ladders of bullets, while our 3D ones were right all along. Mark them with `RCP_BLENDER["mark_overlay"]([...])`: they leave every layout, render with mode `overlay`, and go on with `scripts/lay_over.sh` before `phone_finish.sh`. Take them out of every brief too. Use it for anything under about 32 pixels, and for most shiny props. Works on *Monsoon*'s film. If they are hard to see on a phone, raise the brightness (sixth value of `lay_over.sh`, 1.7 there), not the size; render fast ones with 32 samples or more, or their blur turns to dots. Reasons and what else to try for hands and fast limbs: `references/small_fast_hidden.md`.
-- **One word can change a costume.** "Toggle" brought cord ties; "round button" does not. "Fine rings in the water" put rings on her fingers; say "ripples". Describe the same garment in the same words in every brief, or the collar changes between pictures.
-- **klein stops reading at 512 tokens, about 360 words, and says nothing.** Our 590-word brief lost everything about dusk, wet clothes and lanterns, so she came out dry in grey daylight. `look_frames.py` now refuses longer briefs. Put the light first, then the moment, the person, the clothes, the place.
-- **Light the layout itself:** `tag_clay_role(..., glow=)` for lamps, `scene["clay_sky"]` for the sky, real lamps and a sun. The video model follows the layout too. Lighting it did not rescue a cut-off brief, so do both.
-- **Changing only the light of a finished still works** as a second pass with a short text, but it can dull metal. Prefer one pass.
-- Paint the first frame over `[clay_f0.png]` **alone**, because a second picture can pull the framing off the 3D. Add a subject sheet only when the subject must match another shot, then compare the framing with the clay.
-- **Changed the layout? Reread every brief.** The words go stale silently: ours still described the old cape and arms after the 3D was fixed, and the painter obeys words as well as shapes. Never mention what cannot be seen in that frame; the painter invents it, usually too large.
-- **Never repaint a painted picture.** The second pass bakes it: crusty freckles, posterised cloth. Go back to the clay or the first painting and put every wish in one brief.
-- **Measure every key picture against its layout** with [`scripts/layout_fit.py`](scripts/layout_fit.py) before any video. Pass the hero's true shape with `--mask`, and read it beside `overlap` in `limb_check.py`: the overall score passed a cape on the wrong side and a straightened head; overlap sees the cape, the rim score sees the head. Rank by both, look at the pink outline, and pin only pictures that sit in it. *Monsoon*'s spin came back as a gorgeous picture of another pose in another street; as a key frame it would have made the film jump. A mismatch is still a fine poster: keep it, but repaint, or skip that key frame and let the video run between two that fit.
-- **Take out what the painter invented** with [`scripts/strays.py`](scripts/strays.py). It learns the colour, size and shape of any tinted small thing (bullets, petals, beads, leaves) from the layout, numbers the extras in the painting, and erases the ones you name. Colourless things such as rain are beyond it. Extras left in would flicker in the video, because the layout does not have them.
-- **Describe only what is inside the frame.** `out_of_picture` in `scripts/skeleton.py` lists the hands, feet and head a view cuts off; go by it, not by memory. We wrote this rule down, broke it, and got a third hand coming out of a cape: the outline check passed it and the owner saw it. A close portrait whose brief mentioned bare feet and trousers came back as a full-length shot; a spin whose brief kept a sentence about bullets came back full of bullets the layout did not have. When one text serves several key pictures, go through it once per picture and cut what that frame does not show. It works the other way too: whatever must stay the same across pictures (a fringe, a scar, a badge) has to be written in every one, or each painting guesses.
-- **Body words act on the whole pose.** "Weight on one hip" put her hand on her hip and closed the cape over the dress. For a pose the 3D already shows, say only where each hand is.
-- Words like "a few faint freckles" are painted at full strength. Leave a small detail out, or expect a lot of it.
-- For long takes, paint the last frame over `[clay_fend.png, f0]` so palette and light match at both ends.
-- **Show every key element in the first frame.** Anything the model has not seen, it will invent.
-- Never start a beat on a frozen splash. Begin on tension just before the event, or in smooth motion.
+### Painting the key pictures: the recipe that works now
 
-**Prompts**
-- Write 4–8 flowing present-tense sentences, most important first. The order is in playbook 2.2. The layout already directs motion, so spend words on material, light, air and sound.
-- Name what can be seen. Hollow words (`cinematic`, `masterpiece`, `8k`, `epic`, `stunning`, `beautiful lighting`) are rejected by `lint_antislop_prompts()`.
-- **Say what the eye sees, never what the crew does or what it resembles.** `crane`, `dolly` and `pan` draw the object; "black flags" gave real flags, "window light" a window, "hangs" wires. "A rope of water" gave real rope, "thinner than a pencil" gave pencils. The director warns about these. Rig names belong only in the `camera_motion` field.
-- Give each small thing its own silhouette in the clay: teardrop and oval rain beside bullets was painted as extra bullets, twice. Near bullets, hanging drops are round and tiny.
-- **Describe what is there, never what you fear.** "Without stains or holes" put stains on the cape; "no casing" sat beside painted casings. In a 2026 study, models still drew the unwanted thing in 8 to 19% of cases. `find_negations()` warns, and a test keeps every stored brief free of no, not, never and without.
-- **Video prompts describe the look; the grey film directs the motion.** LTX's makers say the same: materials, light and palette, no camera or timing words. Say "very slow motion" only where the grey film is slow, and never mix it with fast words.
-- With people in the shot, say "Live-action 35mm film footage".
+Painter: FLUX.2 klein 4B through [`scripts/look_frames.py`](scripts/look_frames.py), free on a T4, about a minute each.
+
+1. **Paint the clearest view of the hero first,** in the chosen lead's face and clothes. Look at it enlarged; everything after copies it.
+2. **Cut the hero out:** `layout_fit.py LAYOUT PAINTED --mask MASK --cut her.png`.
+3. **Paint the other key pictures from three images,** in this order: skeleton (`skeleton.py`), layout, cut-out. Say: "refcontrol. Apply pose from image 1 with reference from image 2", then "Image 3 shows only the woman and her clothes on plain grey: take her face and clothes from it and nothing else". The skeleton needs its [add-on](https://huggingface.co/xocialize/refcontrol-FLUX.2-klein-4B-pose-lora) (Apache 2.0), given by web address in `activated_loras`. All three together put a tilted head in place where words, layout alone and layout with cut-out had straightened it. **Seen from behind, leave the skeleton out:** the cape came out better. When unsure, paint both ways.
+4. **Two to four seeds each. Measure, then look.** `layout_fit.py --mask` (the head) and `overlap` in `limb_check.py` (the cape and limbs), ranked by both, then the pink outline, then every limb enlarged. Film only pictures that sit in the outline: a picture in a slightly different place makes the person slide there.
+5. **A beautiful picture of another pose** is a poster, never a key picture. Keep it, and repaint.
+
+Tested on one film. Without a person, layout and words are enough; for a thing seen more than once, use the cut-out.
+
+**Around the recipe**
+- **Light the layout itself:** `tag_clay_role(..., glow=)` for lamps, `scene["clay_sky"]` for the sky, real lamps and a sun. The video model follows the layout too.
+- **Small hard things are laid over the film, never painted.** Mark them with `RCP_BLENDER["mark_overlay"]([...])`: they leave every layout, render with mode `overlay`, and go on with `scripts/lay_over.sh` before `phone_finish.sh`. Take them out of every brief too. Use it for anything under about 32 pixels and most shiny props. Hard to see on a phone? Raise the brightness (sixth value of `lay_over.sh`, 1.7 on *Monsoon*), not the size. Render fast ones with 32 samples or more, or their blur turns to dots.
+- **Show every key element in the first frame.** What the video model has not seen, it invents. Never start on a frozen splash: begin just before the event.
+- **Never repaint a painted picture:** crusty freckles, posterised cloth. Go back to the clay and put every wish in one brief. Changing only the light works as a second pass, but can dull metal.
+- **Take out what the painter invented** with [`scripts/strays.py`](scripts/strays.py): it learns the colour, size and shape of any tinted small thing from the layout, numbers the extras, and erases the ones you name. Colourless things such as rain are beyond it.
+- **When pictures stay artificial, change the painter before the wording.** After many rounds of rewording, the owner asked whether the painter was at fault. It was: from the same layout klein painted a real woman, hand and street where Qwen-Image-Edit-2511 kept the doll look ([side by side](examples/monsoon/stills/two_painters.jpg)). `"painter": "qwen"` brings the old one back.
+
+### Words
+
+**For the painter**
+- **At most 360 words.** klein stops reading there and says nothing; a 590-word brief lost the dusk, the wet clothes and the lanterns. Light first, then the moment, the person, the clothes, the place.
+- **Describe only what is inside the frame.** `out_of_picture` in `scripts/skeleton.py` lists the hands, feet and head a view cuts off; go by it, not by memory. We broke this rule and got a third hand coming out of a cape; the outline check passed it and the owner saw it. One text for several pictures: go through it once per picture. The reverse too: what must stay the same (a fringe, a scar, a badge) is written in every one.
+- **Changed the layout? Reread every brief.** The words go stale silently, and the painter obeys words as well as shapes.
+- **Say what a thing looks like, never by a word that is also an object, a crew job or a comparison.** "A thread of torn rain" became strings from her hands, "a rope of water" real rope, "toggle" cord ties, "fine rings in the water" rings on her fingers, "black flags" real flags, "window light" a window. `crane`, `dolly` and `pan` draw the object; rig names belong only in the `camera_motion` field. The director warns about these.
+- **Describe what is there, never what you fear.** "Without stains or holes" put stains on the cape. `find_negations()` warns, and a test keeps every stored brief free of no, not, never and without.
+- **Body words act on the whole pose.** "Weight on one hip" put her hand on her hip. For a pose the 3D already shows, say only where each hand is. A small detail ("a few faint freckles") is painted at full strength.
+- Hollow words (`cinematic`, `masterpiece`, `8k`, `epic`, `stunning`) are rejected by `lint_antislop_prompts()`.
+
+**For the video**
+- **Describe the look; the grey film directs the motion.** Four to eight flowing sentences in the present tense on material, light, air and sound, most important first (playbook 2.2). LTX's makers say the same: no camera or timing words. Say "very slow motion" only where the grey film is slow.
+- With people, say "Live-action 35mm film footage". Pass `look="custom"` when the look frames already carry the grade.
 - For Wan 2.2: state what stays still, give a clear end state, and write `locked-off static frame` on static beats.
-- Pass `look="custom"` when the look frames already carry the grade.
 
 ## 6. Engines
 
@@ -170,7 +174,8 @@ The painter copies the body it is given and **invents whatever it cannot see.** 
 | **Pure optical showcase** | `blender_native` | Only with real CC0 scans, PBR materials and an HDRI. |
 | **Quiet supporting beats** | `i2v_a14b`, `i2v_ti2v_5b` | Never the hero shot. High-noise LoRA `0.75`; keep `flow_shift=3.0` on T4; never pass `last_image` to the 5B model. |
 
-- **Longer than one pass (217 frames):** chain beats with `hero_image: "chain_prev_last"` and `transition_in: "seamless_chain"`. The next beat starts from the raw last frame, with an 80 ms sound crossfade.
+- **One take with pinned pictures, the default for a hero shot:** 353 frames at 576x1024 on a T4 in 35 minutes, with key pictures pinned along it: `build_wangp_ltx25_job(pins=...)`, example [`one_take.json`](examples/monsoon/one_take.json). No joins, and the hero stays the same all the way round. Crop pictures to 9:16 first (`layout_fit.crop_to`), or a white line appears.
+- **When one take is not enough:** chain beats with `hero_image: "chain_prev_last"` and `transition_in: "seamless_chain"`. The next beat starts from the raw last frame, with an 80 ms sound crossfade.
 - **Frame rate:** stay at native 24 fps. Never use fractional `24→30` interpolation; only exact doubling (`16→30`) is clean. Put speed ramps in Blender.
 - **T4 rules:** always `--attention sdpa`, never `--quantize-transformer`.
 - **A hit needs a hush before it and no fade-in.** `soundstage.py` keeps both: cues start in 2 ms, and loudness is one fixed gain. Do not run `loudnorm` over a finished mix; it lifts the hush.
@@ -199,9 +204,7 @@ A hand that crosses the picture in under a second smears in LTX, at normal size 
 
 ### Keeping a subject the same
 
-**Same face and clothes in every key picture:** paint one good picture, cut the hero out with `layout_fit.py LAYOUT PAINTED --mask MASK --cut her.png`, and give that as the last reference: "Image 3 shows only the woman and her clothes on plain grey: take her face and clothes from it and nothing else". Words alone changed the collar each time; an uncut picture brought its whole street along. **Skeleton, layout and cut-out together** put a tilted head exactly in place where words, layout alone and layout plus cut-out had all straightened it. From behind, layout plus cut-out without the skeleton kept the cape better. So paint both ways and measure.
-
-Anything seen more than once (person, animal, object, vehicle, place) goes in the manifest's `subjects` table with one fixed description and, ideally, a `sheet` image showing it from several sides. Write `{id}` in a prompt, or list it in the beat's `subjects`, and the same words go into every beat. `look_frame_brief()` lists the images and wording for painting each look frame. Every brief ends with `CINEMATIC_FINISH`, our recipe for light, colour, depth and texture; set `finish` to replace it for a drawn or graphic film. Do not name something the clay already shows as if it were extra: a sphere plus "a pale moon" gave two moons. Try the subject in cheap stills at its hardest angle and light before any video.
+The picture recipe is in section 5. Anything seen more than once (person, animal, object, vehicle, place) goes in the manifest's `subjects` table with one fixed description and, ideally, a `sheet` image showing it from several sides. Write `{id}` in a prompt, or list it in the beat's `subjects`, and the same words go into every beat. `look_frame_brief()` lists the images and wording for painting each look frame. Every brief ends with `CINEMATIC_FINISH`, our recipe for light, colour, depth and texture; set `finish` to replace it for a drawn or graphic film. Do not name something the clay already shows as if it were extra: a sphere plus "a pale moon" gave two moons. Try the subject in cheap stills at its hardest angle and light before any video.
 
 ## 7. Checks before anyone sees it
 
@@ -258,7 +261,7 @@ Full list with licences, plus everything tried and **rejected**: [`carry-forward
 | Painting a still | [FLUX.2 klein 4B](https://huggingface.co/black-forest-labs/FLUX.2-klein-4B) through WanGP | Best free painter so far. Stops reading at 360 words, sometimes adds an arm |
 | Painting, second choice | Qwen-Image-Edit-2511 | Richer light, doll-like people, invents objects |
 | Making the film | [LTX-2.5](https://huggingface.co/Lightricks) layout-to-render through [WanGP](https://github.com/deepbeepmeep/WanGP) | Works. Follows our 3D exactly, limbs whole, and makes sound: 5 s took 24 minutes on a T4 |
-| Holding the painter to our depth | [RefControl depth](https://huggingface.co/thedeoxen/refcontrol-FLUX.2-klein-4B-reference-depth-lora), then [Z-Image-Turbo depth](https://huggingface.co/alibaba-pai/Z-Image-Turbo-Fun-Controlnet-Union-2.1) | RefControl wants the undistilled model, about 50 steps, depth as the **first** picture and the word `refcontrol`; our notes had this wrong. Section 11 has the running tests |
+| Holding the painter to our depth | [RefControl depth](https://huggingface.co/thedeoxen/refcontrol-FLUX.2-klein-4B-reference-depth-lora), then [Z-Image-Turbo depth](https://huggingface.co/alibaba-pai/Z-Image-Turbo-Fun-Controlnet-Union-2.1) | Untested. The depth version wants the undistilled model and about 50 steps; we use its skeleton sister at 4 steps (section 5) |
 | Score and effects | [ACE-Step](https://github.com/ace-step/ACE-Step-1.5), [MOSS](https://github.com/OpenMOSS/MOSS-TTS) | Built into `soundstage.py` |
 | The machine | Google Colab T4 | Works; bigger ones are usually refused |
 
@@ -290,19 +293,17 @@ The owner chose four films, in this order. Each folder's README holds its story 
 | Film | The scene it honours | State | Next |
 | :--- | :--- | :--- | :--- |
 | **1. *Monsoon*** ([folder](examples/monsoon)), 14.6 s | Neo stopping the bullets | Filmed whole. Owner: "a pretty good job, not a ten": she is not aesthetic, her face loses clarity, small timing errors | Add the sound. Film it again with a chosen lead only after these fixes work on *Iron Kick* |
-| **2. *Iron Kick*** ([folder](examples/iron_kick)) | *Shaolin Soccer*: impossible kung fu, awe, then a laugh | Both key pictures work | Animate the leap, the frozen strike with a circling camera, and the broom. Rebuild the kicker on a real recorded kick (`Move("kick")`) and check him with `body_check.py`; his hands were wrong |
+| **2. *Iron Kick*** ([folder](examples/iron_kick)) | *Shaolin Soccer*: impossible kung fu, awe, then a laugh | Both key pictures work | Animate the leap, the frozen strike with a circling camera, and the broom. Cast him first. Rebuild him on a recorded kick (`Move("kick")`) and check with `body_check.py`; his hands were wrong |
 | **3. *First Flight*** ([folder](examples/first_flight)) | Superman's first flight. No cape, no emblem | Both key pictures work: real water, flight reads as flight | Close pass on the face, then animate |
 | **4. *One Mile*** ([folder](examples/one_mile)) | The long bullet in *Wanted*: a mile through many things, slow motion, a 360 | Planned | Agree the ending with the owner, then build |
 
 **Carry on from here, in this order:**
 
-1. **Paint people from a skeleton plus the layout.** Opening picture, seeds 21, 3, 7, 11, counted by `limb_check.py`: with the skeleton add-on 3 of 4 passed; without it, at 8 steps, 0 of 4. One scene only, so count again on the next film before making it the only way. How: `skeleton.py` picture first, layout second, words "refcontrol. Apply pose from image 1 with reference from image 2", 4 steps, [the add-on](https://huggingface.co/xocialize/refcontrol-FLUX.2-klein-4B-pose-lora) (Apache 2.0) given by web address in `activated_loras`.
-2. **Film in one take, with pictures pinned.** Proven: 353 frames at 576x1024 on a T4 in 35 minutes, pictures at 120 and 304 ([`one_take.json`](examples/monsoon/one_take.json), `build_wangp_ltx25_job(pins=...)`). No joins, and the sliding first step is gone. Pin only pictures that agree with their 3D frame.
-3. ***Monsoon* is restaged after the owner's verdict on the first full take:** "it looks like she's the one moving and not the camera around her", and the bullets "come later like an after thought". Both were in our 3D: she span twice in the camera's own direction, and she ducked a second before a bullet could be seen. Now: bullets pass us first, she reacts, holds the dodge while the camera circles once, then stops the second flight. The hand lowers slowly and the rounds are brass. The owner likes it.
+1. **Mix the sound of *Monsoon*** (`mix.py`, `sound.json`; the effects are made on Colab) and show the owner. Then leave it: the owner said to move on.
+2. ***Iron Kick*, casting first:** paint the three cooks in `cast_briefs.json` and let the owner choose. Then the rebuilt kick, checks, a rough moving film for the owner, pictures, film, slowed kick, sound.
+3. **That film is the second test** for what so far worked only on *Monsoon*: the picture recipe, the slowed moment, one take with pins. And the first test for casting, `face_light`, `face_reads` and `arrives=`. If they hold, call them proven here.
 4. **Craft to apply:** [`references/hero_shot_craft.md`](references/hero_shot_craft.md). First the speed curve: real speed, then the drop.
-5. **Paid models.** The owner may spend up to Rs 1,000 a month. Gemini Omni Flash 1.2 repaints a whole clip. In Google Flow everyone gets 50 credits a day; 10 s at 720p costs 30, 15 s costs 60 and needs a paid plan ([Google's table](https://support.google.com/flow/answer/16526234)). So try it free first, on our own rough film. Ask before spending.
-
-**Learned from the first film take:** faults in the film came from our pictures, not from the video model. A picture in a slightly different place makes the person slide there; a 768x1344 picture is wider than 9:16 and comes back with a white line (`layout_fit.crop_to` first). New skin, hair and street materials are not needed yet: the film already looks real there.
+5. **Paid models.** The owner may spend up to Rs 1,000 a month. Gemini Omni Flash 1.2 repaints a whole clip; in Google Flow everyone gets 50 credits a day, and 10 s at 720p costs 30 ([Google's table](https://support.google.com/flow/answer/16526234)). Try it free first, on our own rough film. Ask before spending.
 
 **Always:**
 
@@ -310,4 +311,5 @@ The owner chose four films, in this order. Each folder's README holds its story 
 - **When the owner names a film scene,** repeat back what happens in it, in one sentence, before building. *Curve* was built from a misread request and retired.
 - **Range test** ([`examples/range`](examples/range)): whale over a city (the owner cares about this one), floating islands, dune jump and exploded watch. The dune jump proved `stage_kit.spray()` works beyond water. The watch's numerals are still scrambled.
 - **GPU reality:** Colab has refused A100 and L4 and given a T4. Plan for a T4: about 70 seconds a picture once warm. In a cloud session every new GPU has a new web address the owner must allow, so finish the layouts first, then open it, set a timer that stops it, and stop it yourself when done.
+- **Making effects on a T4:** MOSS takes about 2.5 minutes a sound, needs its own Python 3.12 environment (`uv pip install --python ENV/bin/python`; protobuf below 6 in a separate step) and saves each sound as it is made.
 - **Budget:** up to 1,000 Colab units approved.

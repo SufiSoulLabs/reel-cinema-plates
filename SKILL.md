@@ -13,42 +13,34 @@ Follow the steps in order. The reasons and exact rules are in [`HANDBOOK.md`](HA
 - **No GPU left running.** Confirm `Usage rate: 0.00/hr` and `Active assignments: 0`.
 
 ## 1. Find the shot
-1. Read handbook sections 1–4 and [`references/directing_playbook.md`](references/directing_playbook.md) section 1.
-2. Open `references/taste_anchors/*.jpg`, `references/floor_v82_celadon_orbit_sheet.jpg` and `references/floor_v84_one_take_bullet_sheet.jpg`.
-3. Name the one instant that gives chills. Describe the shot in plain words (what is seen and heard) before building it.
-4. Pick a pattern from [`references/cinematography_patterns.json`](references/cinematography_patterns.json) and write the beat table: job, length, framing, move, direction, three details, sound.
+1. Read handbook sections 1 to 4 and [`references/directing_playbook.md`](references/directing_playbook.md) section 1. Open `references/taste_anchors/*.jpg` and both `references/floor_*.jpg`.
+2. Name the one instant that gives chills. Tell the owner in plain words what is seen and heard, and agree it before building.
+3. Pick a pattern from [`references/cinematography_patterns.json`](references/cinematography_patterns.json) and write the beat table: job, length, framing, move, direction, three details, sound.
+4. **Cast the lead** (handbook section 4, *Casting*): three or four different ones, in costume and light. The owner picks.
 
 ## 2. Direct it in 3D
-1. Build one continuous Blender world with real silhouettes and an axis-breaking camera rig: `rig_bullet_time_orbit`, `rig_chase_follow`, `rig_fpv_spline`, `rig_keyhole_portal`, `rig_dolly_zoom` or `rig_pano_360_pan`.
-2. Take time, travel, cloth and bodies from `scripts/shot_kit.py`; `examples/kit_demo/world.py` shows them together.
-   **A person in the shot?** Follow *People* in handbook section 4, step by step, before anything is painted.
-3. Tag shades with `tag_clay_role()`, render a few close-ups, then the full clay strip (`clay_layout`, `544×960`, 4 samples).
-4. Run the checks from `RCP_BLENDER`:
-   - `check_scene_obb_overlaps()` at frame 1
-   - `validate_baked_rigidbodies()` on anything that breaks or falls
-   - `check_screen_motion()` on small fast pieces
-   - `export_motion_telemetry()` when sound must hit an exact frame
+1. Build one continuous Blender world with real silhouettes. Take time, travel, cloth and bodies from `scripts/shot_kit.py`; [`examples/kit_demo`](examples/kit_demo) shows them together, [`examples/monsoon`](examples/monsoon) a person.
+   **A person in the shot?** Follow *People* in handbook section 4, step by step.
+2. Give the hero `edge_light()` and `face_light()` from `scripts/stage_kit.py`. Read the place of anything the body touches from the body.
+3. Tag shades with `tag_clay_role()` in true colours, and small hard props with `mark_overlay()`. Render a few close-ups, then the whole strip (`clay_layout`, 4 samples).
+4. Run the checks: `scripts/staging_check.py` (does the orbit read, cause before effect, is the face big enough), `check_props()`, `check_scene_obb_overlaps()` at frame 1, `check_screen_motion()` on fast pieces, `validate_baked_rigidbodies()` on what breaks.
+5. **Show the owner the rough moving film.** Fix movement and story now, for free.
 
-## 3. Set the look
+## 3. Paint the key pictures
+1. Follow the recipe in handbook section 5: best view first, cut the hero out, then the other pictures from skeleton, layout and cut-out.
+2. Measure with `layout_fit.py --mask` and `limb_check.py`, then look at every limb enlarged. Small faces get `close_pass.py`; invented extras go with `strays.py`.
+3. Show the owner. Good enough is enough: only the film shows which faults matter.
 
-Paint look frames with `scripts/look_frames.py` from `look_frame_brief()` output. Show the owner stills before any long render.
-
-0. Put everything seen more than once in the manifest's `subjects` table (handbook section 6).
-1. Paint the first frame over `[clay_f0.png]` alone, and the end frame over `[clay_fend.png, f0]`.
-   Then run `scripts/layout_fit.py` on every pair with a `--hero` box, and `scripts/strays.py` where small coloured things fly.
-2. Is there a person? Give the face a close pass with `scripts/close_pass.py` (handbook section 4, *People*), then compare with the anchor using `make_reference_comparison_strip()`.
-3. Write the prompt in the playbook 2.2 order, sound included, and run `validate_hero_sequence()`.
-
-## 4. Render
-```bash
-.venv/bin/python scripts/hero_director.py hero_sequence.json --out-dir outputs/hero --backend colab
-```
-The engine table is in handbook section 6. For more than 217 frames, chain beats with `chain_prev_last` and `seamless_chain`.
+## 4. Film it
+1. One take with the pictures pinned: [`examples/monsoon/one_take.json`](examples/monsoon/one_take.json). Several beats: `hero_director.py hero_sequence.json --out-dir outputs/hero --backend colab`, after `validate_hero_sequence()`. Engines are in handbook section 6.
+2. A hand, foot or face that smears: film that moment slowly and put it back with `scripts/fast_moment.py`.
+3. Lay the true props over it (`scripts/lay_over.sh`), then finish for the phone (`scripts/phone_finish.sh`).
+4. Build the sound with `scripts/soundstage.py`; [`examples/monsoon/mix.py`](examples/monsoon/mix.py) is a small example.
 
 ## 5. Judge and fix
-1. Run `picture_check.py`, then check the `tempo_gate.py` verdict, `sheet_beats.png`, `qa/seams_audit.png`, and `qa/review_proxy.mp4` with sound. Look at the fastest frames at full size.
-2. Fix the worst beat first, one change per retake. Finished beats are cached and cost nothing.
-3. Trim pacing in `edl.json`, then `hero_director.py outputs/hero/edl.json --reassemble --out-dir outputs/hero --qa`.
+1. Run `tempo_gate.py --require-audio` and `picture_check.py`, then watch it with sound and look at the fastest frames at full size.
+2. Fix the worst moment first, one change per retake. Finished beats are cached and cost nothing.
+3. For a film made with `hero_director.py`, trim pacing in `edl.json`, then `hero_director.py outputs/hero/edl.json --reassemble --out-dir outputs/hero --qa`.
 
 ## 6. Close down
 Download the master, stop the GPU, confirm zero usage, and report honestly: what works, what is still weak, what it cost. Turn any new lesson into a check, a test or one handbook rule.

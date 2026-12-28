@@ -15,7 +15,7 @@ Blender directs the camera and physics in grey clay → look frames set the styl
 | [`references/ideas.md`](references/ideas.md) | What to try next, and craft borrowed from others. |
 | [`references/film_lessons.md`](references/film_lessons.md) | What the owner's words mean; staging, fights, great moments, sound. |
 | [`references/anatomy`](references/anatomy/README.md), [`references/motion`](references/motion/README.md) | True bodies and poses, measured; 45 recorded moves and hand shapes ready to use. |
-| [`references/why_ai_deforms_people.md`](references/why_ai_deforms_people.md) | The research, and what to try if bodies still fail. |
+| [`references/what_ai_gets_wrong.md`](references/what_ai_gets_wrong.md) | Why small, fast and hidden things break, what we tested, and what to try next. |
 | `references/taste_anchors/`, `references/floor_*.jpg` | The 20 approved looks and the two films to match or beat. |
 | [`references/cinematography_patterns.json`](references/cinematography_patterns.json), [`references/license_manifest.json`](references/license_manifest.json) | 14 shot patterns; every licence. |
 
@@ -35,12 +35,13 @@ Blender directs the camera and physics in grey clay → look frames set the styl
 | `scripts/close_pass.py` | Repaints a small face large and sets it back, so people look real. |
 | `scripts/hero_director.py` | Validates a sequence, runs every stage, assembles the film. |
 | `scripts/cinema_worker.py` | AI video engines on T4, L4, A100 or H100. |
+| `scripts/fast_moment.py` | Films a fast hand, foot or face slowly and puts it back at full speed. |
 | `scripts/soundstage.py` | Score, sound effects and the mix. |
 | `scripts/cinema_optics.py` | Palettes, look presets, anchor comparison. |
-| **Check** | |
-| `scripts/lay_over.sh` | Lays small true 3D things (bullets, coins, keys) over the finished film |
+| `scripts/lay_over.sh` | Lays small true 3D things (bullets, coins, keys) over the finished film. |
 | `scripts/phone_finish.sh` | Last step for phones: 1080x1920, soft glow, right size and colour labels. |
-| `scripts/staging_check.py` | Does the orbit read, and does the danger come before the reaction? |
+| **Check** | |
+| `scripts/staging_check.py` | Does the orbit read, does the danger come before the reaction, is the face big enough? |
 | `scripts/skeleton.py` | The 3D pose as a stick figure, for painters that follow one. |
 | `scripts/body_check.py` | Before painting: sizes, joints, balance, overlaps, sliding feet. |
 | `scripts/limb_check.py`, `scripts/layout_fit.py`, `scripts/hand_check.py`, `scripts/strays.py` | After painting: does it match the 3D, are the hands right, what was invented. |
@@ -49,7 +50,7 @@ Blender directs the camera and physics in grey clay → look frames set the styl
 
 | Example | Shows |
 | :--- | :--- |
-| [`monsoon`](examples/monsoon), [`iron_kick`](examples/iron_kick), [`first_flight`](examples/first_flight) | The three films in progress. |
+| [`monsoon`](examples/monsoon), [`iron_kick`](examples/iron_kick), [`first_flight`](examples/first_flight) | A finished film (*Monsoon*) and two in progress. |
 | [`one_mile`](examples/one_mile) | Plan for the fourth film: one bullet, a mile, many things in its way. |
 | [`range`](examples/range) | Whale, floating islands, dune jump, exploded watch. |
 | [`kit_demo`](examples/kit_demo), [`shatter`](examples/shatter) | The smallest starting points: no people, and a break. |
