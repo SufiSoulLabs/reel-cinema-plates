@@ -54,3 +54,17 @@ def test_bad_input_is_refused_and_command_reports(tmp_path):
     OTHER.save(tmp_path / "b.png")
     a, b, hero = str(tmp_path / "a.png"), str(tmp_path / "b.png"), ["--hero", "120,210,300,480"]
     assert main([a, a, *hero]) == 0 and main([a, b, *hero]) == 1
+
+
+def test_the_rim_sees_a_moved_hero_and_a_moved_part():
+    from scripts.layout_fit import RIM, rim_fit, show_rim
+    mask = _scene((0, 0, 0), (255, 255, 255), (0, 0, 0))
+    right = _scene((90, 130, 190), (200, 90, 20), (40, 28, 20)).filter(ImageFilter.GaussianBlur(1.5))
+    tilted = _scene((90, 130, 190), (90, 130, 190), (40, 28, 20))      # same street and body, but the head sits further left
+    d = ImageDraw.Draw(tilted)
+    d.ellipse((110, 230, 170, 290), fill=(200, 90, 20))
+    d.polygon([(190, 280), (130, 470), (250, 470)], fill=(200, 90, 20))
+    d.line((190, 320, 290, 270), fill=(200, 90, 20), width=16)
+    good, part, gone = (rim_fit(LAYOUT, x, mask) for x in (right, tilted, MOVED))
+    assert good > 2 * RIM and part < good - .1 and gone < RIM
+    assert show_rim(right, mask).size == right.size

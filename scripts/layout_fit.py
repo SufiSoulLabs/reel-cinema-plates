@@ -8,6 +8,11 @@ Hero boxes scored 0.22 to 0.61 when right and 0.09 when wrong. A score near 0.22
 A right street can hide a wrong pose in one overall score, so always give the hero's box too (left, top, right, bottom in layout pixels):
 
     python scripts/layout_fit.py layout.png painted.png --hero 60,520,420,1160
+
+Better, give the hero's true shape (`mask_frames/` of a `ttm_guide` render). Then only its rim is scored, so a tilted head, a cape on the wrong side
+or a moved wheel shows. On *Monsoon* good pictures scored 0.31 to 0.48 and ones that would jump -0.12 to 0.12. `--show` draws the true rim on the painting:
+
+    python scripts/layout_fit.py layout.png painted.png --mask mask_0308.png --show look.png
 """
 from __future__ import annotations
 
@@ -18,6 +23,7 @@ import numpy as np
 from PIL import Image, ImageFilter
 
 GOOD = 0.22
+RIM = 0.20
 
 
 def _blur(e: np.ndarray, s: float) -> np.ndarray:
@@ -52,6 +58,32 @@ def fit(layout: Image.Image, painted: Image.Image, hero: tuple[int, int, int, in
     return float((a * b).sum() / (np.sqrt((a * a).sum() * (b * b).sum()) + 1e-9))
 
 
+def rim_fit(layout: Image.Image, painted: Image.Image, mask: Image.Image) -> float:
+    """How well the painting follows the hero's true rim, averaged over small tiles so a long good leg cannot hide a wrong head. Below `RIM`: do not pin it."""
+    a, b = _outlines(layout), _outlines(painted)
+    m = np.asarray(mask.convert("L").resize((a.shape[1], a.shape[0]), Image.Resampling.LANCZOS), float) / 255
+    rim = np.hypot(*np.gradient(_blur(m, 1.2)))
+    if rim.max() < .05:
+        raise ValueError("the mask is empty: mark the hero with RCP_BLENDER['mark_ttm_mask'] and render mode ttm_guide")
+    t, got = 64, []
+    for y in range(0, a.shape[0] - t // 2, t // 2):
+        for x in range(0, a.shape[1] - t // 2, t // 2):
+            here = slice(y, y + t), slice(x, x + t)
+            if rim[here].sum() < rim.max() * 40:
+                continue
+            w = _blur((rim[here] > .05).astype(float), 3)
+            p, q = a[here] * w, b[here] * w
+            got.append(float((p * q).sum() / (np.sqrt((p * p).sum() * (q * q).sum()) + 1e-9)))
+    return sum(got) / max(1, len(got))
+
+
+def show_rim(painted: Image.Image, mask: Image.Image) -> Image.Image:
+    out = painted.convert("RGB")
+    line = mask.convert("L").resize(out.size, Image.Resampling.LANCZOS).point(lambda v: 255 * (v > 127)).filter(ImageFilter.FIND_EDGES).filter(ImageFilter.MaxFilter(3))
+    out.paste((255, 0, 255), (0, 0), line)
+    return out
+
+
 def crop_to(picture: Image.Image, width: int, height: int) -> Image.Image:
     """The middle of a picture at exactly the video's shape and size. A 768x1344 picture in a 9:16 film came back with a white line top and bottom."""
     k = min(picture.width / width, picture.height / height)
@@ -65,11 +97,18 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("layout", type=Path)
     ap.add_argument("painted", type=Path)
     ap.add_argument("--hero", type=lambda v: tuple(int(c) for c in v.split(",")), help="left,top,right,bottom around the main subject in the layout")
+    ap.add_argument("--mask", type=Path, help="the hero's true shape, white on black")
+    ap.add_argument("--show", type=Path, help="write the painting with the true rim drawn on it (needs --mask)")
     a = ap.parse_args(argv)
     lay, art = Image.open(a.layout), Image.open(a.painted)
     got = {"whole": fit(lay, art), **({"hero": fit(lay, art, a.hero)} if a.hero else {})}
     ok = min(got.values()) >= GOOD
-    print("ok" if ok else "MISMATCH", " ".join(f"{k} {v:.2f}" for k, v in got.items()), a.painted.name, "" if a.hero else "(hero not checked: pass --hero)")
+    if a.mask:
+        got["rim"] = rim_fit(lay, art, Image.open(a.mask))
+        ok = ok and got["rim"] >= RIM
+        if a.show:
+            show_rim(art, Image.open(a.mask)).save(a.show)
+    print("ok" if ok else "MISMATCH", " ".join(f"{k} {v:.2f}" for k, v in got.items()), a.painted.name, "" if a.hero or a.mask else "(hero not checked: pass --mask or --hero)")
     return 0 if ok else 1
 
 
