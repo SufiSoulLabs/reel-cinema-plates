@@ -134,7 +134,7 @@ NEGATIONS = re.compile(r"\b(?:no|not|never|without|nothing|none|nobody|avoid|don
 
 def find_negations(prompt: str) -> list[str]:
     """Phrases that name something unwanted. Image and video models often draw the named thing, so say what is there instead."""
-    return [m.group(0).strip() for m in NEGATIONS.finditer(str(prompt or ""))]
+    return [t for m in NEGATIONS.finditer(str(prompt or "")) if (t := m.group(0).strip()).lower() != "nothing else"]      # limits a reference, names no thing
 
 
 def lint_antislop_prompts(spec: dict[str, Any], *, base_dir: Path | None = None) -> list[str]:

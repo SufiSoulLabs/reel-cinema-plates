@@ -180,7 +180,7 @@ The painter copies the body it is given and **invents whatever it cannot see.** 
 
 ### Keeping a subject the same
 
-**Same face and clothes in every key picture:** paint one, cut the hero out with its true mask onto plain grey, and give that as the last reference with "take her face and clothes from image 2 and nothing else". Words alone changed the collar each time; an uncut picture brought its whole street along.
+**Same face and clothes in every key picture:** paint one good picture, cut the hero out with `layout_fit.py LAYOUT PAINTED --mask MASK --cut her.png`, and give that as the last reference: "Image 3 shows only the woman and her clothes on plain grey: take her face and clothes from it and nothing else". Words alone changed the collar each time; an uncut picture brought its whole street along. **Skeleton, layout and cut-out together** put a tilted head exactly in place where words, layout alone and layout plus cut-out had all straightened it. From behind, layout plus cut-out without the skeleton kept the cape better. So paint both ways and measure.
 
 Anything seen more than once (person, animal, object, vehicle, place) goes in the manifest's `subjects` table with one fixed description and, ideally, a `sheet` image showing it from several sides. Write `{id}` in a prompt, or list it in the beat's `subjects`, and the same words go into every beat. `look_frame_brief()` lists the images and wording for painting each look frame. Every brief ends with `CINEMATIC_FINISH`, our recipe for light, colour, depth and texture; set `finish` to replace it for a drawn or graphic film. Do not name something the clay already shows as if it were extra: a sphere plus "a pale moon" gave two moons. Try the subject in cheap stills at its hardest angle and light before any video.
 
@@ -262,7 +262,7 @@ Full list with licences, plus everything tried and **rejected**: [`carry-forward
 
 Anything useful to a different project also goes in [`carry-forward`](carry-forward), a small plugin holding settled lessons, tool verdicts and a starter for new repos. Update it whenever a general lesson is won, raise its version, and save it to the owner's account again. The owner should never pay for the same lesson twice.
 
-## 11. Where the work stands (27 December 2026)
+## 11. Where the work stands (28 December 2026)
 
 **Why this section exists:** so anyone, person or agent, can carry on without the chat. Update it at the end of every working session; delete what is finished.
 
@@ -270,7 +270,7 @@ The owner chose four films, in this order. Each folder's README holds its story 
 
 | Film | The scene it honours | State | Next |
 | :--- | :--- | :--- | :--- |
-| **1. *Monsoon*** ([folder](examples/monsoon)), 15 s | Neo stopping the bullets | **The whole film exists as one unbroken take** ([watch](examples/monsoon/film/one_take.mp4)): one body, one costume, no joins. Faults seen enlarged: her hand smears as it drops (frames 333 to 344); bullets read as pink pills, not brass; lanterns drip and are plain discs at the start; a fine weave shows on cloth | Fix those four, then the speed curve below, sound, finish |
+| **1. *Monsoon*** ([folder](examples/monsoon)), 15 s | Neo stopping the bullets | Restaged. Five new key pictures agree in face, clothes and place ([see](examples/monsoon/stills/all_five.jpg)), bullets are a separate layer, the new take is being filmed. `one_take.mp4` still shows the old staging | Judge the take; film the dropping hand slowly (frames 318 to 340, `fast_moment.py`); lay the bullets over; sound; finish |
 | **2. *Iron Kick*** ([folder](examples/iron_kick)) | *Shaolin Soccer*: impossible kung fu, awe, then a laugh | Both key pictures work | Animate the leap, the frozen strike with a circling camera, and the broom. Rebuild the kicker on a real recorded kick (`Move("kick")`) and check him with `body_check.py`; his hands were wrong |
 | **3. *First Flight*** ([folder](examples/first_flight)) | Superman's first flight. No cape, no emblem | Both key pictures work: real water, flight reads as flight | Close pass on the face, then animate |
 | **4. *One Mile*** ([folder](examples/one_mile)) | The long bullet in *Wanted*: a mile through many things, slow motion, a 360 | Planned | Agree the ending with the owner, then build |
@@ -279,7 +279,7 @@ The owner chose four films, in this order. Each folder's README holds its story 
 
 1. **Paint people from a skeleton plus the layout.** Opening picture, seeds 21, 3, 7, 11, counted by `limb_check.py`: with the skeleton add-on 3 of 4 passed; without it, at 8 steps, 0 of 4. One scene only, so count again on the next film before making it the only way. How: `skeleton.py` picture first, layout second, words "refcontrol. Apply pose from image 1 with reference from image 2", 4 steps, [the add-on](https://huggingface.co/xocialize/refcontrol-FLUX.2-klein-4B-pose-lora) (Apache 2.0) given by web address in `activated_loras`.
 2. **Film in one take, with pictures pinned.** Proven: 353 frames at 576x1024 on a T4 in 35 minutes, pictures at 120 and 304 ([`one_take.json`](examples/monsoon/one_take.json), `build_wangp_ltx25_job(pins=...)`). No joins, and the sliding first step is gone. Pin only pictures that agree with their 3D frame.
-3. ***Monsoon* is restaged after the owner's verdict on the first full take:** "it looks like she's the one moving and not the camera around her", and the bullets "come later like an after thought". Both were in our 3D: she span twice in the camera's own direction, and she ducked a second before a bullet could be seen. Now: bullets pass us first, she reacts, holds the dodge while the camera circles once, then stops the second flight. The hand lowers slowly and the rounds are brass. Next: the owner judges the rough film, then new key pictures, then one take.
+3. ***Monsoon* is restaged after the owner's verdict on the first full take:** "it looks like she's the one moving and not the camera around her", and the bullets "come later like an after thought". Both were in our 3D: she span twice in the camera's own direction, and she ducked a second before a bullet could be seen. Now: bullets pass us first, she reacts, holds the dodge while the camera circles once, then stops the second flight. The hand lowers slowly and the rounds are brass. The owner likes it.
 4. **Craft to apply:** [`references/hero_shot_craft.md`](references/hero_shot_craft.md). First the speed curve: real speed, then the drop.
 5. **Paid models.** The owner may spend up to Rs 1,000 a month. Gemini Omni Flash 1.2 repaints a whole clip. In Google Flow everyone gets 50 credits a day; 10 s at 720p costs 30, 15 s costs 60 and needs a paid plan ([Google's table](https://support.google.com/flow/answer/16526234)). So try it free first, on our own rough film. Ask before spending.
 

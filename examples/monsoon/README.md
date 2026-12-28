@@ -9,6 +9,6 @@ State: filmed in one unbroken take: `film/one_take.mp4`. That take has the old s
 Run: `sim.py` (figure and cape), then `python scripts/blender_worker.py examples/monsoon/world.py --out-dir OUT --mode clay_layout --look custom --frames 361 --width 576 --height 1008 --samples 4` with a Python that has `bpy` 4.5.
 Set `MPFB_DATA` to `src/mpfb/data` in a clone of makehumancommunity/mpfb2 (body assets CC0) and `MONSOON_DIR` to this folder. `world.py` prints whether the bullets can be made out at three moments.
 
-Key moments: frames 4, 66, 150, 308 and 356. Their wording is in `look_briefs.json` (all but the portrait take a skeleton picture first, drawn by `scripts/skeleton.py`), the film in `one_take.json`.
+Key moments: frames 4, 66, 150, 308 and 356. Paint f308 first, cut her out of it as `her.png` (`layout_fit.py --cut`), then the others; wording, references and seeds are in `look_briefs.json`, the film in `one_take.json`.
 
 Pictures, all painted from plain blocks: `stills/all_five.jpg` shows the five key moments together. `stills/two_painters.jpg` is why we changed painter: the same rough picture given to the old one and the new one.

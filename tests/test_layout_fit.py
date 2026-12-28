@@ -68,3 +68,12 @@ def test_the_rim_sees_a_moved_hero_and_a_moved_part():
     good, part, gone = (rim_fit(LAYOUT, x, mask) for x in (right, tilted, MOVED))
     assert good > 2 * RIM and part < good - .1 and gone < RIM
     assert show_rim(right, mask).size == right.size
+
+
+def test_the_hero_is_cut_out_onto_plain_grey():
+    from scripts.layout_fit import cut_out
+    mask = Image.new("L", (384, 672))
+    ImageDraw.Draw(mask).ellipse((150, 200, 230, 300), fill=255)
+    out = cut_out(LAYOUT, mask)
+    assert out.getpixel((1, 1)) == (118, 118, 118) and out.width < 130
+    assert out.getpixel((out.width // 2, out.height // 2)) == LAYOUT.getpixel((190, 250))

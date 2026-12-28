@@ -85,6 +85,19 @@ def show_rim(painted: Image.Image, mask: Image.Image) -> Image.Image:
     return out
 
 
+def cut_out(painted: Image.Image, mask: Image.Image, grow: int = 6) -> Image.Image:
+    """The hero alone on plain grey, for use as the last reference: same face, clothes or paintwork in every picture, without copying the old background."""
+    m = mask.convert("L").resize(painted.size, Image.Resampling.LANCZOS)
+    box = m.point(lambda v: 255 * (v > 127)).getbbox()
+    if not box:
+        raise ValueError("the mask is empty")
+    m = m.filter(ImageFilter.MaxFilter(2 * grow + 1)).filter(ImageFilter.GaussianBlur(2))
+    out = Image.new("RGB", painted.size, (118, 118, 118))
+    out.paste(painted.convert("RGB"), (0, 0), m)
+    pad = round(.02 * painted.width) + grow
+    return out.crop((max(0, box[0] - pad), max(0, box[1] - pad), min(out.width, box[2] + pad), min(out.height, box[3] + pad)))
+
+
 def crop_to(picture: Image.Image, width: int, height: int) -> Image.Image:
     """The middle of a picture at exactly the video's shape and size. A 768x1344 picture in a 9:16 film came back with a white line top and bottom."""
     k = min(picture.width / width, picture.height / height)
@@ -100,7 +113,10 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--hero", type=lambda v: tuple(int(c) for c in v.split(",")), help="left,top,right,bottom around the main subject in the layout")
     ap.add_argument("--mask", type=Path, help="the hero's true shape, white on black")
     ap.add_argument("--show", type=Path, help="write the painting with the true rim drawn on it (needs --mask)")
+    ap.add_argument("--cut", type=Path, help="write the hero alone on grey, as a reference for the next picture (needs --mask)")
     a = ap.parse_args(argv)
+    if (a.show or a.cut) and not a.mask:
+        ap.error("--show and --cut need --mask")
     lay, art = Image.open(a.layout), Image.open(a.painted)
     got = {"whole": fit(lay, art), **({"hero": fit(lay, art, a.hero)} if a.hero else {})}
     ok = min(got.values()) >= GOOD
@@ -109,6 +125,8 @@ def main(argv: list[str] | None = None) -> int:
         ok = ok and got["rim"] >= RIM
         if a.show:
             show_rim(art, Image.open(a.mask)).save(a.show)
+        if a.cut:
+            cut_out(art, Image.open(a.mask)).save(a.cut)
     print("ok" if ok else "MISMATCH", " ".join(f"{k} {v:.2f}" for k, v in got.items()), a.painted.name, "" if a.hero or a.mask else "(hero not checked: pass --mask or --hero)")
     return 0 if ok else 1
 

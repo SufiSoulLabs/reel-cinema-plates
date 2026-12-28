@@ -108,6 +108,7 @@ def test_prompts_say_what_is_there_not_what_is_unwanted():
 
     assert find_negations("A cape without stains, no casing.") == ["without stains", "no casing"]
     assert find_negations("One even colour. Another northern note.") == []
+    assert find_negations("Take her face from image 2 and nothing else.") == [] and find_negations("There is nothing red.")
     warn = lint_antislop_prompts({"beats": [{"key": "a", "engine": "ltx25_layout", "prompt": "Rain on water without wind. The sound is rain."}]})
     assert any("unwanted" in w for w in warn)
     root = Path(__file__).resolve().parent.parent

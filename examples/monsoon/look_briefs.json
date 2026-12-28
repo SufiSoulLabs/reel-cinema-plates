@@ -1,51 +1,54 @@
 [
  {
-  "name": "f4",
-  "refs": [
-   "f4_skeleton.png",
-   "f4_clay.png"
-  ],
-  "mask": "film/mask_0004.png",
-  "seed": 11,
-  "prompt": "refcontrol. Apply pose from image 1 with reference from image 2: turn the rough 3D blocking into a real film still, shot at night with an anamorphic lens. Keep the framing, light, colours and every object of image 2. Deep blue dusk in heavy monsoon rain. Every round paper lantern is lit from inside, brighter at its heart, and glows warm amber, reflected in long broken streaks on black glossy flood water. Low-key light: the timber shophouses with tiled roofs fall into deep shadow; a cool edge of dusk light rims her hair, shoulders and arms. She stands quite still in the rain, slim and long-limbed, both arms hanging straight down, both bare open hands beside her thighs, the cape thrown back behind her shoulders so the whole front of the dress shows, soft ripples spreading in the water round her bare feet, her eyes on something far beyond the camera. The thin pale streaks are fine falling rain. She is a real woman of about thirty with the presence of a dancer: oval face, high cheekbones, dark brown eyes, unpainted lips, medium-brown skin with pores, black hair in a small bun with a short wet fringe stuck to her forehead. She is soaked to the skin. Heavy saffron-orange cotton rain cape to the hip with a small flat shirt collar, hanging open down the back, drenched and dripping, closed at the throat by one round bone button; under it a wet deep teal knee-length dress with a neat round neckline and elbow sleeves over slim teal trousers, two legs, bare feet. Her in crisp focus, the street softly blurred, rich blacks, amber and saffron against slate blue, fine film grain."
- },
- {
-  "name": "f66",
-  "refs": [
-   "f66_skeleton.png",
-   "f66_clay.png"
-  ],
-  "mask": "film/mask_0066.png",
-  "seed": 11,
-  "prompt": "refcontrol. Apply pose from image 1 with reference from image 2: turn the rough 3D blocking into a real film still, shot at night with an anamorphic lens. Keep the framing, light, colours and every object of image 2. Deep blue dusk in heavy monsoon rain. Every round paper lantern is lit from inside, brighter at its heart, and glows warm amber, reflected in long broken streaks on black glossy flood water. Low-key light: the timber shophouses with tiled roofs fall into deep shadow; a cool edge of dusk light rims her hair, shoulders and arms. Time has slowed almost to a stop. She has dropped into a deep side lunge and holds it: one leg stretched straight across the water to the left, the other knee deeply bent under her. Her body leans in one line, one arm stretched up to the left, the other stretched out to the right, both hands open. Her face is calm, her eyes on the empty air above. The wet cape hangs from her back in deep folds behind her. Her hands are open and empty. The small pale beads are tiny clear raindrops hanging in the air. She is a real woman of about thirty with the presence of a dancer: oval face, high cheekbones, dark brown eyes, unpainted lips, medium-brown skin with pores, black hair in a small bun with a short wet fringe stuck to her forehead. She is soaked to the skin. Heavy saffron-orange cotton rain cape to the hip with a small flat shirt collar, hanging open down the back, drenched and dripping, closed at the throat by one round bone button; under it a wet deep teal knee-length dress with a neat round neckline and elbow sleeves over slim teal trousers, two legs, bare feet. Her in crisp focus, the street softly blurred, rich blacks, amber and saffron against slate blue, fine film grain."
- },
- {
-  "name": "f150",
-  "refs": [
-   "f150_skeleton.png",
-   "f150_clay.png"
-  ],
-  "mask": "film/mask_0150.png",
-  "seed": 11,
-  "prompt": "refcontrol. Apply pose from image 1 with reference from image 2: turn the rough 3D blocking into a real film still, shot at night with an anamorphic lens. Keep the framing, light, colours and every object of image 2. Deep blue dusk in heavy monsoon rain. Every round paper lantern is lit from inside, brighter at its heart, and glows warm amber, reflected in long broken streaks on black glossy flood water. Low-key light: the timber shophouses with tiled roofs fall into deep shadow; a cool edge of dusk light rims her hair, shoulders and arms. Time has slowed almost to a stop. We see her from behind, her face turned away from us: the small wet bun and the back of her neck. She holds a deep side lunge, one leg stretched straight across the water to the right, the other knee deeply bent under her, her arms stretched wide. The heavy wet cape hangs down her back in deep folds and covers it. Her hand on the right is open and empty. The small pale beads are tiny clear raindrops hanging in the air. She is a real slim woman of about thirty, medium-brown skin with pores, black hair, soaked to the skin. Heavy saffron-orange cotton rain cape to the hip with a small flat shirt collar, hanging open down the back, drenched and dripping, closed at the throat by one round bone button; under it a wet deep teal knee-length dress with a neat round neckline and elbow sleeves over slim teal trousers, two legs, bare feet. Her in crisp focus, the street softly blurred, rich blacks, amber and saffron against slate blue, fine film grain."
- },
- {
   "name": "f308",
   "refs": [
    "f308_skeleton.png",
    "f308_clay.png"
   ],
   "mask": "film/mask_0308.png",
-  "seed": 11,
+  "seed": 7,
   "prompt": "refcontrol. Apply pose from image 1 with reference from image 2: turn the rough 3D blocking into a real film still, shot at night with an anamorphic lens. Keep the framing, light, colours and every object of image 2. Deep blue dusk in heavy monsoon rain. Every round paper lantern is lit from inside, brighter at its heart, and glows warm amber, reflected in long broken streaks on black glossy flood water. Low-key light: the timber shophouses with tiled roofs fall into deep shadow; a cool edge of dusk light rims her hair, shoulders and arms. Time has stopped. The cape hangs behind her shoulders, one soft wet fold of the same saffron-orange cloth blown forward at her side. Her raised open palm, a real hand with four separate fingers up and the thumb standing out to the side, is bare and empty with only clear air round it. She looks past her hand calmly, completely sure of herself. The air round her hand is empty but for the rain. The small pale beads are tiny clear raindrops hanging in the air. She is a real woman of about thirty with the presence of a dancer: oval face, high cheekbones, dark brown eyes, unpainted lips, medium-brown skin with pores, black hair in a small bun with a short wet fringe stuck to her forehead. She is soaked to the skin. Heavy saffron-orange cotton rain cape to the hip with a small flat shirt collar, hanging open down the back, drenched and dripping, closed at the throat by one round bone button; under it a wet deep teal knee-length dress with a neat round neckline and elbow sleeves over slim teal trousers, two legs, bare feet. Her in crisp focus, the street softly blurred, rich blacks, amber and saffron against slate blue, fine film grain."
+ },
+ {
+  "name": "f4",
+  "refs": [
+   "f4_skeleton.png",
+   "f4_clay.png",
+   "her.png"
+  ],
+  "mask": "film/mask_0004.png",
+  "seed": 7,
+  "prompt": "refcontrol. Apply pose from image 1 with reference from image 2: turn the rough 3D blocking of image 2 into a real film still, shot at night with an anamorphic lens. Keep the framing, light, colours, the exact place and size of the woman and every object of image 2. Image 3 shows only the woman and her clothes on plain grey: take her face and clothes from it and nothing else. Deep blue dusk in heavy monsoon rain. Every round paper lantern is lit from inside, brighter at its heart, and glows warm amber, reflected in long broken streaks on black glossy flood water. Low-key light: the timber shophouses with tiled roofs fall into deep shadow; a cool edge of dusk light rims her hair, shoulders and arms. She stands quite still in the rain, slim and long-limbed, both arms hanging straight down, both bare open hands beside her thighs, the cape thrown back behind her shoulders so the whole front of the dress shows, soft ripples spreading in the water round her bare feet, her eyes on something far beyond the camera. The thin pale streaks are fine falling rain. She is the woman of image 3, a real woman with skin pores, black hair in a small bun, soaked to the skin, wearing exactly those clothes: the saffron-orange cotton cape, drenched and dripping, the teal knee-length dress with elbow sleeves, slim teal trousers, bare feet. Her in crisp focus, the street softly blurred, rich blacks, amber and saffron against slate blue, fine film grain."
+ },
+ {
+  "name": "f66",
+  "refs": [
+   "f66_clay.png",
+   "her.png"
+  ],
+  "mask": "film/mask_0066.png",
+  "seed": 21,
+  "prompt": "Turn this rough 3D blocking into a real film still, shot at night with a fast anamorphic lens. Keep the camera, framing, light and colours of image 1, and the exact place, pose, outline and size of everything in it, above all the exact outline and folds of the hanging cape. Image 2 shows only the woman and her clothes on plain grey: take her face and clothes from it and nothing else. Deep blue dusk in heavy monsoon rain. Every round paper lantern is lit from inside, brighter at its heart, and glows warm amber, reflected in long broken streaks on black glossy flood water. Low-key light: the timber shophouses with tiled roofs fall into deep shadow; a cool edge of dusk light rims her hair, shoulders and arms. Time has slowed almost to a stop. She has dropped into a deep side lunge and holds it: one leg stretched straight across the water to the left, the other knee deeply bent under her. Her body leans in one line, one arm stretched up to the left, the other stretched out to the right, both hands open. Her face is calm, her eyes on the empty air above. The wet cape hangs from her back in deep folds behind her. Her hands are open and empty. The small pale beads are tiny clear raindrops hanging in the air. She is the woman of image 2, a real woman with skin pores, black hair in a small bun, soaked to the skin, wearing exactly those clothes: the saffron-orange cotton cape, drenched and dripping, the teal knee-length dress with elbow sleeves, slim teal trousers, bare feet. Her in crisp focus, the street softly blurred, rich blacks, amber and saffron against slate blue, fine film grain."
+ },
+ {
+  "name": "f150",
+  "refs": [
+   "f150_clay.png",
+   "her.png"
+  ],
+  "mask": "film/mask_0150.png",
+  "seed": 11,
+  "prompt": "Turn this rough 3D blocking into a real film still, shot at night with a fast anamorphic lens. Keep the camera, framing, light and colours of image 1, and the exact place, pose, outline and size of everything in it, above all the exact outline and folds of the hanging cape. Image 2 shows only the woman and her clothes on plain grey: take her face and clothes from it and nothing else. Deep blue dusk in heavy monsoon rain. Every round paper lantern is lit from inside, brighter at its heart, and glows warm amber, reflected in long broken streaks on black glossy flood water. Low-key light: the timber shophouses with tiled roofs fall into deep shadow; a cool edge of dusk light rims her hair, shoulders and arms. Time has slowed almost to a stop. We see her from behind, her face turned away from us: the small wet bun and the back of her neck. She holds a deep side lunge, one leg stretched straight across the water to the right, the other knee deeply bent under her, her arms stretched wide. The heavy wet cape hangs down her back in deep folds and covers it. Her hand on the right is open and empty. The small pale beads are tiny clear raindrops hanging in the air. She is the woman of image 2, a real woman with skin pores, black hair in a small bun, soaked to the skin, wearing exactly those clothes: the saffron-orange cotton cape, drenched and dripping, the teal knee-length dress with elbow sleeves, slim teal trousers, bare feet. Her in crisp focus, the street softly blurred, rich blacks, amber and saffron against slate blue, fine film grain."
  },
  {
   "name": "f356",
   "refs": [
-   "f356_clay.png"
+   "f356_skeleton.png",
+   "f356_clay.png",
+   "her.png"
   ],
   "mask": "film/mask_0356.png",
-  "seed": 11,
-  "prompt": "Turn this rough 3D blocking into a real film still, shot at night with a fast anamorphic lens. Keep the camera, framing, light and colours of image 1, and the exact place, pose, direction and size of everything in it. Deep blue dusk in heavy monsoon rain. Every round paper lantern is lit from inside, brighter at its heart, and glows warm amber. Low-key light: the timber shophouses with tiled roofs fall into deep shadow, amber light rims her hair, cheek and shoulder, cool blue dusk fills the rest. Close portrait after the rain has started again. She is unhurt and quiet, looking straight into the lens, brow smooth, lips closed and relaxed, calm and serious. The thin pale streaks are fine falling rain. She is a real woman of about thirty with the presence of a dancer: oval face, high cheekbones, dark brown eyes, unpainted lips, medium-brown skin with pores, black hair in a small bun with a short wet fringe stuck to her forehead. She is soaked to the skin, water running down her face. She wears a wet deep teal dress with a neat round neckline at the base of her bare neck and elbow-length sleeves: one unbroken piece of teal cloth covers her shoulders and upper arms down to the elbows. Her saffron-orange cotton rain cape has fallen back behind her shoulders: its small flat shirt collar lies open round her neck, closed at the throat by one round bone button, and the drenched cloth hangs down behind her back. Her in crisp focus, the street softly blurred, rich blacks, amber and saffron against slate blue, fine film grain."
+  "seed": 7,
+  "prompt": "refcontrol. Apply pose from image 1 with reference from image 2: turn the rough 3D blocking of image 2 into a real film still, shot at night with an anamorphic lens. Keep the framing, light, colours and every object of image 2. Image 3 shows only the woman and her clothes on plain grey: take her face and clothes from it and nothing else. Deep blue dusk in heavy monsoon rain. Every round paper lantern is lit from inside, brighter at its heart, and glows warm amber. Low-key light: the timber shophouses with tiled roofs fall into deep shadow, amber light rims her hair, cheek and shoulder, cool blue dusk fills the rest. Close portrait after the rain has started again. Her head and neck sit right of the middle of the picture. Both arms hang straight down at her sides and leave the picture at the bottom. She is unhurt and quiet, looking straight into the lens, brow smooth, lips closed and relaxed, calm and serious. The thin pale streaks are fine falling rain. She is a real woman of about thirty: oval face, high cheekbones, dark brown eyes, unpainted lips, medium-brown skin with pores, black hair in a small bun with a short wet fringe stuck to her forehead. She is soaked to the skin, water running down her face. She is the same woman as in image 3 and wears exactly the same clothes as in image 3: the same saffron-orange cape with the same flat collar, the same round button, lying the same way over her shoulders, over the same teal dress with the same round neckline and sleeves. Her in crisp focus, the street softly blurred, rich blacks, amber and saffron against slate blue, fine film grain."
  }
 ]
