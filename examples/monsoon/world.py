@@ -76,7 +76,7 @@ me = bpy.data.meshes.new("Pool"); me.from_pydata([(x, y, .004) for y in ax for x
 for p in me.polygons: p.use_smooth = True
 pool = add("Pool", me, "mid", mats.get("Flood")); R["tag_clay_role"](pool, "mid", (.012, .020, .030), wet=True)
 def surface(sc_, *_):
-    t = T_[min(n, max(1, sc_.frame_current)) - 1]; z = (ripples(XY, t, HITS) + ripples(XY, t, HITS_RAIN, wave=.06, height=.005)) * NEAR + .006
+    t = float(np.interp(sc_.frame_current_final, range(1, n + 1), T_)); z = (ripples(XY, t, HITS) + ripples(XY, t, HITS_RAIN, wave=.06, height=.005)) * NEAR + .006
     for a, w, ph in SWELL: z = z + FADE * .0011 * w * np.cos((XY[..., 0] * math.cos(a) + XY[..., 1] * math.sin(a)) * 6.28 / w - t * 2.2 / math.sqrt(w) + ph)
     pool.data.vertices.foreach_set("co", np.concatenate([XY, z[..., None]], -1).reshape(-1).astype("f4")); pool.data.update()
     bits = list(crowns(t, HITS)); old = bpy.data.objects.get("Crown"); keep = stage.spray("Crown_", bits, "mid", tint=WATER) if bits else None

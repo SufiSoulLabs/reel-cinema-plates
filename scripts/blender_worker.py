@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import os
 import subprocess
 import sys
@@ -1889,6 +1890,11 @@ def _scene_has_simulation(bpy_mod: Any) -> bool:
     return any(n.bl_idname == "GeometryNodeSimulationOutput" for g in bpy_mod.data.node_groups for n in g.nodes)
 
 
+def scene_time(picture: int, slow: int = 1) -> float:
+    """Which moment of the scene picture number `picture` shows when time is stretched `slow` times. Picture 1 is always frame 1."""
+    return 1.0 + (picture - 1) / max(1, slow)
+
+
 def _set_up_overlay(bpy_mod: Any, scene: Any, things: list[Any]) -> None:
     """Clear background, the scene's own lamps and sky, and a see-through tint for marked things that have no material (a streak)."""
     scene.render.film_transparent = True
@@ -1961,7 +1967,7 @@ def _render_blender_chunk_impl(
             rbw = scene.rigidbody_world
             if rbw is not None and rbw.point_cache is not None and not rbw.point_cache.is_baked:
                 rbw.point_cache.frame_end = max(int(rbw.point_cache.frame_end), total_frames)
-            for sf in range(1, (total_frames if mode == "depth_canny" else max(frames)) + 1):
+            for sf in range(1, (total_frames if mode == "depth_canny" else math.ceil(scene_time(max(frames), int(cfg.get("slow", 1))))) + 1):
                 scene.frame_set(sf)
         if mode in ("depth_canny", "clay_layout") and scene.camera is not None and getattr(scene.camera, "data", None) is not None:
             try:
@@ -2171,7 +2177,8 @@ def _render_blender_chunk_impl(
         out_frames: dict[int, bytes] = {}
         out_masks: dict[int, bytes] = {}
         for f_idx in frames:
-            scene.frame_set(int(f_idx))
+            at = scene_time(int(f_idx), int(cfg.get("slow", 1)))
+            scene.frame_set(int(at), subframe=at - int(at))
             if mode == "overlay":
                 for o in scene.objects:      # again at every frame: a scene may build things as it goes
                     o.is_holdout = not o.get("rcp_overlay")
@@ -2330,6 +2337,7 @@ def render_blender_beat(
     out_mp4: Path | None = None,
     out_mask_mp4: Path | None = None,
     backend: str = "modal",
+    slow: int = 1,
 ) -> dict[str, Any]:
     """Render an animated Blender 4.5 beat on Modal L4 or local/Colab GPU into PNGs + optional CFR BT.709 MP4 (SHA-256 cached)."""
     t0 = time.perf_counter()
@@ -2355,6 +2363,8 @@ def render_blender_beat(
     # Slices of one shared world must all see the full take length, or NUM_FRAMES-driven camera rigs differ per slice
     cfg["num_frames"] = max(int(total_frames or num_frames), max(all_frames))
     cfg["fps"] = int(fps)
+    if int(slow) > 1:       # true in-between moments, for `scripts/fast_moment.py`: pictures are numbered on the stretched clock
+        cfg["slow"], cfg["num_frames"] = int(slow), int(total_frames or num_frames)
     out_dir = Path(out_dir)
     frames_dir = out_dir / ("draft_frames" if draft else "frames")
     frames_dir.mkdir(parents=True, exist_ok=True)
