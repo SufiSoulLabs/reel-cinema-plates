@@ -21,6 +21,18 @@ One page in place of three research reports (27 and 28 December 2026), corrected
 - Paying does not solve it: the best of ten editors scored 0.65 for bodies touching, while AI judges gave the paid ones about 0.98 ([MPIE-Bench](https://arxiv.org/abs/2607.27616)). One free hand checker finds [28 to 37% of broken hands](https://github.com/tablesizedogo/ai-hand-defect-detector). **The owner's eye is the judge.**
 - A guide is traced blindly, faults included ([study](https://arxiv.org/pdf/2403.00467)). A free tool kept to a 3D layout [better than a paid one](https://arxiv.org/abs/2611.16217), so exact staging is where we can win; painted people and surface beauty are where paid tools lead.
 
+## The main bottleneck (researched 28 December 2026, not yet tested alone)
+
+**The part people look at is drawn too small.** On *Monsoon* her face was about 45 pixels wide in the video model's picture, one and a half of its 32-pixel blocks, and by our reading of the code the first draft runs at half that. It fell apart at 1.5 s as she ducked; at about 170 pixels, at the end, it is crisp. (That ending was also filmed slowly, so size is not the only difference.) On LTX-2.3 a face of 70 pixels [lost its likeness at every quality setting](https://github.com/dgrauet/ltx-2-mlx/issues/188).
+
+- **Working target:** the subject's "face" (a face, a dial, headlamps, an animal's eyes) at least 128 pixels wide when it matters, near 170 at the great moment. Ours, not a published limit.
+- **A bigger GPU alone does not do it:** the same framing at 1088 wide gives about 85. Come closer first.
+- **In a full circle, spiral:** wide while the hero faces away, mid-thigh or closer as the face arrives, then hold about two seconds.
+- **Pixels do not make beauty or awe.** Those are casting, light and clothes, and the idea and its timing.
+- **Rigid things that must stay exact** (products, vehicles, buildings) are better rendered whole in Blender.
+
+**Tests, cheapest first:** cast (three painters, 12 faces each, the owner picks); the same 3 seconds with the face at 45, 90 and 180 pixels, then one phase against two; [LTX Face Restore](https://github.com/JonathanColetti/ltx-face-restore) on a close stretch (wants 25 GB of ordinary memory); four takes, the owner picks; full HD on a bigger Colab GPU; a paid model only with the owner's yes.
+
 ## Not tried yet, in this order, only if a fault comes back
 
 1. **Film a small hand or face as its own close-up** from the same camera, about 300 pixels wide, and paste it back at the wrist or collar. Done for [faces with LTX on 16 GB](https://github.com/JonathanColetti/ltx-face-restore), by nobody we found for hands.
