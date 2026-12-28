@@ -31,6 +31,8 @@ One page in place of three research reports (27 and 28 December 2026), corrected
 - **Pixels do not make beauty or awe.** Those are casting, light and clothes, and the idea and its timing.
 - **Rigid things that must stay exact** (products, vehicles, buildings) are better rendered whole in Blender.
 
+Full report, with light, lenses, casting, paid tools and pass marks: [`hero_shot_bottleneck.md`](hero_shot_bottleneck.md).
+
 **Tests, cheapest first:** cast (three painters, 12 faces each, the owner picks); the same 3 seconds with the face at 45, 90 and 180 pixels, then one phase against two; [LTX Face Restore](https://github.com/JonathanColetti/ltx-face-restore) on a close stretch (wants 25 GB of ordinary memory); four takes, the owner picks; full HD on a bigger Colab GPU; a paid model only with the owner's yes.
 
 ## Not tried yet, in this order, only if a fault comes back

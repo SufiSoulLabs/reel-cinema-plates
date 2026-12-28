@@ -15,6 +15,7 @@ Blender directs the camera and physics in grey clay → look frames set the styl
 | [`references/ideas.md`](references/ideas.md) | What to try next, and craft borrowed from others. |
 | [`references/film_lessons.md`](references/film_lessons.md) | What the owner's words mean; staging, fights, great moments, sound. |
 | [`references/anatomy`](references/anatomy/README.md), [`references/motion`](references/motion/README.md) | True bodies and poses, measured; 45 recorded moves and hand shapes ready to use. |
+| [`references/hero_shot_bottleneck.md`](references/hero_shot_bottleneck.md) | What limits our quality most, and the plan to fix it. Read before the next film. |
 | [`references/what_ai_gets_wrong.md`](references/what_ai_gets_wrong.md) | Why small, fast and hidden things break, what we tested, and what to try next. |
 | `references/taste_anchors/`, `references/floor_*.jpg` | The 20 approved looks and the two films to match or beat. |
 | [`references/cinematography_patterns.json`](references/cinematography_patterns.json), [`references/license_manifest.json`](references/license_manifest.json) | 14 shot patterns; every licence. |
