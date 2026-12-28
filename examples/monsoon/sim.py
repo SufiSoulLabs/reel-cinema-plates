@@ -22,6 +22,7 @@ LOOK=[(1,(.6,-9,1.5)),(26,(.4,-5,1.4)),(60,(.3,-1.3,1.25)),(190,(.3,-1.3,1.25)),
 def gaze(f):
     for (a,p),(b,q) in zip(LOOK,LOOK[1:]):
         if f<=b: return None if p is None or q is None else (A(*p)+(A(*q)-A(*p))*sm((f-a)/(b-a)))@Z(f)
+def palm(q): return (q['hand_l']+q['middle_01_l'])/2+A(0,0,.02)   # the middle of the raised palm
 SHAPE=dict(under=True,bun=True)     # her real body in flat colours
 DRESS=Skirt(F,hem=.62)
 # rain cape to the knee: a wide cloak of cloth hung from the neck, open in front so the body and both arms stay in sight
@@ -48,7 +49,7 @@ WIND=lambda t:(.35*math.sin(2*t),.4,0)
 top,caps,up,body=rig_at(1); DRESS.settle(*body)
 top,caps,up,body=rig_at(1)
 for i in range(420): X=fall(1/150,i/150,top,caps,up)
-out={'Cape':[]}; faces={}; info=[]; FEET={'foot_l':[],'foot_r':[]}; HEAD=[]; tS=0
+out={'Cape':[]}; faces={}; info=[]; FEET={'foot_l':[],'foot_r':[]}; HEAD=[]; PALM=[]; tS=0
 for i in range(N):
     f=1+i
     if i:
@@ -59,10 +60,10 @@ for i in range(N):
         out.setdefault(m,[]).append(v@z.T); faces[m]=fc
     out.setdefault('Skirt',[]).append(DRESS.sheet.x.reshape(-1,3).copy()); q=F.pose(pose_at(f))[1]
     for s in 'lr': FEET['foot_'+s].append((q['ball_'+s]@z.T).tolist())
-    HEAD.append((q['head']@z.T).tolist()); out['Cape'].append(X.reshape(-1,3).copy()); info.append(float(out['Hair'][-1][:,2].max()))
+    HEAD.append((q['head']@z.T).tolist()); PALM.append((palm(q)@z.T).tolist()); out['Cape'].append(X.reshape(-1,3).copy()); info.append(float(out['Hair'][-1][:,2].max()))
 faces['Skirt']=DRESS.faces(); faces['Cape']=[[r*C+c,r*C+c+1,(r+1)*C+c+1,(r+1)*C+c] for r in range(Rw-1) for c in range(C-1)]
 for m in out: F.pc2(m+'.pc2',out[m])
-json.dump(dict(mesh={m:dict(v=np.asarray(out[m][0]).tolist(),f=faces[m]) for m in out},top=info,feet=FEET,head=HEAD),open('fig.json','w'))
+json.dump(dict(mesh={m:dict(v=np.asarray(out[m][0]).tolist(),f=faces[m]) for m in out},top=info,feet=FEET,head=HEAD,palm=PALM),open('fig.json','w'))
 from scripts import body_check
 for f in (4,66,124,204,308,356):
     for w in body_check.joints(F,pose_at(f)): print('BODY CHECK frame',f,w)

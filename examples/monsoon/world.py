@@ -130,7 +130,7 @@ stage.streaks([o for o in list(sc.objects) if o.name.rstrip("0123456789") in ("S
 # --- the stop: a flock from her left, halted in open air before her raised palm. Seen from the side, noses toward her, nothing covering them ---
 def fall(z, t):
     t0 = math.sqrt(2 * (z - .02) / 9.8); return z - 4.9 * t * t if t < t0 else .02
-PALM, GUN, STOP = Vector((.55, -.40, 1.36)), Vector((11.3, -6.6, 1.5)), []
+PALM, GUN, STOP = Vector(FIG["palm"][299]), Vector((11.3, -6.6, 1.5)), []     # read from the body: typed by hand it was left behind when the pose changed
 OUT = (GUN - PALM).normalized(); ACROSS = OUT.cross(Vector((0, 0, 1))).normalized()
 while len(STOP) < 32:
     far = .09 + .62 * rnd.random() ** 1.2; wide = .035 + .42 * far; p = PALM + OUT * far + ACROSS * rnd.gauss(0, wide) + Vector((0, 0, rnd.gauss(0, wide * 1.2)))
