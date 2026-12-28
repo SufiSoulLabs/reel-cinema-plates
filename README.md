@@ -38,6 +38,7 @@ Blender directs the camera and physics in grey clay → look frames set the styl
 | `scripts/soundstage.py` | Score, sound effects and the mix. |
 | `scripts/cinema_optics.py` | Palettes, look presets, anchor comparison. |
 | **Check** | |
+| `scripts/lay_over.sh` | Lays small true 3D things (bullets, coins, keys) over the finished film |
 | `scripts/phone_finish.sh` | Last step for phones: 1080x1920, soft glow, right size and colour labels. |
 | `scripts/staging_check.py` | Does the orbit read, and does the danger come before the reaction? |
 | `scripts/skeleton.py` | The 3D pose as a stick figure, for painters that follow one. |

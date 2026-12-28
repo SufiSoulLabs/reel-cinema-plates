@@ -29,7 +29,7 @@ except ImportError:
     modal = None  # Allows running blender_worker.py directly on Google Colab GPU or local bpy without Modal installed
 
 APP_NAME = "reel-cinema-blender"
-ALLOWED_BLENDER_MODES = frozenset({"beauty", "depth_canny", "ttm_guide", "clay_layout"})
+ALLOWED_BLENDER_MODES = frozenset({"beauty", "depth_canny", "ttm_guide", "clay_layout", "overlay"})
 ALLOWED_STYLIZE = frozenset({"none", "optical_caustics"})
 
 if modal is not None:
@@ -114,10 +114,10 @@ def build_cycles_gpu_config(
         "glossy_bounces": 1 if mode == "clay_layout" else 4,
         "transmission_bounces": 2 if mode == "clay_layout" else 8,
         "enable_caustics": sty == "optical_caustics",
-        "use_motion_blur": bool(enable_motion_blur and mode == "beauty"),
+        "use_motion_blur": bool(enable_motion_blur and mode in ("beauty", "overlay")),
         "motion_blur_shutter": 0.45,
-        "view_transform": "AgX" if mode in ("beauty", "ttm_guide", "clay_layout") else "Raw",
-        "agx_look": "AgX - Medium High Contrast" if mode in ("beauty", "ttm_guide", "clay_layout") else "None",
+        "view_transform": "AgX" if mode in ("beauty", "ttm_guide", "clay_layout", "overlay") else "Raw",
+        "agx_look": "AgX - Medium High Contrast" if mode in ("beauty", "ttm_guide", "clay_layout", "overlay") else "None",
         "use_compositor": use_compositor,
         "optical_finish": bool(opt_fin and use_compositor),
         "stylize": sty,
@@ -344,6 +344,13 @@ def _make_rcp_blender_helpers(bpy_mod: Any, *, work_dir: Path | None = None) -> 
         for obj in objs:
             if obj is not None:
                 obj["rcp_mask"] = int(index)
+
+    def mark_overlay(objs: list[Any]) -> None:
+        """Small hard things (bullets, coins, a ring, keys) that must keep their true shape. They are left out of every layout, so neither the
+        painter nor the video model ever sees them; mode `overlay` then renders only them, on a clear background, cut out where the scene covers
+        them, and `scripts/lay_over.sh` puts them over the finished film. Do not name them in any brief."""
+        for obj in objs:
+            obj["rcp_overlay"] = 1
 
     def _drift_linearly(anim_owner: Any) -> None:
         """Constant-speed ambient motion that never eases to a stop or freezes past its last key."""
@@ -1183,6 +1190,7 @@ def _make_rcp_blender_helpers(bpy_mod: Any, *, work_dir: Path | None = None) -> 
         "link_light": link_light,
         "enable_caustics": enable_caustics,
         "mark_ttm_mask": mark_ttm_mask,
+        "mark_overlay": mark_overlay,
         "tag_clay_role": tag_clay_role,
         "check_props": check_props,
         "check_scene_obb_overlaps": check_scene_obb_overlaps,
@@ -1881,6 +1889,30 @@ def _scene_has_simulation(bpy_mod: Any) -> bool:
     return any(n.bl_idname == "GeometryNodeSimulationOutput" for g in bpy_mod.data.node_groups for n in g.nodes)
 
 
+def _set_up_overlay(bpy_mod: Any, scene: Any, things: list[Any]) -> None:
+    """Clear background, the scene's own lamps and sky, and a see-through tint for marked things that have no material (a streak)."""
+    scene.render.film_transparent = True
+    scene.render.image_settings.color_mode = "RGBA"
+    if scene.camera is not None:
+        scene.camera.data.dof.use_dof = False
+    if "clay_sky" in scene or scene.world is None:
+        sky = tuple(scene.get("clay_sky", (0.38, 0.38, 0.40, 0.90)))
+        scene.world = bpy_mod.data.worlds.new("RCP_OverlaySky")
+        scene.world.use_nodes = True
+        bg = scene.world.node_tree.nodes["Background"]
+        bg.inputs["Color"].default_value, bg.inputs["Strength"].default_value = (*sky[:3], 1.0), sky[3]
+    plain = bpy_mod.data.materials.new("RCP_OverlayTint")
+    plain.use_nodes = True
+    nt = plain.node_tree
+    face, tint = nt.nodes["Principled BSDF"], nt.nodes.new("ShaderNodeObjectInfo")
+    nt.links.new(tint.outputs["Color"], face.inputs["Base Color"])
+    nt.links.new(tint.outputs["Color"], face.inputs["Emission Color"])
+    face.inputs["Emission Strength"].default_value, face.inputs["Alpha"].default_value = 0.10, 0.35
+    for o in things:
+        if o.type == "MESH" and not o.data.materials:
+            o.data.materials.append(plain)
+
+
 def _render_blender_chunk_impl(
     script_src: str,
     frames: list[int],
@@ -1936,6 +1968,19 @@ def _render_blender_chunk_impl(
                 scene.camera.data.dof.use_dof = False
             except Exception:
                 pass
+        laid_over = [o for o in scene.objects if o.get("rcp_overlay")]
+        if laid_over and mode in ("clay_layout", "depth_canny", "ttm_guide"):
+            hidden = bpy.data.collections.new("RCP_LaidOverLater")      # a hidden collection, as the things may have keyed visibility of their own
+            scene.collection.children.link(hidden)
+            hidden.hide_render = True
+            for o in laid_over:
+                for c in list(o.users_collection):
+                    c.objects.unlink(o)
+                hidden.objects.link(o)
+        if mode == "overlay":
+            if not laid_over:
+                raise ValueError("mode `overlay` found nothing to render: call RCP_BLENDER['mark_overlay']([...]) in the scene script")
+            _set_up_overlay(bpy, scene, laid_over)
         if mode == "depth_canny":
             from mathutils import Vector
 
@@ -2127,6 +2172,9 @@ def _render_blender_chunk_impl(
         out_masks: dict[int, bytes] = {}
         for f_idx in frames:
             scene.frame_set(int(f_idx))
+            if mode == "overlay":
+                for o in scene.objects:      # again at every frame: a scene may build things as it goes
+                    o.is_holdout = not o.get("rcp_overlay")
             out_png = work / f"frame_{int(f_idx):04d}.png"
             scene.render.filepath = str(out_png)
             bpy.ops.render.render(write_still=True)
@@ -2416,7 +2464,7 @@ def main() -> int:
     ap.add_argument("--samples", type=int, default=48)
     ap.add_argument("--chunk-size", type=int, default=24)
     ap.add_argument("--look", type=str, default="graphic_twilight")
-    ap.add_argument("--mode", choices=["beauty", "depth_canny", "ttm_guide", "clay_layout"], default="beauty")
+    ap.add_argument("--mode", choices=["beauty", "depth_canny", "ttm_guide", "clay_layout", "overlay"], default="beauty")
     ap.add_argument("--stylize", choices=["none", "optical_caustics"], default="none")
     ap.add_argument("--draft", action="store_true")
     ap.add_argument("--local", action="store_true", help="Render directly on local/Colab GPU without Modal")

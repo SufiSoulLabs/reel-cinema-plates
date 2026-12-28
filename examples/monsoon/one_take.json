@@ -1,6 +1,6 @@
 {
  "name": "one take",
- "prompt": "A finished live-action film shot with the materials, light and palette of the first picture. One unbroken camera move. Dusk in a flooded old market street under heavy grey cloud, round paper lanterns glowing on black water. A woman of about thirty in a soaked saffron-orange cotton rain cape over a deep teal dress with elbow sleeves and slim teal trousers, barefoot, wet black hair in a small bun, stands still in hard rain. Small polished brass bullets fly in past the camera toward her, each dragging a faint straight streak of mist, and time slows almost to a stop. She sees them, sinks into a deep side lunge under them and holds perfectly still while the camera travels all the way round her, the bullets and clear raindrops hanging in the air above her. Time returns, the bullets tear away, she rises and lifts one open palm, and a second flock of small brass bullets comes to rest in the empty air before it. She slowly lowers her hand, the bullets drop straight down into the water, and the camera closes on her calm face, brow smooth, lips closed, water running down it. Real water, real wet cotton, natural skin with pores, live-action 35mm film footage. The sound is hard rain, a rush of bullets, then a deep, soft hush, one soft low note as the bullets stop, then full heavy rain.",
+ "prompt": "A finished live-action film shot with the materials, light and palette of the first picture. One unbroken camera move. Dusk in a flooded old market street under heavy grey cloud, round paper lanterns glowing on black water. A woman of about thirty in a soaked saffron-orange cotton rain cape over a deep teal dress with elbow sleeves and slim teal trousers, barefoot, wet black hair in a small bun, stands still in hard rain. Time slows almost to a stop. She sinks into a deep side lunge and holds perfectly still while the camera travels all the way round her, clear raindrops hanging in the air. Time returns, she rises and lifts one open palm toward the empty air, and the rain hangs still again. She slowly lowers her hand, the rain falls, and the camera closes on her calm face, brow smooth, lips closed, water running down it. Real water, real wet cotton, natural skin with pores, live-action 35mm film footage. The sound is hard rain, a sudden rush of air, then a deep, soft hush, one soft low note, then full heavy rain.",
  "layout": "film/plain_film.mp4",
  "first": "painted f4",
  "pins": {
@@ -11,5 +11,6 @@
  "end": "painted f356",
  "frames": 353,
  "seed": 42,
- "size": "576x1024"
+ "size": "576x1024",
+ "laid_over": "bullets and their streaks: mode overlay, 1080x1920, then scripts/lay_over.sh"
 }

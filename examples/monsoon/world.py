@@ -105,7 +105,7 @@ for i in range(1, n + 1):
     lastq = q; cam.location = p; cam.rotation_quaternion = q; cam.data.dof.focus_distance = max(.6, (Vector((0, 0, 1)) - p).length - .1); keyf(cam, "location", "rotation_quaternion", f=i); cam.data.dof.keyframe_insert("focus_distance", frame=i)
 
 # --- bullets: life size (3.4 cm), one smooth pointed shape. Grooves and rims get painted as screws and shell casings ---
-bm = lathe("Bullet", [(.0004, .0215), (.0018, .0185), (.0034, .0135), (.0049, .007), (.0060, -.001), (.0062, -.006), (.0062, -.0135), (.0052, -.0195), (.0008, -.0197)]); bm.transform(Matrix.Scale(.83, 4)); bm.materials.append(mat("Copper", (.85, .42, .22), .2, Metallic=1.))
+bm = lathe("Bullet", [(.0004, .0215), (.0018, .0185), (.0034, .0135), (.0049, .007), (.0060, -.001), (.0062, -.006), (.0062, -.0135), (.0052, -.0195), (.0008, -.0197)]); bm.transform(Matrix.Scale(.83, 4)); bm.materials.append(mat("Brass", (.90, .62, .24), .24, Metallic=1.))
 RUN = [0.]
 for i in range(1, n + 1): RUN.append(RUN[-1] + ramp(i, [(1, .25), (9, .25), (16, .035), (34, .035), (50, .05), (66, .006), (188, .006), (202, .25), (240, .3)]))
 near = lambda p, i: (p - cams[i - 1]).length
@@ -147,6 +147,7 @@ for b, p0 in enumerate(STOP):   # the outer ones stop first, the last one stops 
 
 for o in sc.objects:      # lit brass. Reddish copper was painted as pink pills; unlit brown vanished against the street
     if o.name.rstrip("0123456789") in ("Shot", "Drift", "Stop"): R["tag_clay_role"](o, "hero", (.86, .50, .13), .05)
+R["mark_overlay"]([o for o in sc.objects if o.name.startswith(("Shot", "Drift", "Stop", "Streak_")) and "Trail" not in o.name])    # painted bullets came back as pills, strings and ladders: the true ones are laid over the film
 # --- rain: threads when time runs, hanging beads when it slows ---
 for b in range(760):
     a = rnd.uniform(0, 2 * math.pi); h = .45 + 4.4 * rnd.random() ** .8; z = rnd.uniform(0, 3.4); s = rnd.uniform(.0025, .0045)
