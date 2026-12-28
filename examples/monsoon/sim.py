@@ -9,7 +9,7 @@ low2={**low,'pel':A(.02,.05,.52),'roll':24,'tw':-12,'hl':A(.74,-.28,.74),'hr':A(
 rise=P(pel=A(.05,.02,.84),pit=-10,roll=-5,sp=-1,tw=-10,hp=-4,hl=A(.64,-.26,1.20),hr=A(-.62,-.12,1.02),al=A(1,-.2,.2),ar=A(-1,-.1,.1),cl=2,cr=2,sl=8,sr=8,tl=20,tr=20,fl=A(.08,0,.075,10,0),fr=A(-.30,.22,.16,-20,22),kr=A(-.5,-1,0))
 hold=P(pel=A(.045,.02,.875),pit=4,roll=8,sp=1,tw=-13,hp=-11,hy=14,hl=A(.48,-.33,1.43),hr=A(-.31,.08,.87),el=A(.5,.3,-1),er=A(-.6,1,0),al=A(.20,-.13,.97),nl=A(.475,-.88,0),ar=A(-.10,-.10,-1),cl=-10,sl=9,tl=28,cr=22,sr=4,fl=A(.09,.02,.075,18,0),fr=A(-.17,-.05,.075,-30,0),kr=A(-.25,-1,0))   # one hand stops them, the other hangs loose
 end={**stand,'hp':-4,'hy':0,'tw':4}
-KEY=[(1,stand),(14,stand),(66,low),(168,low2),(222,rise),(262,hold),(322,hold),(350,end),(361,end)]
+KEY=[(1,stand),(26,stand),(60,low),(190,low2),(226,rise),(262,hold),(312,hold),(354,end),(361,end)]   # she moves only after the bullets are seen coming
 LIFT=float(F.H['pelvis'][2]+F.H['thigh_l'][2])/2-.880   # keeps the legs long and nearly straight when the body changes
 for q_ in (stand,rise,hold,end):
     for k_ in ('pel','hl','hr'): q_[k_]=np.array(q_[k_],float)+[0,0,LIFT]
@@ -18,7 +18,7 @@ def pose_at(f):
         if f<=b: u=sm((f-a)/(b-a)); return {x:p[x]*(1-u)+q[x]*u for x in p}
     return KEY[-1][1]
 def Z(f): return F.rot((0,0,1),yaw(f))
-LOOK=[(1,(.6,-9,1.5)),(52,(.6,-9,1.5)),(72,(.4,2.2,1.05)),(140,(.2,2.2,1.05)),(168,None),(244,None),(262,(1.6,-1.1,1.4)),(322,(1.4,-1.0,1.3)),(344,(.15,-.66,1.48)),(361,(.15,-.66,1.48))]     # what her eyes rest on, in the street: far off, the bullets, the flock, us
+LOOK=[(1,(.6,-9,1.5)),(26,(.4,-5,1.4)),(60,(.3,-1.3,1.25)),(190,(.3,-1.3,1.25)),(206,None),(244,None),(262,(1.6,-1.1,1.4)),(314,(1.4,-1.0,1.3)),(344,(.15,-.66,1.48)),(361,(.15,-.66,1.48))]     # what her eyes rest on: the street, the bullets, the flock, us
 def gaze(f):
     for (a,p),(b,q) in zip(LOOK,LOOK[1:]):
         if f<=b: return None if p is None or q is None else (A(*p)+(A(*q)-A(*p))*sm((f-a)/(b-a)))@Z(f)

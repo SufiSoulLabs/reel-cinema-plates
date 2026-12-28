@@ -2,7 +2,7 @@ import bpy, bmesh, math, os, random, json, sys
 from mathutils import Vector, Matrix
 HERE = os.environ["MONSOON_DIR"].rstrip("/") + "/"   # this folder, after sim.py has run
 sys.path.insert(0, HERE)
-from clock import ramp, scene, sm, yaw
+from clock import orbit, ramp, scene, sm
 from scripts.street import shophouses
 from scripts.water import crowns, footfalls, ripples
 import numpy as np
@@ -92,12 +92,12 @@ if not beauty:
 
 # --- one unbroken move round the dancer, turning the same way as the spin ---
 def cam_state(f):
-    L, e = 330, 46; g = min(L, max(0, f - 12)); v = 1 / (L - e); u = v * g * g / (2 * e) if g < e else 1 - v * (L - g) ** 2 / (2 * e) if g > L - e else v * (g - e / 2); a = math.radians(-62 + 345 * u)
-    r = ramp(f, [(1, 2.75), (70, 2.6), (120, 2.72), (180, 2.50), (240, 2.9), (284, 1.86), (320, 1.74), (352, .69), (361, .65)]); z = ramp(f, [(1, 1.25), (80, .50), (150, .62), (225, 1.40), (286, 1.24), (320, 1.28), (352, 1.48), (361, 1.48)])
-    tz = ramp(f, [(1, 1.18), (80, .72), (170, .74), (230, 1.05), (286, 1.20), (320, 1.20), (352, 1.47), (361, 1.47)]); off = ramp(f, [(1, .28), (90, .10), (200, .14), (240, .20), (286, .47), (322, .45), (352, .09), (361, .07)])
+    a = math.radians(orbit(f))
+    r = ramp(f, [(1, 2.6), (60, 2.35), (120, 2.30), (180, 2.40), (240, 2.9), (284, 1.86), (320, 1.74), (352, .69), (361, .65)]); z = ramp(f, [(1, 1.25), (76, .72), (150, .62), (225, 1.40), (286, 1.24), (320, 1.28), (352, 1.48), (361, 1.48)])
+    tz = ramp(f, [(1, 1.12), (76, .86), (170, .84), (230, 1.05), (286, 1.20), (320, 1.20), (352, 1.47), (361, 1.47)]); off = ramp(f, [(1, .28), (90, .10), (200, .14), (240, .20), (286, .47), (322, .45), (352, .09), (361, .07)])
     return Vector((r * math.cos(a), r * math.sin(a), z)), Vector((0, 0, tz)) + Vector((-math.sin(a), math.cos(a), 0)) * off
 cams = [cam_state(i)[0] for i in range(1, n + 1)]
-if not beauty: stage.edge_light(cams, [(0, 0, cam_state(i)[1].z) for i in range(1, n + 1)], [bpy.data.objects[k] for k in FIG["mesh"]])
+if not beauty: stage.edge_light(cams, [(0, 0, cam_state(i)[1].z) for i in range(1, n + 1)], [bpy.data.objects[k] for k in FIG["mesh"]], energy=420)
 cam = bpy.data.objects.new("Cam", bpy.data.cameras.new("Cam")); sc.collection.objects.link(cam); sc.camera = cam; cam.data.lens = 25; cam.data.clip_start = .02; cam.data.clip_end = 300; cam.rotation_mode = "QUATERNION"; cam.data.dof.use_dof = beauty; cam.data.dof.aperture_fstop = 4.; lastq = None
 for i in range(1, n + 1):
     p, t = cam_state(i); q = (t - p).to_track_quat("-Z", "Y")
@@ -107,30 +107,37 @@ for i in range(1, n + 1):
 # --- bullets: life size (3.4 cm), one smooth pointed shape. Grooves and rims get painted as screws and shell casings ---
 bm = lathe("Bullet", [(.0004, .0215), (.0018, .0185), (.0034, .0135), (.0049, .007), (.0060, -.001), (.0062, -.006), (.0062, -.0135), (.0052, -.0195), (.0008, -.0197)]); bm.transform(Matrix.Scale(.83, 4)); bm.materials.append(mat("Copper", (.85, .42, .22), .2, Metallic=1.))
 RUN = [0.]
-for i in range(1, n + 1): RUN.append(RUN[-1] + ramp(i, [(1, .06), (22, .07), (56, .017), (176, .017), (206, .20), (240, .3)]))
+for i in range(1, n + 1): RUN.append(RUN[-1] + ramp(i, [(1, .25), (9, .25), (16, .035), (34, .035), (50, .05), (66, .006), (188, .006), (202, .25), (240, .3)]))
 near = lambda p, i: (p - cams[i - 1]).length
-FIRST = [(-.10, 1.20, .10), (.22, 1.31, -.30), (-.34, 1.36, -.55), (.42, 1.18, .45), (.06, 1.50, .70), (-.50, 1.22, .85), (.30, 1.58, -.95), (-.18, 1.66, -1.25), (.55, 1.42, -1.5), (-.02, 1.28, -1.75), (-.42, 1.52, 1.35), (.14, 1.40, 1.6)]   # x, z, y at frame 124
-FIRST = [q for q in FIRST if min((Vector((q[0], q[2] + RUN[i] - RUN[124], q[1])) - cams[i - 1]).length for i in range(52, 206)) > 1.3]   # a round nearer the lens than she is looks huge beside her
+FIRST = [(.34, 1.37, -.05), (.10, 1.22, -.30), (-.16, 1.30, .12), (.22, 1.12, .30), (-.34, 1.18, -.18), (.46, 1.26, -.42), (-.05, 1.46, -.55), (.74, 1.10, .05), (-.48, 1.40, .35), (.58, 1.48, .42), (.02, 1.08, .55), (-.26, 1.52, -.80), (.90, 1.34, -.25)]   # x, z, y at frame 124: they cross where her head and chest were
+FIRST = [q for q in FIRST if min((Vector((q[0], q[2] + RUN[i] - RUN[124], q[1])) - cams[i - 1]).length for i in range(66, 188)) > 1.2]   # a round nearer the lens than she is looks huge beside her
 print("FIRST FLIGHT", len(FIRST), "rounds")
 for b, (x, z, y1) in enumerate(FIRST):
     o = add(f"Shot{b}", bm, "hero", tint=COPPER)
     for i in range(1, n + 1):
-        p = Vector((x, y1 + RUN[i] - RUN[124], z)); o.location = p; o.rotation_euler = (RUN[i] * 9, 0, math.pi / 2); o.hide_render = abs(p.y) > 20 or near(p, i) < .32; keyf(o, "location", "rotation_euler", "hide_render", f=i)
-big = add("NearMiss", bm, "hero", tint=COPPER); # opens the film: one round tears past the lens and the dancer's ear
-for i in range(1, n + 1):
-    u = (i - 6) / 30; p = Vector((1.24, -3.5, 1.16)).lerp(Vector((.30, 0, 1.56)), u); big.location = p; big.rotation_euler = (i * .55, 0, math.pi / 2 + .262); big.hide_render = i > 100; keyf(big, "location", "rotation_euler", "hide_render", f=i)
+        p = Vector((x, y1 + RUN[i] - RUN[124], z)); o.location = p; o.rotation_euler = (RUN[i] * 9, 0, math.pi / 2); o.hide_render = abs(p.y) > 20 or near(p, i) < .16; keyf(o, "location", "rotation_euler", "hide_render", f=i)
 def trail(name, at, back, hide, m=16):   # raindrops strung out behind a bullet, finer with distance. Never rings: they read as hoops
     for k in range(m):
         q = add(f"{name}{k}", dm, "mid", tint=WATER); u = (k + 1) / m; s0 = .0032 * (1 - .75 * u) * rnd.uniform(.7, 1.3); w = Vector((rnd.uniform(-1, 1), rnd.uniform(-1, 1), rnd.uniform(-1, 1))) * .012 * u
         for i in range(1, n + 1, 2): q.location = at(i) + back * (.028 + .30 * u ** 1.3) + w; q.scale = (s0,) * 3; q.hide_render = hide(i); keyf(q, "location", "scale", "hide_render", f=i)
 dm = bm_mesh("Drop", lambda b: bmesh.ops.create_icosphere(b, subdivisions=2, radius=1)); dm.materials.append(water)
-path = lambda i: Vector((1.24, -3.5, 1.16)).lerp(Vector((.30, 0, 1.56)), (i - 6) / 30)
-trail("NearTrail", path, (path(1) - path(2)).normalized(), lambda i: i > 100)
+def wisp(b):   # a straight thread of torn rain, widest just behind the round, fading to nothing
+    rows = [[b.verts.new((-u, q * math.cos(a), q * math.sin(a))) for a in (0, 1.05, 2.09, 3.14, 4.19, 5.24)] for u, q in ((.022, .0008), (.05, .0020), (.14, .0017), (.28, .0010), (.42, .0002))]
+    for A, B in zip(rows, rows[1:]):
+        for k in range(6): b.faces.new((A[k], A[(k + 1) % 6], B[(k + 1) % 6], B[k]))
+WISP = bm_mesh("Wisp", wisp)
+def positions(o): c = [o.animation_data.action.fcurves.find("location", index=k) for k in range(3)]; return [Vector([q.evaluate(i) for q in c]) for i in range(1, n + 1)]
+def hidden(o, i): return o.animation_data.action.fcurves.find("hide_render").evaluate(i) > .5
+def streak(rounds):   # small things read as fast, and as coming from somewhere, by what they drag. Never by being made larger
+    for o in rounds:
+        w = add("Wisp_" + o.name, WISP, "mid", tint=(.62, .74, .86)); R["tag_clay_role"](w, "mid", (.62, .74, .86), .03); w.parent = o; at = positions(o)
+        for i in range(1, n + 1): w.hide_render = near(at[i - 1], i) < .75 or hidden(o, i); keyf(w, "hide_render", f=i)      # close to the lens a thread looks like a white stick
 # slow time explains them: rounds that cross close over her, at her own distance from the lens, so their size reads true beside her
 for b, (f0, side, up) in enumerate(((92, .10, .20), (124, -.02, .25), (124, -.34, .33), (150, .05, .22))):     # side and height are measured from her head
     c, t = cam_state(f0); v = (t - c).normalized(); r_ = v.cross(Vector((0, 0, 1))).normalized(); p0 = Vector(FIG["head"][f0 - 1]) - v * .10 + r_ * side + Vector((0, 0, up)); o = add(f"Drift{b}", bm, "hero", tint=COPPER); at = lambda i, p0=p0, f0=f0: p0 + Vector((0, RUN[i] - RUN[f0], 0)); hid = lambda i, at=at: abs(at(i).y) > 6 or near(at(i), i) < .22 or i < 52 or i > 200
     for i in range(1, n + 1): o.location = at(i); o.rotation_euler = (RUN[i] * 9, 0, math.pi / 2); o.hide_render = hid(i); keyf(o, "location", "rotation_euler", "hide_render", f=i)
     trail(f"DriftTrail{b}_", at, Vector((0, -1, 0)), hid)
+streak([o for o in list(sc.objects) if o.name.rstrip("0123456789") in ("Shot", "Drift")])
 # --- the stop: a flock from her left, halted in open air before her raised palm. Seen from the side, noses toward her, nothing covering them ---
 def fall(z, t):
     t0 = math.sqrt(2 * (z - .02) / 9.8); return z - 4.9 * t * t if t < t0 else .02
@@ -141,32 +148,25 @@ while len(STOP) < 32:
     if .5 < p.z < 2.0 and (p - cams[307]).length > .97 * (PALM - cams[307]).length and all((p - q).length > .075 for q in STOP) and (p - cams[307]).length > .55: STOP.append(p)
 STOP.sort(key=lambda p: -(p - PALM).length)
 for b, p0 in enumerate(STOP):   # the outer ones stop first, the last one stops a hand's width away
-    o = add(f"Stop{b}", bm, "hero", tint=COPPER); aim = (PALM + (p0 - PALM) * .25 - GUN).normalized(); q0 = aim.to_track_quat("X", "Z"); stop, rel, tw = 262 + 32 * b / len(STOP), 323 + 6 * rnd.random(), rnd.uniform(-1, 1); o.rotation_mode = "QUATERNION"
+    o = add(f"Stop{b}", bm, "hero", tint=COPPER); aim = (PALM + (p0 - PALM) * .25 - GUN).normalized(); q0 = aim.to_track_quat("X", "Z"); stop, rel, tw = 262 + 32 * b / len(STOP), 316 + 6 * rnd.random(), rnd.uniform(-1, 1); o.rotation_mode = "QUATERNION"
     at = lambda i, p0=p0, aim=aim, stop=stop: p0 - aim * 9. * max(0., (stop - i) / 44) ** 2.3
-    hid = lambda i, at=at: i < 216 or near(at(i), i) < .40 or i > 322
+    hid = lambda i, at=at: i < 216 or near(at(i), i) < .40 or i > 315
     for i in range(1, n + 1):
         tt = max(0., (i - rel) / 24); p = at(i); roll = 40 * max(0., (stop - i) / 44) ** 2.3; o.location = (p.x, p.y, fall(p.z, tt)) if tt else p
         o.rotation_quaternion = q0 @ Matrix.Rotation(roll, 3, "X").to_quaternion() @ Matrix.Rotation(-tt * 3 * tw, 3, "Y").to_quaternion(); o.hide_render = i < 216 or near(p, i) < .40; keyf(o, "location", "rotation_quaternion", "hide_render", f=i)
     if b % 2 == 0: trail(f"StopTrail{b}_", at, -aim, hid, 9)
 
-for o in sc.objects:      # lit copper: at true size a brown bullet vanished against the brown street
-    if o.name.rstrip("0123456789") in ("Shot", "Drift", "Stop", "NearMiss"): R["tag_clay_role"](o, "hero", (.82, .27, .085), .055)
+for o in sc.objects:      # lit brass. Reddish copper was painted as pink pills; unlit brown vanished against the street
+    if o.name.rstrip("0123456789") in ("Shot", "Drift", "Stop"): R["tag_clay_role"](o, "hero", (.86, .50, .13), .05)
 # --- rain: threads when time runs, hanging beads when it slows ---
 for b in range(760):
     a = rnd.uniform(0, 2 * math.pi); h = .45 + 4.4 * rnd.random() ** .8; z = rnd.uniform(0, 3.4); s = rnd.uniform(.0025, .0045)
     if min((Vector((h * math.cos(a), h * math.sin(a))) - c.xy).length for c in cams[::9]) < 1.1: continue   # a big oval drop near the lens is painted as a bullet
     o = add(f"Rain{b}", dm, "mid", tint=WATER); last = None
     for i in range(1, n + 1, 2):
-        zz = (z - 5.2 * scene(i)) % 3.4; v = ramp(i, [(1, 1), (64, 0), (318, 0), (332, 1)]); k = 1
+        zz = (z - 5.2 * scene(i)) % 3.4; v = ramp(i, [(1, 1), (10, 1), (26, .2), (64, 0), (188, 0), (202, .5), (226, .5), (262, 0), (314, 0), (334, 1)]); k = 1
         if last is not None and zz > last + .4: k = 0; keyf(o, "scale", f=i - 1) if o.scale.x == 0 else (setattr(o, "scale", (0, 0, 0)), keyf(o, "scale", f=i - 1))
         o.scale = (s * (1 - .45 * v) * k, s * (1 - .45 * v) * k, s * (1 + 16 * v) * k); o.location = (h * math.cos(a), h * math.sin(a), zz); keyf(o, "scale", "location", f=i); last = zz
-# --- spray: water flung off the hem of the spinning cape, leaving along the spin and falling like thrown water ---
-for b in range(300):
-    f0 = 168 + 72 * rnd.random() ** .7; lane = b % 7; a = math.radians(yaw(f0)) + lane * 2 * math.pi / 7 + rnd.gauss(0, .05); s = .0035 + .0035 * rnd.random() ** 3; o = add(f"Spray{b}", dm, "mid", tint=WATER)
-    p0 = Vector((.60 * math.cos(a), .60 * math.sin(a), rnd.gauss(.86, .05))); vel = Vector((-math.sin(a), math.cos(a), 0)) * rnd.uniform(1.3, 2.3) + Vector((math.cos(a), math.sin(a), 0)) * rnd.uniform(.3, 1.0) + Vector((0, 0, rnd.uniform(.6, 1.7)))
-    for i in range(1, n + 1, 2):
-        t = scene(i) - scene(f0); p = p0 + vel * max(0., t) - Vector((0, 0, 4.9 * max(0., t) ** 2)); on = t > 0 and p.z > .02 and near(p, i) > .35; w = vel - Vector((0, 0, 9.8 * max(0., t))); long = 1 + .5 * min(1.5, w.length / 2)
-        o.location = p; o.rotation_euler = w.to_track_quat("Z", "Y").to_euler(); o.scale = (s, s, s * long) if on else (0, 0, 0); keyf(o, "location", "rotation_euler", "scale", f=i)
 for ac in bpy.data.actions:
     for fc in ac.fcurves:
         for kp in fc.keyframe_points: kp.interpolation = "CONSTANT" if fc.data_path == "hide_render" else "LINEAR"
@@ -174,3 +174,10 @@ for ac in bpy.data.actions:
 # would a stranger see what these are? Printed for every key moment
 for f in (124, 300, 308):
     r = R["check_props"]({"bullets": [o for o in sc.objects if o.name.rstrip("0123456789") in (("Shot", "Drift") if f < 200 else ("Stop",))]}, f, beside=Vector((0, 0, 1.0)) if f < 200 else PALM)["groups"]["bullets"]; q = sorted(o["px"] for o in r["objects"]); print("PROPS", f, "ok" if r["ok"] else "LOOK", "in frame", r["in_frame"], "bad", len(r["bad"]), "px", q[:1] + q[len(q) // 2:len(q) // 2 + 1] + q[-1:], "seen", [o["seen"] for o in r["objects"]][:8], flush=True)
+from scripts.staging_check import cause_first, orbit_reads
+def size_seen(p, i):   # a round and the thread of rain it drags, as a share of the picture's height
+    eye, aim = cam_state(i); v = Vector(p) - eye; ahead = v.dot((aim - eye).normalized())
+    return .15 * 25 / (36 * ahead) if ahead > .16 and v.angle(aim - eye) < math.radians(26) else 0
+seen = [max(size_seen((x, y1 + RUN[i] - RUN[124], z), i) for x, z, y1 in FIRST) for i in range(1, n + 1)]
+for w in orbit_reads([orbit(i) for i in range(1, n + 1)], [0.] * n) + cause_first(seen, 26, height=1): print("STAGING LOOK", w, flush=True)
+print("STAGING rounds plainly seen from frame", next((i + 1 for i, s in enumerate(seen) if s > .02), None), "she moves at 26", flush=True)

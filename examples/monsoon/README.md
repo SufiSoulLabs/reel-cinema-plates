@@ -1,8 +1,8 @@
 # Monsoon (work in progress)
 
-Original 15 s vertical shot (361 frames, 24 fps). A dancer in a saffron rain cape, in a flooded lantern street, drops under a flight of bullets in a low spin, rises, and lifts an open palm. The next flight halts in the air in front of it. She lets them fall, the rain starts again, and we end on her face. One unbroken 345 degree camera move.
+Original 15 s vertical shot (361 frames, 24 fps). A dancer in a saffron rain cape stands in a flooded lantern street. Bullets tear past us toward her; time drops; she sinks under them and holds, and the camera circles her once while they hang above her. Time returns, she rises and lifts an open palm. The next flight halts in the air in front of it. She lets them fall, the rain starts again, and we end on her face. One unbroken move.
 
-State: filmed in one unbroken take: `film/one_take.mp4`. What is still wrong, and what comes next, is in section 11 of the handbook.
+State: filmed in one unbroken take: `film/one_take.mp4`. That take has the old staging (she spins, and the bullets come too late); `world.py`, `sim.py` and `clock.py` hold the new one, so render `plain_film.mp4` and the masks again before using them. Next steps: section 11 of the handbook.
 
 `film/` holds what a new session needs without rendering again: `plain_film.mp4` (the lit 3D film the video model follows, frames 4 to 356) and `mask_*.png` (her true outline at each key moment, for `limb_check.py`).
 

@@ -90,6 +90,15 @@ Two approved films set the minimum. New work must match or beat them.
 12. **Cloth is cloth, never a cone or a board.** It must collide with the real skin (rods let the legs through), feel the air (`air=`), and keep broad folds (`crisp=`). Compare three or four cuts as small quick drawings at every key moment first: a cape that was lovely in the spin hid the whole body in the duck.
 13. **Cause and effect in one look.** An open palm facing a flock of stopped bullets needs no explaining; a ring of water did.
 
+### Staging: does it tell its story?
+
+Every technical check had passed on a film whose story did not read. `scripts/staging_check.py` now tests both faults on the 3D, before painting:
+
+1. **A circling camera is only felt round a still hero** (`orbit_reads`). If the hero turns too, the eye decides the hero spins and the camera stands. Hold the pose, move the world.
+2. **Cause before effect** (`cause_first`). What the hero answers must be plainly visible, at least 2% of the picture's height, for 8 frames before they answer. Then the danger, the reaction, the held moment, the release.
+3. **Small fast things read by what they drag,** not by being enlarged: a thin straight thread of torn rain behind each bullet, and a few passing close to the lens. Hide the thread within 75 cm of the lens, where it looks like a stick.
+4. **Show the owner the rough moving film before painting.** Movement and story are judged there, for free.
+
 ### People
 
 The painter copies the body it is given and **invents whatever it cannot see.** Work in this order; each step has cost us a round of deformed pictures.
@@ -263,8 +272,7 @@ The owner chose four films, in this order. Each folder's README holds its story 
 
 1. **Paint people from a skeleton plus the layout.** Opening picture, seeds 21, 3, 7, 11, counted by `limb_check.py`: with the skeleton add-on 3 of 4 passed; without it, at 8 steps, 0 of 4. One scene only, so count again on the next film before making it the only way. How: `skeleton.py` picture first, layout second, words "refcontrol. Apply pose from image 1 with reference from image 2", 4 steps, [the add-on](https://huggingface.co/xocialize/refcontrol-FLUX.2-klein-4B-pose-lora) (Apache 2.0) given by web address in `activated_loras`.
 2. **Film in one take, with pictures pinned.** Proven: 353 frames at 576x1024 on a T4 in 35 minutes, pictures at 120 and 304 ([`one_take.json`](examples/monsoon/one_take.json), `build_wangp_ltx25_job(pins=...)`). No joins, and the sliding first step is gone. Pin only pictures that agree with their 3D frame.
-3. **Fix in *Monsoon*:** lower the hand more slowly (a limb crossing the picture in a few frames smears); make the bullets brass in the layout and larger on screen by moving the camera closer, never by enlarging them; pin a lantern picture early.
-   Already in the layout, not yet painted or filmed: round lanterns with a hot centre, and an edge light on her. `film/plain_film.mp4` is still the old light, so render it again first.
+3. ***Monsoon* is restaged after the owner's verdict on the first full take:** "it looks like she's the one moving and not the camera around her", and the bullets "come later like an after thought". Both were in our 3D: she span twice in the camera's own direction, and she ducked a second before a bullet could be seen. Now: bullets pass us first, she reacts, holds the dodge while the camera circles once, then stops the second flight. The hand lowers slowly and the rounds are brass. Next: the owner judges the rough film, then new key pictures, then one take.
 4. **Craft to apply:** [`references/hero_shot_craft.md`](references/hero_shot_craft.md). First the speed curve: real speed, then the drop.
 5. **Paid models.** The owner may spend up to Rs 1,000 a month. Gemini Omni Flash 1.2 repaints a whole clip. In Google Flow everyone gets 50 credits a day; 10 s at 720p costs 30, 15 s costs 60 and needs a paid plan ([Google's table](https://support.google.com/flow/answer/16526234)). So try it free first, on our own rough film. Ask before spending.
 
