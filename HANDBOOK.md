@@ -292,15 +292,15 @@ The owner chose four films, in this order. Each folder's README holds its story 
 
 | Film | The scene it honours | State | Next |
 | :--- | :--- | :--- | :--- |
-| **1. *Monsoon*** ([folder](examples/monsoon)), 14.6 s | Neo stopping the bullets | Filmed whole. Owner: "a pretty good job, not a ten": she is not aesthetic, her face loses clarity, small timing errors | Add the sound. Film it again with a chosen lead only after these fixes work on *Iron Kick* |
+| **1. *Monsoon*** ([folder](examples/monsoon)), 14.6 s | Neo stopping the bullets | Filmed whole. Owner: "a pretty good job, not a ten": she is not aesthetic, her face loses clarity, small timing errors | Film it again with a chosen lead only after these fixes work on *Iron Kick* |
 | **2. *Iron Kick*** ([folder](examples/iron_kick)) | *Shaolin Soccer*: impossible kung fu, awe, then a laugh | Both key pictures work | Animate the leap, the frozen strike with a circling camera, and the broom. Cast him first. Rebuild him on a recorded kick (`Move("kick")`) and check with `body_check.py`; his hands were wrong |
 | **3. *First Flight*** ([folder](examples/first_flight)) | Superman's first flight. No cape, no emblem | Both key pictures work: real water, flight reads as flight | Close pass on the face, then animate |
 | **4. *One Mile*** ([folder](examples/one_mile)) | The long bullet in *Wanted*: a mile through many things, slow motion, a 360 | Planned | Agree the ending with the owner, then build |
 
 **Carry on from here, in this order:**
 
-1. **Mix the sound of *Monsoon*** (`mix.py`, `sound.json`; the effects are made on Colab) and show the owner. Then leave it: the owner said to move on.
-2. ***Iron Kick*, casting first:** paint the three cooks in `cast_briefs.json` and let the owner choose. Then the rebuilt kick, checks, a rough moving film for the owner, pictures, film, slowed kick, sound.
+1. ***Monsoon* is finished for now,** with sound (`sound.json`, `mix.py`). The mix was balanced by its loudness, not by ear, so ask the owner how it sounds. The owner said to move on.
+2. ***Iron Kick*, casting first:** paint the three cooks in `cast_briefs.json` and let the owner choose. **The owner asked to leave this film for next week.** Then the rebuilt kick, checks, a rough moving film for the owner, pictures, film, slowed kick, sound.
 3. **That film is the second test** for what so far worked only on *Monsoon*: the picture recipe, the slowed moment, one take with pins. And the first test for casting, `face_light`, `face_reads` and `arrives=`. If they hold, call them proven here.
 4. **Craft to apply:** [`references/hero_shot_craft.md`](references/hero_shot_craft.md). First the speed curve: real speed, then the drop.
 5. **Paid models.** The owner may spend up to Rs 1,000 a month. Gemini Omni Flash 1.2 repaints a whole clip; in Google Flow everyone gets 50 credits a day, and 10 s at 720p costs 30 ([Google's table](https://support.google.com/flow/answer/16526234)). Try it free first, on our own rough film. Ask before spending.

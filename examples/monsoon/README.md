@@ -2,7 +2,7 @@
 
 A dancer in a saffron rain cape stands in a flooded lantern street. Bullets tear past toward her; time drops; she sinks under them and holds, and the camera circles her once while they hang above her. Time returns, she rises and lifts an open palm, and the next flight halts in the air in front of it. She lets them fall, the rain starts again, and we end on her face. One unbroken move, 14.6 s, vertical.
 
-**State:** filmed whole: `film/monsoon_silent.mp4` (a small copy; sound is being added). The owner: "a pretty good job, not a ten". Not yet right: she is not aesthetic enough, her face goes soft where it is small, and she ducks about 0.4 s after the first bullets pass.
+**State:** filmed whole: `film/monsoon.mp4` (a small copy, with sound). The owner: "a pretty good job, not a ten". Not yet right: she is not aesthetic enough, her face goes soft where it is small, and she ducks about 0.4 s after the first bullets pass.
 
 **How it was made, in order**
 1. `sim.py` makes the body and cape. Set `MPFB_DATA` to `src/mpfb/data` in a clone of makehumancommunity/mpfb2 (body assets CC0) and `MONSOON_DIR` to this folder.

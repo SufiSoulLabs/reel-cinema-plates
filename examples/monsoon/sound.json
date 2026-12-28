@@ -1,5 +1,5 @@
 {
- "note": "sounds: prompts for MOSS-SoundEffect-v2.0 (Apache 2.0). mix: when each is heard, in seconds of the finished 14.6 s film.",
+ "note": "sounds: prompts for MOSS-SoundEffect-v2.0 (Apache 2.0). mix: when each is heard, in seconds of the finished 14.6 s film. A sound with \"from\" is another one played faster or slower.",
  "sounds": {
   "rain_street": {
    "duration": 10,
@@ -42,34 +42,20 @@
    "prompt": "A heavy object gliding slowly through thick air, low soft fluttering whirr, slow motion pass"
   },
   "whiz_b": {
-   "duration": 1.5,
-   "seed": 21,
-   "prompt": "A single bullet flying past very close to the microphone, sharp supersonic crack followed by a short tearing whistle"
+   "from": "whiz_a",
+   "speed": 0.88
   },
   "whiz_c": {
-   "duration": 2,
-   "seed": 5,
-   "prompt": "A fast heavy projectile whooshing past close by from left to right, air tearing, short"
-  },
-  "cloth": {
-   "duration": 2,
-   "seed": 7,
-   "prompt": "A heavy wet cotton cape snapping through the air once, with water spraying off"
+   "from": "whiz_a",
+   "speed": 1.14
   },
   "rain_far": {
-   "duration": 10,
-   "seed": 11,
-   "prompt": "Soft distant rain heard from under a roof, low and muffled, calm, steady"
+   "from": "rain_street",
+   "speed": 0.8
   },
   "halt_b": {
-   "duration": 2,
-   "seed": 21,
-   "prompt": "A single deep soft thump of air like a distant heartbeat, with a short metallic shiver ringing after it"
-  },
-  "fall_b": {
-   "duration": 3,
-   "seed": 3,
-   "prompt": "Many small brass bullets falling into shallow water one after another, small splashes and light metal clinks"
+   "from": "halt",
+   "speed": 1.1
   }
  },
  "mix": [
@@ -84,36 +70,29 @@
    "sound": "whiz_a",
    "start_s": 0.22,
    "dur": 1.2,
-   "gain": 0.9,
+   "gain": 1.5,
    "pan": -0.5
   },
   {
    "sound": "whiz_b",
    "start_s": 0.48,
    "dur": 1.2,
-   "gain": 0.8,
+   "gain": 1.5,
    "pan": 0.5
   },
   {
    "sound": "whiz_c",
    "start_s": 0.85,
    "dur": 1.6,
-   "gain": 0.7,
+   "gain": 1.5,
    "pan": 0.2
   },
   {
    "sound": "slow_down",
    "start_s": 0.95,
    "dur": 3,
-   "gain": 0.95,
+   "gain": 0.42,
    "fade_out_s": 1.2
-  },
-  {
-   "sound": "cloth",
-   "start_s": 1.35,
-   "dur": 1.5,
-   "gain": 0.4,
-   "lowpass_hz": 2500
   },
   {
    "sound": "hush",
@@ -153,7 +132,7 @@
    "sound": "rise",
    "start_s": 6.7,
    "dur": 1.7,
-   "gain": 0.7,
+   "gain": 0.38,
    "fade_in_s": 0.2,
    "fade_out_s": 0.3
   },
@@ -175,20 +154,23 @@
   {
    "sound": "halt",
    "start_s": 10.75,
-   "dur": 2,
-   "gain": 0.75
+   "dur": 0.55,
+   "gain": 0.75,
+   "fade_out_s": 0.2
   },
   {
    "sound": "halt_b",
    "start_s": 11.4,
-   "dur": 2,
-   "gain": 0.7
+   "dur": 0.55,
+   "gain": 0.7,
+   "fade_out_s": 0.2
   },
   {
    "sound": "halt",
    "start_s": 12.0,
-   "dur": 2,
-   "gain": 0.95
+   "dur": 0.55,
+   "gain": 0.95,
+   "fade_out_s": 0.2
   },
   {
    "sound": "rain_far",
