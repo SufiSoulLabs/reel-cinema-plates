@@ -97,7 +97,7 @@ def cam_state(f):
     tz = ramp(f, [(1, 1.12), (76, .86), (170, .84), (230, 1.05), (286, 1.20), (320, 1.20), (352, 1.47), (361, 1.47)]); off = ramp(f, [(1, .28), (90, .10), (200, .14), (240, .20), (286, .47), (322, .45), (352, .09), (361, .07)])
     return Vector((r * math.cos(a), r * math.sin(a), z)), Vector((0, 0, tz)) + Vector((-math.sin(a), math.cos(a), 0)) * off
 cams = [cam_state(i)[0] for i in range(1, n + 1)]
-if not beauty: stage.edge_light(cams, [(0, 0, cam_state(i)[1].z) for i in range(1, n + 1)], [bpy.data.objects[k] for k in FIG["mesh"]], energy=420)
+if not beauty: stage.edge_light(cams, [(0, 0, cam_state(i)[1].z) for i in range(1, n + 1)], [bpy.data.objects[k] for k in FIG["mesh"]])
 cam = bpy.data.objects.new("Cam", bpy.data.cameras.new("Cam")); sc.collection.objects.link(cam); sc.camera = cam; cam.data.lens = 25; cam.data.clip_start = .02; cam.data.clip_end = 300; cam.rotation_mode = "QUATERNION"; cam.data.dof.use_dof = beauty; cam.data.dof.aperture_fstop = 4.; lastq = None
 for i in range(1, n + 1):
     p, t = cam_state(i); q = (t - p).to_track_quat("-Z", "Y")
@@ -121,23 +121,12 @@ def trail(name, at, back, hide, m=16):   # raindrops strung out behind a bullet,
         q = add(f"{name}{k}", dm, "mid", tint=WATER); u = (k + 1) / m; s0 = .0032 * (1 - .75 * u) * rnd.uniform(.7, 1.3); w = Vector((rnd.uniform(-1, 1), rnd.uniform(-1, 1), rnd.uniform(-1, 1))) * .012 * u
         for i in range(1, n + 1, 2): q.location = at(i) + back * (.028 + .30 * u ** 1.3) + w; q.scale = (s0,) * 3; q.hide_render = hide(i); keyf(q, "location", "scale", "hide_render", f=i)
 dm = bm_mesh("Drop", lambda b: bmesh.ops.create_icosphere(b, subdivisions=2, radius=1)); dm.materials.append(water)
-def wisp(b):   # a straight thread of torn rain, widest just behind the round, fading to nothing
-    rows = [[b.verts.new((-u, q * math.cos(a), q * math.sin(a))) for a in (0, 1.05, 2.09, 3.14, 4.19, 5.24)] for u, q in ((.022, .0008), (.05, .0020), (.14, .0017), (.28, .0010), (.42, .0002))]
-    for A, B in zip(rows, rows[1:]):
-        for k in range(6): b.faces.new((A[k], A[(k + 1) % 6], B[(k + 1) % 6], B[k]))
-WISP = bm_mesh("Wisp", wisp)
-def positions(o): c = [o.animation_data.action.fcurves.find("location", index=k) for k in range(3)]; return [Vector([q.evaluate(i) for q in c]) for i in range(1, n + 1)]
-def hidden(o, i): return o.animation_data.action.fcurves.find("hide_render").evaluate(i) > .5
-def streak(rounds):   # small things read as fast, and as coming from somewhere, by what they drag. Never by being made larger
-    for o in rounds:
-        w = add("Wisp_" + o.name, WISP, "mid", tint=(.62, .74, .86)); R["tag_clay_role"](w, "mid", (.62, .74, .86), .03); w.parent = o; at = positions(o)
-        for i in range(1, n + 1): w.hide_render = near(at[i - 1], i) < .75 or hidden(o, i); keyf(w, "hide_render", f=i)      # close to the lens a thread looks like a white stick
 # slow time explains them: rounds that cross close over her, at her own distance from the lens, so their size reads true beside her
 for b, (f0, side, up) in enumerate(((92, .10, .20), (124, -.02, .25), (124, -.34, .33), (150, .05, .22))):     # side and height are measured from her head
     c, t = cam_state(f0); v = (t - c).normalized(); r_ = v.cross(Vector((0, 0, 1))).normalized(); p0 = Vector(FIG["head"][f0 - 1]) - v * .10 + r_ * side + Vector((0, 0, up)); o = add(f"Drift{b}", bm, "hero", tint=COPPER); at = lambda i, p0=p0, f0=f0: p0 + Vector((0, RUN[i] - RUN[f0], 0)); hid = lambda i, at=at: abs(at(i).y) > 6 or near(at(i), i) < .22 or i < 52 or i > 200
     for i in range(1, n + 1): o.location = at(i); o.rotation_euler = (RUN[i] * 9, 0, math.pi / 2); o.hide_render = hid(i); keyf(o, "location", "rotation_euler", "hide_render", f=i)
     trail(f"DriftTrail{b}_", at, Vector((0, -1, 0)), hid)
-streak([o for o in list(sc.objects) if o.name.rstrip("0123456789") in ("Shot", "Drift")])
+stage.streaks([o for o in list(sc.objects) if o.name.rstrip("0123456789") in ("Shot", "Drift")], cams)
 # --- the stop: a flock from her left, halted in open air before her raised palm. Seen from the side, noses toward her, nothing covering them ---
 def fall(z, t):
     t0 = math.sqrt(2 * (z - .02) / 9.8); return z - 4.9 * t * t if t < t0 else .02

@@ -140,24 +140,33 @@ def block_person(F, pose, colours, turn=None, **shape):
     return R, P
 
 
-def edge_light(eyes, aims, only=(), *, side: float = 38.0, away: float = 3.0, up: float = 1.5, energy: float = 700.0,
-               color: tuple[float, float, float] = (.55, .72, 1.0), size: float = 1.4, name: str = "Edge"):
-    """A light that stays behind the subject while the camera circles, so its outline never sinks into the background.
+def reach(things):
+    """Half the longest side of a group of objects: how big the subject is, whatever it is. Call after the scene is placed."""
+    bpy.context.view_layer.update()
+    pts = [o.matrix_world @ Vector(c) for o in things for c in o.bound_box]
+    return max(max(p[k] for p in pts) - min(p[k] for p in pts) for k in range(3)) / 2
+
+
+def edge_light(eyes, aims, only, *, side: float = 38.0, strength: float = 1.0, color: tuple[float, float, float] = (.55, .72, 1.0),
+               name: str = "Edge"):
+    """A light that stays behind the subject while the camera moves, so its outline never sinks into the background.
 
     `eyes` and `aims` are the camera's place and aim at every frame from 1. `side` is how many degrees off the far side it stands.
-    It is hidden from the camera and from reflections, and lights nothing but the objects in `only`: on open ground or water it
-    lays a milky haze. Start 1.5 to 2 stops brighter than the face, then judge by eye.
+    `only` is the subject's objects, of any size from a watch to a whale: distance, size and power follow from how big they are, and nothing
+    else is lit (on open ground or water it would lay a milky haze). `color` is cool for night; use a warm one for low sun.
     """
+    big = reach(only)
+    away, up = big * 3.5, big * 1.7
     lamp = bpy.data.lights.new(name, "AREA")
-    lamp.energy, lamp.color, lamp.size = energy, color, size
+    lamp.energy, lamp.color, lamp.size = 60.0 * strength * away * away, color, big * 1.6
     o = bpy.data.objects.new(name, lamp)
     bpy.context.scene.collection.objects.link(o)
     o.visible_camera = o.visible_glossy = False
-    if only:
-        lit = bpy.data.collections.new(name + "Lit")
-        for thing in only:
-            lit.objects.link(thing)
-        o.light_linking.receiver_collection = lit
+    o["rcp_extra"] = True         # so a scene without lights of its own still gets the default sun
+    lit = bpy.data.collections.new(name + "Lit")
+    for thing in only:
+        lit.objects.link(thing)
+    o.light_linking.receiver_collection = lit
     o.rotation_mode = "QUATERNION"
     last = None
     for f, (eye, aim) in enumerate(zip(eyes, aims), 1):
@@ -173,3 +182,44 @@ def edge_light(eyes, aims, only=(), *, side: float = 38.0, away: float = 3.0, up
         o.keyframe_insert("location", frame=f)
         o.keyframe_insert("rotation_quaternion", frame=f)
     return o
+
+
+def _curve(o, path, k=0):
+    act = o.animation_data.action if o.animation_data else None
+    return act.fcurves.find(path, index=k) if act else None
+
+
+def streaks(things, eyes, *, back=(-1, 0, 0), longer: float = 12.0, tint: tuple[float, float, float] = (.62, .74, .86), glow: float = .03):
+    """A thin straight thread behind each fast thing (bullet, ball, arrow, car): water, dust or air it has torn.
+
+    Small fast things read by what they drag, not by being enlarged. Length and thickness follow from the size of the thing. `back` is its
+    rear in its own axes. `eyes` is the camera's place at every frame from 1: a thread too close to the lens is hidden, as it looks like a stick.
+    Key the things' "location" (and "hide_render", if used) first.
+    """
+    made = []
+    back = Vector(back).normalized()
+    turn = Vector((-1, 0, 0)).rotation_difference(back).to_matrix()
+    for o in things:
+        size = [max(c[k] for c in o.bound_box) - min(c[k] for c in o.bound_box) for k in range(3)]
+        long = sum(abs(back[k]) * size[k] for k in range(3))
+        wide = min(size)
+        far = longer * long
+        v, f = [], []
+        rows = ((long * .6, .07), (far * .12, .19), (far * .33, .16), (far * .67, .10), (far, .02))
+        for u, q in rows:
+            v += [tuple(turn @ Vector((-u, q * wide * math.cos(a), q * wide * math.sin(a)))) for a in (0, 1.05, 2.09, 3.14, 4.19, 5.24)]
+        for r in range(len(rows) - 1):
+            f += [[r * 6 + k, r * 6 + (k + 1) % 6, r * 6 + 6 + (k + 1) % 6, r * 6 + 6 + k] for k in range(6)]
+        me = bpy.data.meshes.new("Streak")
+        me.from_pydata(v, [], f)
+        w = bpy.data.objects.new("Streak_" + o.name, me)
+        bpy.context.scene.collection.objects.link(w)
+        tag(w, "mid", tint, glow)
+        w.parent = o
+        loc, gone = [_curve(o, "location", k) for k in range(3)], _curve(o, "hide_render")
+        for i, eye in enumerate(eyes, 1):
+            at = Vector([loc[k].evaluate(i) if loc[k] else o.location[k] for k in range(3)])
+            w.hide_render = (at - Vector(eye)).length < 1.8 * far or bool(gone and gone.evaluate(i) > .5)
+            w.keyframe_insert("hide_render", frame=i)
+        made.append(w)
+    return made

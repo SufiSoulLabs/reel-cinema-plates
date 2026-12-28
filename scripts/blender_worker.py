@@ -2085,7 +2085,7 @@ def _render_blender_chunk_impl(
             w_bg.inputs["Strength"].default_value = sky[3]
             wnt.links.new(w_bg.outputs["Background"], w_out.inputs["Surface"])
             # Ensure one clean directional clay key light so 3D form has crisp readable light/shadow sides
-            if not any(o.type == "LIGHT" and not o.hide_render for o in scene.objects):
+            if not any(o.type == "LIGHT" and not o.hide_render and not o.get("rcp_extra") for o in scene.objects):   # an edge light alone is not a lit scene
                 l_sun = bpy.data.lights.new("ClayKeySun", type="SUN")
                 l_sun.energy = 2.6
                 l_sun.angle = 0.25

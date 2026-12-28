@@ -27,3 +27,33 @@ def test_spray_makes_separate_closed_bits():
     bpy.ops.wm.read_factory_settings(use_empty=True)
     o = stage.spray("Sand", (((k * 0.1, 0, 0), 0.01, (0, 0, 1), 1 + k) for k in range(6)))
     assert len(o.data.vertices) == 6 * 40 and abs(o.dimensions.z - 2 * 0.01 * 6 * 0.866) < 2e-3
+
+
+def cube(size, at=(0, 0, 0)):
+    bpy.ops.mesh.primitive_cube_add(size=1, location=at)
+    bpy.context.object.scale = size
+    bpy.ops.object.transform_apply(location=False)
+    return bpy.context.object
+
+
+@pytest.mark.parametrize("big", [0.04, 1.8, 30.0])
+def test_edge_light_fits_any_subject(big):
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    lamp = stage.edge_light([(0, -9 * big, 0)] * 2, [(0, 0, 0)] * 2, [cube((big, big, big))])
+    away = lamp.location.length / big
+    assert lamp["rcp_extra"] and 1.5 < away < 2.5 and lamp.location.y > 0                                 # behind it, at a distance that suits its size
+    assert 20 < lamp.data.energy / (lamp.location.length ** 2) < 70                 # so it lands equally bright on a watch and a whale
+
+
+@pytest.mark.parametrize("long", [0.03, 0.22, 4.0])
+def test_streaks_follow_the_size_of_the_thing(long):
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    old, stage.tag = stage.tag, lambda *a, **k: None
+    try:
+        o = cube((long, long / 3, long / 3))
+        w, = stage.streaks([o], [(0, -999, 0), (0, -long, 0)])
+    finally:
+        stage.tag = old
+    assert abs(w.dimensions.x / long - 11.4) < .5 and w.dimensions.y < long / 6
+    hide = w.animation_data.action.fcurves.find("hide_render")
+    assert hide.evaluate(1) == 0 and hide.evaluate(2) == 1                          # hidden only when the lens is close

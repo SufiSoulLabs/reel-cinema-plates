@@ -24,11 +24,11 @@ Researched December 2026: camera and time, attention, light, sound. Many trade s
 
 **Most of the AI look came from the light in our own layout, not from the finish.** The video model copies the light it is given.
 
-1. **An edge light that travels with the camera,** on the far side of the hero, cooler and brighter than the face: `stage_kit.edge_light(eyes, aims, only)`. Give it the hero's objects only; lighting everything turned dark water milky.
+1. **An edge light that travels with the camera,** on the far side of the hero, cooler and brighter than the face: `stage_kit.edge_light(eyes, aims, only)`. It lights the hero's objects only and sizes itself to them, from a watch to a whale; pick a warm `color` for low sun.
 2. **Lamps are hot in the middle, darker at the rim, and unequal.** Now built into every glowing thing in the layout. Keep `glow` near .10: at .16 lamps clip to flat pale discs. Give round things 40 sides.
 3. **Keep clothes and background apart in colour or brightness.** Teal on a teal sky sinks. Not yet changed in *Monsoon*.
 4. **Rain obeys slow time.** A streak is about 13 cm at real speed, times the speed of time; nearly frozen drops are round.
-5. **Finish for phones:** `bash scripts/phone_finish.sh in.mp4 out.mp4`: slight wet-air glow, faint red halation, no grain. In our simulated upload 0 to 1% of fine grain survived, and it cost six times the file size.
+5. **Finish for phones:** `bash scripts/phone_finish.sh in.mp4 out.mp4`: slight wet-air glow, faint red halation round small lights only, no grain. The first version was tuned at night and turned bright skies and sand reddish; test every finish on a daylight picture too. In our simulated upload 0 to 1% of fine grain survived, and it cost six times the file size.
 6. **Never cross-fade frames for slow motion** (`hero_director.py` still does): it doubles edges. Make real in-between frames.
 7. Untested: the official LTX-2.5 SDR-to-HDR adapter (softer highlights; needs the owner to accept a licence).
 

@@ -96,7 +96,7 @@ Every technical check had passed on a film whose story did not read. `scripts/st
 
 1. **A circling camera is only felt round a still hero** (`orbit_reads`). If the hero turns too, the eye decides the hero spins and the camera stands. Hold the pose, move the world.
 2. **Cause before effect** (`cause_first`). What the hero answers must be plainly visible, at least 2% of the picture's height, for 8 frames before they answer. Then the danger, the reaction, the held moment, the release.
-3. **Small fast things read by what they drag,** not by being enlarged: a thin straight thread of torn rain behind each bullet, and a few passing close to the lens. Hide the thread within 75 cm of the lens, where it looks like a stick.
+3. **Small fast things read by what they drag,** not by being enlarged: `stage_kit.streaks()` puts a thin straight thread of torn rain, dust or air behind a bullet, ball or car, sized to the thing, and hides it close to the lens, where it looks like a stick.
 4. **Show the owner the rough moving film before painting.** Movement and story are judged there, for free.
 
 ### People
@@ -210,6 +210,8 @@ Anything seen more than once (person, animal, object, vehicle, place) goes in th
 ## 10. How we work, and what we work with
 
 ### How we work: habits that were expensive to learn
+
+- **Nothing counts as fixed until it works on a second, unlike subject.** After a fix, try it on [`examples/range`](examples/range) (a whale, a car on a dune, islands, a watch) or a daylight picture. The owner asked "I hope nothing is overfitting", and that test at once found four hidden assumptions: a light sized for a person, streaks sized for a bullet, a finish tuned at night, and a light that switched off the default sun. Sizes follow from the subject, never from centimetres typed in.
 
 1. **Reach the video early.** Do not perfect stills. Many rounds went into five pictures before one second of *Monsoon* was filmed; only the film shows which faults matter. Grey stills, then painted stills, then a rough film, then fix what the film shows.
 2. **Look for a ready-made free one before building.** People, props, streets and movement mostly exist already (table below). Build only what nobody offers under a licence we can use.
