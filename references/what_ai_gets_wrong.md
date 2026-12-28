@@ -33,7 +33,7 @@ One page in place of three research reports (27 and 28 December 2026), corrected
 
 Full report, with light, lenses, casting, paid tools and pass marks: [`hero_shot_bottleneck.md`](hero_shot_bottleneck.md).
 
-**Tests, cheapest first:** cast (three painters, 12 faces each, the owner picks); the same 3 seconds with the face at 45, 90 and 180 pixels, then one phase against two; [LTX Face Restore](https://github.com/JonathanColetti/ltx-face-restore) on a close stretch (wants 25 GB of ordinary memory); four takes, the owner picks; full HD on a bigger Colab GPU; a paid model only with the owner's yes.
+**What others do about it, and the tests in order:** [`fixing_the_faults.md`](fixing_the_faults.md). The first test, on which the face plans rest: does our video model draw a clear face when it is simply larger, and does that face fit back on the head?
 
 ## Not tried yet, in this order, only if a fault comes back
 

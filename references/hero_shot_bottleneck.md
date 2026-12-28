@@ -1,6 +1,6 @@
 # Fill the frame before upgrading anything
 
-*Research report, 28 December 2026. Nothing in its plan has been tested yet; paid prices need checking again. The owner chose* Iron Kick *as the next film, starting at step 1.*
+*Research report, 28 December 2026. Nothing in its plan has been tested yet; paid prices need checking again. The owner chose* Iron Kick *as the next film, starting with casting. The plan below is replaced by the test order in [`fixing_the_faults.md`](fixing_the_faults.md): LTX Face Restore needs about 25 GB of ordinary memory, twice what our usual machine has.*
 
 **The major bottleneck is that the part people look at is drawn too small.** In *Monsoon*, her face was about 45 pixels wide in the AI's picture for most of the shot. Our video tool stores the picture in blocks of 32 pixels, so her whole face got about one and a half blocks. Its first draft runs at half size, where she got less than one. No sharpening can bring back a face that was never drawn. **So do two things first: choose a lead you find beautiful, then bring the camera close enough to draw her.** Both cost almost nothing. A bigger machine or a paid tool comes later, if at all. This answer has limits. We are highly confident about the blurred face, but only moderately confident that it is the main reason the film was not a ten. Beauty (who she is, her light, her clothes) and awe (the idea, the staging, the movement) are separate limits, and pixels fix neither. Apart from looking again at your finished film, we ran and bought nothing for this report.
 
