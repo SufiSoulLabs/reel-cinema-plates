@@ -38,6 +38,20 @@ def points(F: Any, pose: Any, eye: Any, turn: Any = None) -> list[np.ndarray | N
             f["eye_r"], f["eye_l"], f["ear_r"], f["ear_l"]]
 
 
+ENDS = {"right hand": 4, "left hand": 7, "right foot": 10, "left foot": 13, "head": 0}
+
+
+def out_of_picture(F: Any, pose: Any, eye: Any, at: Any, lens: float, size: tuple[int, int], turn: Any = None, edge: float = .02) -> list[str]:
+    """Hands, feet and head (the figure's own right and left) that this view cuts off. Never write about them in the brief: a painter told of a hand
+    it cannot see adds a third one."""
+    P = points(F, pose, eye, turn)
+    P[0] = P[0] if P[0] is not None else P[1]
+    x, y, away = np.array([project([P[i]], eye, at, lens, size)[0][:3] for i in ENDS.values()]).T
+    w, h = size
+    cut = (away <= .02) | (x < edge * w) | (x > (1 - edge) * w) | (y < edge * h) | (y > (1 - edge) * h)
+    return [k for k, c in zip(ENDS, cut) if c]
+
+
 def draw(F: Any, pose: Any, eye: Any, at: Any, lens: float, size: tuple[int, int], turn: Any = None) -> Image.Image:
     where = [None if p is None else project([p], eye, at, lens, size)[0] for p in points(F, pose, eye, turn)]
     where = [None if p is None or p[2] <= .02 else p[:2] for p in where]

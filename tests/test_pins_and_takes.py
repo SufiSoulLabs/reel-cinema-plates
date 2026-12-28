@@ -68,3 +68,13 @@ def test_stick_figure_has_right_and_left_the_right_way_round_and_no_face_from_be
     assert back[0] is None and back[14] is None and back[16] is not None
     im = draw(F, pose, (0, -3, 1.0), (0, 0, 1.0), 25, (384, 672))
     assert im.size == (384, 672) and len(im.getcolors(1 << 20)) > 25
+
+
+def test_the_view_says_which_hands_and_feet_it_cuts_off():
+    from scripts.skeleton import out_of_picture
+    F, pose = _figure()
+    assert out_of_picture(F, pose, (0, -4, 1.0), (0, 0, 1.0), 25, (384, 672)) == []
+    close = out_of_picture(F, pose, (0, -.8, 1.5), (0, 0, 1.5), 25, (384, 672))
+    assert {"right foot", "left foot"} <= set(close) and "head" not in close
+    beside = out_of_picture(F, pose, (.9, -3, 1.0), (.9, 0, 1.0), 25, (384, 672))      # the camera slides to her left: her right side leaves first
+    assert "right hand" in beside and "left hand" not in beside

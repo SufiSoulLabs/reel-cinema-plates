@@ -43,7 +43,7 @@
 
 ## Wrong limbs: compare every painting with the 3D scene
 
-**Our own observation:** with a skeleton guide, the first version of all five key pictures had the right number of arms and legs. That is encouraging, but too few to prove it.
+**Our own observation (corrected):** with a skeleton guide, the first version of four of the five key pictures was right. The fifth had a third hand: her real hand was outside the picture, but the words still described it, so the painter added one. Our outline check passed it. So describe only what the view shows (`out_of_picture` in `scripts/skeleton.py` lists what it cuts off).
 
 **Our inference:** put the cape or skirt into the 3D guide as real cloth, and make left and right boots differ where the story allows. If four tries fail in the same place, change the guide, not the luck.
 
