@@ -5,6 +5,8 @@
 The 3D outline comes from a `ttm_guide` render (`mask_frames/`), after `RCP_BLENDER["mark_ttm_mask"]([her body and clothes])`.
 Counts the separate pieces crossed line by line, on rows and on columns: a third leg makes 3 where the 3D has 2. Clothes that hang differently can also add
 a piece, so an alarm means LOOK, not reject. It cannot see an extra limb lying in front of the body, so `hand_check.py body` still has the last word.
+`overlap` is the shared share of both outlines: cloth on the wrong side gave .29, good *Monsoon* pictures .66 to .86. It misses a turned or straightened
+head (.84), which `layout_fit.py --mask` sees; that one in turn punishes a shift of a few pixels like a wrong pose. Rank by both, then look.
 `moved` is how far she stands from her 3D place, as a share of her height: a moved start or end picture fights the layout in the video.
 """
 from __future__ import annotations
@@ -35,7 +37,7 @@ def _stretches(truth: np.ndarray, painted: np.ndarray, size: float) -> list[tupl
 
 
 def check(truth: Any, painted: Any) -> dict[str, Any]:
-    """Two outlines of the same shape (True or white = the person) to `rows` and `columns` with too many pieces, and `moved`."""
+    """Two outlines of the same shape (True or white = the person) to `rows` and `columns` with too many pieces, `moved` and `overlap`."""
     t, p = (np.asarray(m) > (0 if np.asarray(m).dtype == bool else 127) for m in (truth, painted))
     if t.shape != p.shape:
         raise ValueError(f"different shapes: {t.shape} and {p.shape}")
@@ -52,7 +54,8 @@ def check(truth: Any, painted: Any) -> dict[str, Any]:
             hit = float((a & pad[n + dy:n + dy + a.shape[0], n + dx:n + dx + a.shape[1]]).sum())
             if hit > best[0] or (hit == best[0] and abs(dy) + abs(dx) < abs(best[1]) + abs(best[2])):
                 best = (hit, dy, dx)
-    return {"rows": _stretches(t, p, size), "columns": _stretches(t.T, p.T, size), "moved": round(float(np.hypot(best[1], best[2])) * k / size, 3)}
+    return {"rows": _stretches(t, p, size), "columns": _stretches(t.T, p.T, size), "moved": round(float(np.hypot(best[1], best[2])) * k / size, 3),
+            "overlap": round(float((t & p).sum() / (t | p).sum()), 2)}
 
 
 def outline(picture: Image.Image, session: Any = None) -> Image.Image:

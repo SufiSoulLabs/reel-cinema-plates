@@ -47,3 +47,10 @@ def test_an_empty_outline_says_why():
         check(np.zeros((672, 384), bool), _person())
     with pytest.raises(ValueError, match="no person"):
         check(_person(), np.zeros((672, 384), bool))
+
+
+def test_overlap_falls_when_cloth_hangs_on_the_other_side():
+    left, right = _person().copy(), _person().copy()
+    left[120:220, :60] = 255
+    right[120:220, -60:] = 255
+    assert check(left, left)["overlap"] == 1 and check(left, right)["overlap"] < .8

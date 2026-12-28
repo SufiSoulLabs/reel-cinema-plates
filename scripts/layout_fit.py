@@ -10,7 +10,8 @@ A right street can hide a wrong pose in one overall score, so always give the he
     python scripts/layout_fit.py layout.png painted.png --hero 60,520,420,1160
 
 Better, give the hero's true shape (`mask_frames/` of a `ttm_guide` render). Then only its rim is scored, so a tilted head, a cape on the wrong side
-or a moved wheel shows. On *Monsoon* good pictures scored 0.31 to 0.48 and ones that would jump -0.12 to 0.12. `--show` draws the true rim on the painting:
+or a moved wheel shows. On *Monsoon* the best pictures scored 0.31 to 0.48 and wrong poses -0.12 to 0.12, but a right pose shifted by a few pixels also
+scored 0.12: under `RIM` means look, with `limb_check.py`'s overlap beside it. `--show` draws the true rim on the painting:
 
     python scripts/layout_fit.py layout.png painted.png --mask mask_0308.png --show look.png
 """
@@ -59,7 +60,7 @@ def fit(layout: Image.Image, painted: Image.Image, hero: tuple[int, int, int, in
 
 
 def rim_fit(layout: Image.Image, painted: Image.Image, mask: Image.Image) -> float:
-    """How well the painting follows the hero's true rim, averaged over small tiles so a long good leg cannot hide a wrong head. Below `RIM`: do not pin it."""
+    """How well the painting follows the hero's true rim, averaged over small tiles so a long good leg cannot hide a wrong head. Below `RIM`: look before pinning it."""
     a, b = _outlines(layout), _outlines(painted)
     m = np.asarray(mask.convert("L").resize((a.shape[1], a.shape[0]), Image.Resampling.LANCZOS), float) / 255
     rim = np.hypot(*np.gradient(_blur(m, 1.2)))
