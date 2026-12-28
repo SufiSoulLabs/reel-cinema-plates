@@ -179,6 +179,9 @@ The painter copies the body it is given and **invents whatever it cannot see.** 
 - **Quick first stills:** `scripts/stage_kit.py` (with `scripts/posed_figure.py` for the body) has people in fitted clothes, ground, rods, rubble and a camera. `dress(..., colours=...)` gives skin, hair and each garment its true colour. Build two key moments as single grey frames before animating anything.
 - **Start from** [`examples/kit_demo`](examples/kit_demo) (no people), [`examples/shatter`](examples/shatter) (a break) or [`examples/monsoon`](examples/monsoon) (a person). Copy the structure, never the subject.
 
+### Fast limbs: film them slowly
+A hand that crosses the picture in under a second smears in LTX, at normal size and at full size alike; so does a face the camera rushes at. Blender knows every moment in between, so film that stretch four times slower and put it back at full speed with [`scripts/fast_moment.py`](scripts/fast_moment.py): `plan`, `ends`, render with `slow=4`, film between the two clean pictures, `put`. On *Monsoon* the dropping hand, broken in every earlier take, came out whole with five fingers. `put` matches the colours by itself. Then look at the join: if the two versions disagree just after it, move it with `--cut`. Slow a little more than the broken stretch, and trim a stray blink at the end. Proven on one hand and one face; try it on a kick next.
+
 ### Keeping a subject the same
 
 **Same face and clothes in every key picture:** paint one good picture, cut the hero out with `layout_fit.py LAYOUT PAINTED --mask MASK --cut her.png`, and give that as the last reference: "Image 3 shows only the woman and her clothes on plain grey: take her face and clothes from it and nothing else". Words alone changed the collar each time; an uncut picture brought its whole street along. **Skeleton, layout and cut-out together** put a tilted head exactly in place where words, layout alone and layout plus cut-out had all straightened it. From behind, layout plus cut-out without the skeleton kept the cape better. So paint both ways and measure.
@@ -271,7 +274,7 @@ The owner chose four films, in this order. Each folder's README holds its story 
 
 | Film | The scene it honours | State | Next |
 | :--- | :--- | :--- | :--- |
-| **1. *Monsoon*** ([folder](examples/monsoon)), 15 s | Neo stopping the bullets | Restaged. Five new key pictures agree in face, clothes and place ([see](examples/monsoon/stills/all_five.jpg)), bullets are a separate layer, the new take is being filmed. `one_take.mp4` still shows the old staging | Judge the take; film the dropping hand slowly (frames 318 to 340, `fast_moment.py`); lay the bullets over; sound; finish |
+| **1. *Monsoon*** ([folder](examples/monsoon)), 15 s | Neo stopping the bullets | Restaged and filmed in one take; the ending refilmed slowly and joined, true bullets laid over. Sound in progress | The owner's verdict; then sound, finish |
 | **2. *Iron Kick*** ([folder](examples/iron_kick)) | *Shaolin Soccer*: impossible kung fu, awe, then a laugh | Both key pictures work | Animate the leap, the frozen strike with a circling camera, and the broom. Rebuild the kicker on a real recorded kick (`Move("kick")`) and check him with `body_check.py`; his hands were wrong |
 | **3. *First Flight*** ([folder](examples/first_flight)) | Superman's first flight. No cape, no emblem | Both key pictures work: real water, flight reads as flight | Close pass on the face, then animate |
 | **4. *One Mile*** ([folder](examples/one_mile)) | The long bullet in *Wanted*: a mile through many things, slow motion, a 360 | Planned | Agree the ending with the owner, then build |

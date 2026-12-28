@@ -13,7 +13,10 @@ from __future__ import annotations
 
 import argparse
 import subprocess
+import tempfile
 from pathlib import Path
+
+import numpy as np
 
 
 def plan(a: int, b: int, slow: int = 4) -> dict[str, int]:
@@ -37,14 +40,47 @@ def ends(take: Path, a: int, b: int, out: Path, first: int = 1) -> list[Path]:
     return made
 
 
-def put(take: Path, slow_clip: Path, a: int, b: int, out: Path, first: int = 1, slow: int = 4) -> None:
-    """The frames between a and b come from the slow clip; a and b themselves, and the sound, stay the take's own. No cross-fade: that doubles edges."""
-    i, k = a - first, b - first
+def _small(clip: Path, frames: list[int]) -> np.ndarray:
+    """The named frames, tiny, as (frame, pixel, rgb) from 0 to 1."""
+    pick = "+".join(rf"eq(n\,{n})" for n in frames)
+    raw = subprocess.run(["ffmpeg", "-v", "error", "-i", str(clip), "-vf", rf"select={pick},scale=72:128:flags=area:in_color_matrix=bt709:in_range=tv,format=rgb24",
+                          "-fps_mode", "passthrough", "-f", "rawvideo", "-"], capture_output=True, check=True).stdout
+    return np.frombuffer(raw, np.uint8).reshape(-1, 72 * 128, 3) / 255
+
+
+def _terms(c: np.ndarray) -> np.ndarray:
+    r, g, b = c.T
+    return np.stack([np.ones_like(r), r, g, b, r * r, g * g, b * b, r * g, g * b, r * b], 1)
+
+
+def colour_table(have: np.ndarray, want: np.ndarray, out: Path, n: int = 33) -> Path:
+    """The video model shifts colours a little in every clip. Both clips show the same moments, so the shift can be read off pixel by pixel."""
+    x = _terms(have)
+    fit = np.linalg.solve(x.T @ x + 1e-5 * len(x) * np.eye(x.shape[1]), x.T @ (want - have))
+    k = np.linspace(0, 1, n)
+    grid = np.stack([g.ravel() for g in np.meshgrid(k, k, k, indexing="ij")][::-1], 1)      # .cube: red runs fastest
+    out.write_text(f"LUT_3D_SIZE {n}\n" + "\n".join("%.5f %.5f %.5f" % tuple(v) for v in np.clip(grid + _terms(grid) @ fit, 0, 1)) + "\n")
+    return out
+
+
+def put(take: Path, slow_clip: Path, a: int, b: int, out: Path, first: int = 1, slow: int = 4, match: bool = True, cut: int | None = None) -> None:
+    """The frames between a and b come from the slow clip; a and b themselves, and the sound, stay the take's own. No cross-fade: that doubles edges.
+    `match` brings the slow clip to the take's colours. `cut` is the first frame taken from the slow clip, if the two only agree some frames after `a`."""
+    cut = a + 1 if cut is None else cut
+    if not a < cut <= b:
+        raise ValueError(f"cut must lie after {a} and not after {b}")
+    i, k = cut - 1 - first, b - first
     size = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=width,height", "-of", "csv=p=0:s=x", str(take)],
                           capture_output=True, text=True, check=True).stdout.strip().replace("x", ":")
+    room = tempfile.TemporaryDirectory()
+    tint = "null"
+    if match:
+        have, want = _small(slow_clip, [(f - a) * slow for f in range(a, b + 1)]), _small(take, [f - first for f in range(a, b + 1)])
+        table = colour_table(have.reshape(-1, 3), want.reshape(-1, 3), Path(room.name) / "match.cube")
+        tint = f"scale=in_color_matrix=bt709:in_range=tv:out_range=pc,format=gbrp,lut3d={table},scale=out_color_matrix=bt709:out_range=tv,format=yuv420p"
     _run("-i", str(take), "-i", str(slow_clip), "-filter_complex",
-         f"[1:v]select=not(mod(n\\,{slow}))*gt(n\\,0),setpts=N/FRAME_RATE/TB[s0];[0:v]setsar=1,split=2[x][z];[x]trim=end_frame={i + 1},setpts=PTS-STARTPTS[h];"
-         f"[s0]trim=end_frame={b - a - 1},setpts=PTS-STARTPTS,scale={size}:flags=lanczos,setsar=1[m];"
+         f"[1:v]select=not(mod(n\\,{slow}))*gte(n\\,{(cut - a) * slow}),setpts=N/FRAME_RATE/TB[s0];[0:v]setsar=1,split=2[x][z];[x]trim=end_frame={i + 1},setpts=PTS-STARTPTS[h];"
+         f"[s0]trim=end_frame={b - cut},setpts=PTS-STARTPTS,scale={size}:flags=lanczos,{tint},setsar=1[m];"
          f"[z]trim=start_frame={k},setpts=PTS-STARTPTS[t];[h][m][t]concat=n=3:v=1:a=0[v]",
          "-map", "[v]", "-map", "0:a?", "-c:v", "libx264", "-crf", "12", "-pix_fmt", "yuv420p", "-c:a", "copy",
          "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709", str(out))
@@ -62,6 +98,8 @@ def main() -> int:
         if files:
             q.add_argument("out", type=Path)
             q.add_argument("--first", type=int, default=1)
+        if name == "put":
+            q.add_argument("--cut", type=int, help="first frame from the slow clip, when the two agree only some frames after a")
         if name != "ends":
             q.add_argument("--slow", type=int, default=4)
     o = p.parse_args()
@@ -70,7 +108,7 @@ def main() -> int:
     elif o.do == "ends":
         print(*ends(o.take, o.a, o.b, o.out, o.first))
     else:
-        put(o.take, o.slow_clip, o.a, o.b, o.out, o.first, o.slow)
+        put(o.take, o.slow_clip, o.a, o.b, o.out, o.first, o.slow, cut=o.cut)
     return 0
 
 

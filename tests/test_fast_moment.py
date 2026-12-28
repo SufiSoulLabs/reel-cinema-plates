@@ -28,10 +28,28 @@ def test_the_slow_part_goes_back_at_full_speed_and_nothing_else_moves(tmp_path: 
 
     take, slow = clip("take.mp4", 30, "40+N"), clip("slow.mp4", 33, "150+N")      # the take starts with scene frame 4; frames 10 to 18 are filmed again, 4 times slower
     out = tmp_path / "out.mp4"
-    put(take, slow, 10, 18, out, first=4, slow=4)
+    put(take, slow, 10, 18, out, first=4, slow=4, match=False)
     was, now = _shade(take, 30), _shade(out, 40)
     assert len(now) == 30
     assert all(abs(x - y) <= 2 for x, y in zip(was[:7] + was[14:], now[:7] + now[14:]))
     step = [b - a for a, b in zip(now[7:13], now[8:14])]
     assert min(now[7:14]) > 140 and all(3 <= d <= 6 for d in step)
+    late = tmp_path / "late.mp4"
+    put(take, slow, 10, 18, late, first=4, slow=4, match=False, cut=13)
+    then = _shade(late, 40)
+    assert len(then) == 30 and max(then[:9]) < 60 and all(abs(x - y) <= 2 for x, y in zip(then[9:], now[9:]))
     assert len([p for p in ends(take, 10, 18, tmp_path / "e", first=4) if p.is_file()]) == 2
+
+
+@pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="needs FFmpeg")
+def test_the_slow_part_takes_the_colours_of_the_take(tmp_path: Path):
+    def clip(name, n, tint):
+        subprocess.run(["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", f"testsrc2=s=144x256:r=24,trim=end_frame=1,loop=-1:1,setpts=N/24/TB,format=gbrp,{tint},scale=out_color_matrix=bt709:out_range=tv,format=yuv420p",
+                        "-frames:v", str(n), "-crf", "4", str(tmp_path / name)], check=True)
+        return tmp_path / name
+
+    from scripts.fast_moment import _small
+    take, slow, out = clip("take.mp4", 30, "null"), clip("slow.mp4", 33, "colorchannelmixer=rr=.9:gg=.88:bb=1:br=.05"), tmp_path / "out.mp4"
+    put(take, slow, 10, 18, out, first=4, slow=4)
+    off = lambda c, n: abs(_small(c, [n]) - _small(take, [6])).mean() * 255
+    assert off(slow, 16) > 5 and off(out, 10) < off(slow, 16) / 3 and off(out, 6) < 1      # the chart holds pure colours that clip, so it cannot come back whole
