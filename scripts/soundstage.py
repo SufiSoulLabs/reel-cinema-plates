@@ -215,13 +215,15 @@ def _render_sfx_batch_impl(
 
         def _low_vram_decode(*args, **kwargs):
             offloaded: list[Any] = []
-            for attr in ("text_encoder", "dit", "transformer"):
+            for attr in ("dit", "transformer", "text_encoder"):     # one at a time, only until decoding fits: parking all of it
+                if torch.cuda.mem_get_info()[0] > 4 * 1024 ** 3:    # overfilled Colab's 12 GB of ordinary memory at the second sound
+                    break
                 mod = getattr(eng, attr, None)
                 if mod is not None and hasattr(mod, "to"):
                     mod.to("cpu")
                     offloaded.append(mod)
-            gc.collect()
-            torch.cuda.empty_cache()
+                    gc.collect()
+                    torch.cuda.empty_cache()
             try:
                 return _orig_decode(*args, **kwargs)
             finally:
@@ -230,7 +232,7 @@ def _render_sfx_batch_impl(
                     mod.to("cuda")
 
         vae.decode = _low_vram_decode
-        print(f"[moss-sfx] Low-VRAM guard active ({vram_gb:.1f} GB GPU): offloading text_encoder/dit during DAC VAE decode", flush=True)
+        print(f"[moss-sfx] Low-VRAM guard active ({vram_gb:.1f} GB GPU): offloading what does not fit during DAC VAE decode", flush=True)
 
     wavs_out: dict[str, bytes] = {}
     for cue in cues:

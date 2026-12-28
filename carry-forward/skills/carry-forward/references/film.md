@@ -11,6 +11,8 @@ Grey 3D layout in Blender → painted look frames → video model follows the la
 
 ## What the painter does with your layout
 - It paints **exactly the shape it is given.** Teardrop rain became bullets, four bars became a cage, sphere-and-cone people became puppets.
+- **Cast before staging.** Paint three or four different leads in costume and in the film's light; the owner picks. A lead nobody chose was called "not aesthetic" after the whole film was made.
+- **Light the face and make it big enough:** a soft light on the camera's side, and 96 pixels or more in the video model's own picture for at least half the time it is seen.
 - It copies the **face and body** of the model. A bland model gives a bland face whatever the prompt says.
 - It paints **film-crew words as objects:** "black flags", "window light", "hangs", "crane", "dolly". Describe what the eye sees.
 - A mannequin pose stays one. Give the grey figure weight on one leg, uneven arms, soft hands and flowing cloth before painting.

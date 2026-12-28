@@ -45,6 +45,19 @@ def test_edge_light_fits_any_subject(big):
     assert 20 < lamp.data.energy / (lamp.location.length ** 2) < 70                 # so it lands equally bright on a watch and a whale
 
 
+@pytest.mark.parametrize("size", [0.03, 0.24, 5.0])
+def test_face_light_stays_on_the_camera_s_side(size):
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    eyes = [(0, -30 * size, 0), (30 * size, 0, 0)]
+    lamp = stage.face_light(eyes, [(0, 0, 0)] * 2, [cube((size, size, size))], size=size)
+    for f, eye in enumerate(eyes, 1):
+        bpy.context.scene.frame_set(f)
+        at = lamp.matrix_world.translation
+        toward = sum(a * e for a, e in zip(at, eye)) / (at.length * 30 * size)
+        assert .5 < toward < .9 and at.z > 0                    # beside the lens and above it, never behind the subject
+    assert lamp.light_linking.receiver_collection and not lamp.visible_camera
+
+
 @pytest.mark.parametrize("long", [0.03, 0.22, 4.0])
 def test_streaks_follow_the_size_of_the_thing(long):
     bpy.ops.wm.read_factory_settings(use_empty=True)

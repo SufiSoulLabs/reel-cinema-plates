@@ -90,6 +90,16 @@ Two approved films set the minimum. New work must match or beat them.
 12. **Cloth is cloth, never a cone or a board.** It must collide with the real skin (rods let the legs through), feel the air (`air=`), and keep broad folds (`crisp=`). Compare three or four cuts as small quick drawings at every key moment first: a cape that was lovely in the spin hid the whole body in the duck.
 13. **Cause and effect in one look.** An open palm facing a flock of stopped bullets needs no explaining; a ring of water did.
 
+### Casting: the owner chooses, before anything is staged
+
+The owner said the *Monsoon* lead was not aesthetic, more than once, while hands and capes were being repaired. Nobody had chosen her: a description was written and whoever came back was filmed. For every film, people or not:
+
+1. **Paint three or four different leads,** in costume, in the film's own light, half length and large enough to judge. Different people and different clothes, not seeds of one description. **The owner picks one;** that picture is the reference for every later painting.
+2. **Clothes make the line of the body.** Cloth that falls, wraps and flies reads as grace; short, stiff or boxy pieces hide it. The same goes for a car's body or an animal's coat.
+3. **Light the face.** Light only from behind leaves the eyes in shadow and the face hard. Use `stage_kit.face_light()` beside `edge_light()`, in the colour of a light already in the picture, and say in the prompt where it comes from.
+
+New after the verdict on *Monsoon*; first used on *Iron Kick*, so not proven yet.
+
 ### Staging: does it tell its story?
 
 Every technical check had passed on a film whose story did not read. `scripts/staging_check.py` now tests both faults on the 3D, before painting:
@@ -98,6 +108,8 @@ Every technical check had passed on a film whose story did not read. `scripts/st
 2. **Cause before effect** (`cause_first`). What the hero answers must be plainly visible, at least 2% of the picture's height, for 8 frames before they answer. Then the danger, the reaction, the held moment, the release.
 3. **Small fast things read by what they drag,** not by being enlarged: `stage_kit.streaks()` puts a thin straight thread of torn rain, dust or air behind a bullet, ball or car, sized to the thing, and hides it close to the lens, where it looks like a stick.
 4. **Show the owner the rough moving film before painting.** Movement and story are judged there, for free.
+5. **The answer begins before the thing arrives** (`cause_first(..., arrives=)`). *Monsoon*'s first bullets passed her at 0.4 s and she began to duck at 0.8.
+6. **The face must be big enough to draw** (`face_reads`): 96 pixels tall or more, in the video model's own picture, for half the time it is seen. Hers was about 45, and it went soft and changed. Come closer or use a longer lens; a dial or an animal's head counts as a face.
 
 ### People
 
@@ -277,7 +289,7 @@ The owner chose four films, in this order. Each folder's README holds its story 
 
 | Film | The scene it honours | State | Next |
 | :--- | :--- | :--- | :--- |
-| **1. *Monsoon*** ([folder](examples/monsoon)), 15 s | Neo stopping the bullets | Restaged and filmed in one take; the ending refilmed slowly and joined, true bullets laid over. Sound in progress | The owner's verdict; then sound, finish |
+| **1. *Monsoon*** ([folder](examples/monsoon)), 14.6 s | Neo stopping the bullets | Filmed whole. Owner: "a pretty good job, not a ten": she is not aesthetic, her face loses clarity, small timing errors | Add the sound. Film it again with a chosen lead only after these fixes work on *Iron Kick* |
 | **2. *Iron Kick*** ([folder](examples/iron_kick)) | *Shaolin Soccer*: impossible kung fu, awe, then a laugh | Both key pictures work | Animate the leap, the frozen strike with a circling camera, and the broom. Rebuild the kicker on a real recorded kick (`Move("kick")`) and check him with `body_check.py`; his hands were wrong |
 | **3. *First Flight*** ([folder](examples/first_flight)) | Superman's first flight. No cape, no emblem | Both key pictures work: real water, flight reads as flight | Close pass on the face, then animate |
 | **4. *One Mile*** ([folder](examples/one_mile)) | The long bullet in *Wanted*: a mile through many things, slow motion, a 360 | Planned | Agree the ending with the owner, then build |

@@ -1,0 +1,17 @@
+[
+ {
+  "name": "cast_a",
+  "prompt": "A film still. A noodle cook of about twenty-eight with a lean, finely cut face, high cheekbones, straight dark brows, calm deep-set eyes and long black hair half tied back, loose strands moving in the wind. He wears a wrap-front shirt of thin washed indigo cotton, open at the neck, with wide sleeves that catch the air, and a long cream linen apron tied high at the waist with a narrow rust-red sash. A half-length portrait, chest to crown, at eye level on a long lens, the background far out of focus. Just after sunrise on a beaten-earth pitch in a mountain village: low golden sun from behind his right shoulder rims his hair and shoulder, and pale dust lit by it throws a soft warm light back onto his face, so both eyes are clear and each holds a small glint. Cool blue-green hills behind. Skin with pores, fine sweat, worn cloth, natural colours, fine film grain.",
+  "seed": 7
+ },
+ {
+  "name": "cast_b",
+  "prompt": "A film still. A noodle cook of about forty with a handsome weathered face, strong nose, short grey-flecked beard, crow's feet and an amused half smile kept in his eyes, his black hair cropped short. He wears a sleeveless undyed linen wrap shirt showing lean working arms, a deep indigo cloth thrown long over one shoulder, and a flour-dusted dark blue apron. A half-length portrait, chest to crown, at eye level on a long lens, the background far out of focus. Just after sunrise on a beaten-earth pitch in a mountain village: low golden sun from behind his right shoulder rims his hair and shoulder, and pale dust lit by it throws a soft warm light back onto his face, so both eyes are clear and each holds a small glint. Cool blue-green hills behind. Skin with pores, fine sweat, worn cloth, natural colours, fine film grain.",
+  "seed": 7
+ },
+ {
+  "name": "cast_c",
+  "prompt": "A film still. A noodle cook of about twenty-four with an open, boyish, striking face, full lips, thick brows, a small scar through one brow and tousled black hair falling over his forehead. He looks steady and quietly fearless. He wears a loose faded rust-red cotton shirt with rolled sleeves over a white undershirt, and a long white apron whose loose ends lift in the wind. A half-length portrait, chest to crown, at eye level on a long lens, the background far out of focus. Just after sunrise on a beaten-earth pitch in a mountain village: low golden sun from behind his right shoulder rims his hair and shoulder, and pale dust lit by it throws a soft warm light back onto his face, so both eyes are clear and each holds a small glint. Cool blue-green hills behind. Skin with pores, fine sweat, worn cloth, natural colours, fine film grain.",
+  "seed": 7
+ }
+]

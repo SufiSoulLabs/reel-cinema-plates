@@ -86,6 +86,8 @@ def test_look_job_keeps_the_layout_first_and_refuses_missing_images(tmp_path):
     assert [Path(r).name for r in job["image_refs"]] == ["clay.png", "clock.png"] and job["prompt"] == brief["prompt"]
     with pytest.raises(FileNotFoundError):
         build_look_job({**brief, "refs": ["gone.png"]}, tmp_path)
+    cast = build_look_job({k: v for k, v in brief.items() if k != "refs"}, tmp_path)       # a new face, from words alone
+    assert "image_refs" not in cast and cast["prompt"] == brief["prompt"]
     with pytest.raises(ValueError, match="stops reading"):
         build_look_job({**brief, "prompt": "word " * 500}, tmp_path)
     assert "qwen" in build_look_job({**brief, "prompt": "word " * 500, "painter": "qwen"}, tmp_path)["model_type"]

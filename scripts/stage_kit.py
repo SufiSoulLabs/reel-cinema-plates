@@ -147,6 +147,26 @@ def reach(things):
     return max(max(p[k] for p in pts) - min(p[k] for p in pts) for k in range(3)) / 2
 
 
+def _ride(o, eyes, aims, away: float, up: float, side: float, near: bool = False) -> None:
+    """Key a lamp to stay on one side of the camera's view: beyond the subject, or (`near`) on the camera's own side."""
+    o.rotation_mode = "QUATERNION"
+    last = None
+    for f, (eye, aim) in enumerate(zip(eyes, aims), 1):
+        aim = Vector(aim)
+        back = aim - Vector(eye)
+        back.z = 0
+        if near:
+            back.negate()
+        spot = aim + Matrix.Rotation(math.radians(side), 3, "Z") @ back.normalized() * away + Vector((0, 0, up))
+        q = (aim - spot).to_track_quat("-Z", "Y")
+        if last and q.dot(last) < 0:
+            q.negate()
+        last = q
+        o.location, o.rotation_quaternion = spot, q
+        o.keyframe_insert("location", frame=f)
+        o.keyframe_insert("rotation_quaternion", frame=f)
+
+
 def edge_light(eyes, aims, only, *, side: float = 38.0, strength: float = 1.0, color: tuple[float, float, float] = (.55, .72, 1.0),
                name: str = "Edge"):
     """A light that stays behind the subject while the camera moves, so its outline never sinks into the background.
@@ -167,22 +187,31 @@ def edge_light(eyes, aims, only, *, side: float = 38.0, strength: float = 1.0, c
     for thing in only:
         lit.objects.link(thing)
     o.light_linking.receiver_collection = lit
-    o.rotation_mode = "QUATERNION"
-    last = None
-    for f, (eye, aim) in enumerate(zip(eyes, aims), 1):
-        aim = Vector(aim)
-        back = aim - Vector(eye)
-        back.z = 0
-        spot = aim + Matrix.Rotation(math.radians(side), 3, "Z") @ back.normalized() * away + Vector((0, 0, up))
-        q = (aim - spot).to_track_quat("-Z", "Y")
-        if last and q.dot(last) < 0:
-            q.negate()
-        last = q
-        o.location, o.rotation_quaternion = spot, q
-        o.keyframe_insert("location", frame=f)
-        o.keyframe_insert("rotation_quaternion", frame=f)
+    _ride(o, eyes, aims, away, up, side)
     return o
 
+
+def face_light(eyes, faces, only, *, size: float = 0.24, side: float = 42.0, strength: float = 1.0, color: tuple[float, float, float] = (1.0, .84, .66),
+               name: str = "Face"):
+    """A soft light on the camera's side, so the face (or a watch's dial, a creature's head) is never left in its own shadow.
+
+    `faces` is the middle of the face at every frame from 1 and `size` its height in metres. It is large and close, so it flatters, stands a
+    little above the eyes and `side` degrees off the lens, so the face keeps a shaded cheek and a glint in both eyes. Give it the colour of a light
+    the picture already shows: lanterns, low sun, a window. Too strong and it looks like a flash: start at 1 and compare with the scene.
+    """
+    away = size * 7
+    lamp = bpy.data.lights.new(name, "AREA")
+    lamp.energy, lamp.color, lamp.size = 6.0 * strength * away * away, color, size * 4
+    o = bpy.data.objects.new(name, lamp)
+    bpy.context.scene.collection.objects.link(o)
+    o.visible_camera = False
+    o["rcp_extra"] = True
+    lit = bpy.data.collections.new(name + "Lit")
+    for thing in only:
+        lit.objects.link(thing)
+    o.light_linking.receiver_collection = lit
+    _ride(o, eyes, faces, away, size * 2.6, side, near=True)
+    return o
 
 def _curve(o, path, k=0):
     act = o.animation_data.action if o.animation_data else None

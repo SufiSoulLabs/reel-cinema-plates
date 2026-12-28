@@ -33,10 +33,10 @@ PAINTERS = {
 
 
 def build_look_job(brief: dict[str, Any], base: Path, *, size: str = "768x1344") -> dict[str, Any]:
-    """WanGP settings for one still. The first reference is the layout to repaint; the rest show subjects."""
-    refs = [str(p if Path(p).is_absolute() else base / p) for p in brief["refs"]]
+    """WanGP settings for one still. The first reference is the layout to repaint; the rest show subjects. Leave `refs` out to cast a new face from words alone."""
+    refs = [str(p if Path(p).is_absolute() else base / p) for p in brief.get("refs", [])]
     missing = [r for r in refs if not Path(r).is_file()]
-    if missing or not refs:
+    if missing or ("refs" in brief and not refs):
         raise FileNotFoundError(f"{brief.get('name')}: missing reference image(s) {missing or '(none given)'}")
     painter = brief.get("painter", "klein")
     if painter not in PAINTERS:
@@ -44,8 +44,8 @@ def build_look_job(brief: dict[str, Any], base: Path, *, size: str = "768x1344")
     words = len(brief["prompt"].split())
     if painter == "klein" and words > KLEIN_WORDS:
         raise ValueError(f"{brief.get('name')}: {words} words. This painter stops reading at about {KLEIN_WORDS}, so the end is silently ignored. Shorten it and put the light first.")
-    return {**PAINTERS[painter], "image_mode": 1, "resolution": size, "video_prompt_type": "KI", "prompt_enhancer": "",
-            "seed": int(brief.get("seed", 7)), "image_refs": refs, "prompt": brief["prompt"]}
+    return {**PAINTERS[painter], "image_mode": 1, "resolution": size, "prompt_enhancer": "",
+            "seed": int(brief.get("seed", 7)), "prompt": brief["prompt"], **({"video_prompt_type": "KI", "image_refs": refs} if refs else {"video_prompt_type": ""})}
 
 
 def takes(briefs: list[dict[str, Any]], count: int) -> list[dict[str, Any]]:
