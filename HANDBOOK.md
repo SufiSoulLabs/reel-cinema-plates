@@ -161,6 +161,7 @@ The painter copies the body it is given and **invents whatever it cannot see.** 
 - **Longer than one pass (217 frames):** chain beats with `hero_image: "chain_prev_last"` and `transition_in: "seamless_chain"`. The next beat starts from the raw last frame, with an 80 ms sound crossfade.
 - **Frame rate:** stay at native 24 fps. Never use fractional `24→30` interpolation; only exact doubling (`16→30`) is clean. Put speed ramps in Blender.
 - **T4 rules:** always `--attention sdpa`, never `--quantize-transformer`.
+- **A hit needs a hush before it and no fade-in.** `soundstage.py` keeps both: cues start in 2 ms, and loudness is one fixed gain. Do not run `loudnorm` over a finished mix; it lifts the hush.
 - **Sound:** keep the engine's own synced 48 kHz track, or layer an ACE-Step score and MOSS effects with [`scripts/soundstage.py`](scripts/soundstage.py) (`--stage score|sfx|mix`, `-14 LUFS`). Never ship synthetic sine tones, and never strip audio with `-an`.
 - **Caching:** finished beats and stems are cached by content, so redoing one beat leaves the others free. After an engine or colour fix, delete the matching manifest to force a re-render.
 

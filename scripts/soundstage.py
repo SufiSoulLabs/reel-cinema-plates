@@ -316,7 +316,9 @@ else:
 
 
 def loudnorm_two_pass(pre_wav: Path, out_wav: Path) -> dict[str, float | None]:
-    """Two-pass EBU R128 loudnorm (-14.0 LUFS / -1.2 dBTP); skips pass 2 cleanly on pure silence."""
+    """Bring the mix to -14 LUFS with one fixed gain and a peak limiter; pure silence is copied as it is.
+
+    ffmpeg's loudnorm rides the level whenever the quiet and loud parts lie far apart, which fills the hush before an impact. One gain keeps it."""
     import math
     import shutil
 
@@ -333,12 +335,7 @@ def loudnorm_two_pass(pre_wav: Path, out_wav: Path) -> dict[str, float | None]:
     subprocess.run(
         [
             "ffmpeg", "-y", "-v", "error", "-i", str(pre_wav),
-            "-af", (
-                f"loudnorm=I=-14.0:TP=-1.2:LRA=7.0:linear=true:"
-                f"measured_I={st['input_i']}:measured_LRA={st['input_lra']}:"
-                f"measured_TP={st['input_tp']}:measured_thresh={st['input_thresh']}:"
-                f"offset={st['target_offset']}"
-            ),
+            "-af", f"volume={-14.0 - in_i:.2f}dB,aresample=192000,alimiter=limit={10 ** (-1.4 / 20):.4f}:attack=2:release=60:level=false,aresample=48000",
             "-ar", "48000", "-ac", "2", str(out_wav),
         ],
         check=True,
@@ -369,7 +366,7 @@ def mix_cinema_soundtrack(
     default_l_cut_s: float = 0.0,
 ) -> dict[str, Any]:
     """Assemble shot-aligned diegetic Foley (J/L-cut overlaps) + timestamped `sfx_cues` + film score,
-    then two-pass loudnorm to -14.0 LUFS / -1.2 dBTP ($0.00 local CPU).
+    then one fixed gain and a peak limiter to -14.0 LUFS / -1.2 dBTP ($0.00 local CPU).
 
     - `foley_segments`: sequential bed segments `(wav_path, dur_s)` or `{"wav", "dur", "lead_s", "tail_s", "gain"}`.
     - `sfx_cues`: timestamped cues `{"wav": Path, "start_s": float, "dur": float, "gain": float, "pan": -1..1, "lowpass_hz": float|None}`.
@@ -439,7 +436,7 @@ def mix_cinema_soundtrack(
                 pan_chain = f",pan=stereo|c0={l_g}*c0|c1={r_g}*c1"
             else:
                 pan_chain = ""
-            fade_in = min(cue_dur * 0.35, max(0.02, float(cue.get("fade_in_s", 0.08))))
+            fade_in = min(cue_dur * 0.35, max(0.002, float(cue.get("fade_in_s", 0.002))))
             fade_out = min(cue_dur * 0.35, max(0.02, float(cue.get("fade_out_s", 0.14))))
             delay_ms = int(round(start_s * 1000.0))
             lp_hz = cue.get("lowpass_hz")
