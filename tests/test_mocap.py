@@ -148,3 +148,29 @@ def test_hand_shapes_close_and_mirror():
         far[shape] = [np.linalg.norm(P["middle_03_" + s] + R["middle_03_" + s] @ (F.T["middle_03_" + s] - F.H["middle_03_" + s]) - P["hand_" + s]) for s in "lr"]
         assert abs(far[shape][0] - far[shape][1]) < .004, shape
     assert far["open"][0] > far["loose"][0] > far["fist"][0]
+
+
+def test_a_recording_that_does_not_stand_at_rest_keeps_hips_and_chest_the_right_way_round(tmp_path):
+    """ACCAD's files rest with the spine lying flat. The hips came out back to front, so the legs swapped sides where the run met the kick."""
+    from scripts.body_check import twist
+    F = _figure()
+    bent = {"LeftUpLeg": (0, -50, 0), "LeftLeg": (0, 70, 0), "RightLeg": (0, 40, 0), "LeftForeArm": (0, 0, -60), "RightForeArm": (0, 0, 60)}
+    path = _bvh(tmp_path / "a.bvh", [((0, 90, 0), bent), ((0, 90, 0), bent)])
+    plain, odd = Clip(path), Clip(path)
+    rng = np.random.default_rng(3)
+    own = np.array([np.linalg.qr(rng.normal(size=(3, 3)))[0] for _ in odd.names])
+    own *= np.sign(np.linalg.det(own))[:, None, None]
+    own[odd.names.index("hips")] = [[0, -1, 0], [0, 0, 1], [-1, 0, 0]]                       # the same movement, every bone with its own odd idea of "rest"
+    odd.turn = odd.turn @ own
+    odd.offset = np.array([o if p < 0 else own[p].T @ o for o, p in zip(odd.offset, odd.parent)])
+    odd.rest = np.zeros_like(odd.rest)
+    for j, p in enumerate(odd.parent):
+        odd.rest[j] = 0 if p < 0 else odd.rest[p] + odd.offset[j]
+    up = odd.rest[odd.map["neck"]] - odd.rest[odd.map["hips"]]
+    assert up[1] < .7 * np.linalg.norm(up)
+    (R0, P0), (R1, P1) = plain.pose(F, 0), odd.pose(F, 0)
+    assert twist(R1) < 5 and R1["pelvis"][1, 1] > .95                                       # hips face the way the chest does
+    for b in ("thigh_l", "thigh_r", "foot_l", "foot_r", "hand_l", "hand_r", "neck_01"):
+        assert np.linalg.norm(P0[b] - P1[b]) < .03, b
+    turned = {b: R @ np.diag([-1., -1, 1]) if b == "pelvis" else R for b, R in R1.items()}
+    assert twist(turned) > 150

@@ -20,6 +20,7 @@ import numpy as np
 
 NUMBERS = json.loads((Path(__file__).resolve().parent.parent / "references/anatomy/numbers.json").read_text())
 LIMIT = {"knee": 142, "elbow": 150, "thigh forward": 134, "thigh back": 18, "wrist": 60, "toes up": 14, "toes down": 62}      # degrees, women; men a little less
+TWIST = 60       # degrees the chest turns against the hips, a golfer's full swing
 SLACK = 5        # degrees: the rig's joints are not exactly where a doctor measures
 
 
@@ -77,7 +78,15 @@ def angles(F: Any, pose: Any) -> dict[str, float]:
 
 
 def joints(F: Any, pose: Any) -> list[str]:
-    return [f"{k}: {x:.0f} degrees, people reach {LIMIT[k[:-2]]}" for k, x in angles(F, pose).items() if x > LIMIT[k[:-2]] + SLACK]
+    R, _ = pose if isinstance(pose, tuple) else F.pose(pose)
+    out = [f"{k}: {x:.0f} degrees, people reach {LIMIT[k[:-2]]}" for k, x in angles(F, pose).items() if x > LIMIT[k[:-2]] + SLACK]
+    return out + ([f"hips against chest: {x:.0f} degrees, people reach {TWIST}"] if (x := twist(R)) > TWIST + SLACK else [])
+
+
+def twist(R: dict) -> float:
+    """Degrees the hips are turned against the chest. Hips that are on back to front bend every knee correctly and still swap the two legs."""
+    d = R["pelvis"].T @ R["spine_03"]
+    return abs(float(np.degrees(np.arctan2(d[1, 0] - d[0, 1], d[0, 0] + d[1, 1]))))
 
 
 def weight(F: Any, pose: Any) -> np.ndarray:

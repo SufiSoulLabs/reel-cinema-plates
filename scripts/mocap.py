@@ -125,6 +125,9 @@ class Clip:
 
     def _fit(self, F: Any) -> dict[str, np.ndarray]:
         """Once per figure: how each of our bones sits against the recorded one when both stand at rest."""
+        up = TO_Z_UP @ (self.rest[self.map["neck"]] - self.rest[self.map["hips"]])
+        if id(F) not in self._fits and up[2] < .7 * np.linalg.norm(up):
+            self._fits[id(F)] = self._fit_from_life(F)
         if id(F) not in self._fits:
             fix = {}
             for b, (j, end) in BONES.items():
@@ -136,6 +139,49 @@ class Clip:
                     fix[b] = _swing(np.asarray(far) - F.H[b], there)
             self._fits[id(F)] = fix
         return self._fits[id(F)]
+
+    def _fit_from_life(self, F: Any) -> dict[str, np.ndarray]:
+        """Some recordings (ACCAD's) do not stand in their rest pose: the spine lies flat. Direction alone then leaves each bone's twist to chance, and the hips
+        came out back to front, swapping the legs. So read the twist off the moving body: hip line, shoulder line, the way knees and elbows bend."""
+        at = lambda j: self.at[:, self.map[j]] @ TO_Z_UP.T
+        unit = lambda v: v / np.maximum(np.linalg.norm(v, axis=-1, keepdims=True), 1e-9)
+        ours: dict[str, tuple] = {}
+        life: dict[str, tuple] = {}
+        hips, chest = at("rightupleg") - at("leftupleg"), at("rightarm") - at("leftarm")
+        spine, breast, neck = at("chest") - at("hips"), at("neck") - at("chest"), at("head") - at("neck")
+        face = np.cross(unit(breast), unit(chest))
+        right, front, back, top = np.array([-1., 0, 0]), np.array([0, -1., 0]), np.array([0, 1., 0]), np.array([0, 0, 1.])
+        H = {b: np.asarray(v) for b, v in F.H.items()}
+        ours["pelvis"], life["pelvis"] = (H["spine_01"] - H["pelvis"], right), (at("spine") - at("hips"), hips)
+        for b in ("spine_01", "spine_02"):
+            ours[b], life[b] = (H["spine_03"] - H[b], right), (at("chest") - at("spine"), hips + chest)
+        ours["spine_03"], life["spine_03"] = (H["neck_01"] - H["spine_03"], right), (breast, chest)
+        ours["neck_01"], life["neck_01"] = (H["head"] - H["neck_01"], front), (neck, face)
+        ours["head"], life["head"] = (H["head"] - H["neck_01"], front), (neck, face)
+        for s, side in (("_l", "left"), ("_r", "right")):
+            hip, knee, ankle, toe, collar, arm, elbow, hand = (at(side + j) for j in ("upleg", "leg", "foot", "toebase", "shoulder", "arm", "forearm", "hand"))
+            bend, point = knee - (hip + ankle) / 2, elbow - (arm + hand) / 2
+            sole = H["ball" + s] - H["foot" + s]
+            ours["thigh" + s], life["thigh" + s] = (H["calf" + s] - H["thigh" + s], front), (knee - hip, bend)
+            ours["calf" + s], life["calf" + s] = (H["foot" + s] - H["calf" + s], front), (ankle - knee, toe - ankle)
+            ours["foot" + s] = ours["ball" + s] = (sole, top)
+            life["foot" + s] = life["ball" + s] = (toe - ankle, knee - ankle)
+            ours["clavicle" + s], life["clavicle" + s] = (H["upperarm" + s] - H["clavicle" + s], top), (arm - collar, spine)
+            ours["upperarm" + s], life["upperarm" + s] = (H["lowerarm" + s] - H["upperarm" + s], back), (elbow - arm, point)
+            ours["lowerarm" + s] = ours["hand" + s] = (H["hand" + s] - H["lowerarm" + s], back)
+            life["lowerarm" + s] = life["hand" + s] = (hand - elbow, point)
+
+        def frame(a: np.ndarray, b: np.ndarray) -> np.ndarray:
+            a = unit(np.asarray(a, float))
+            b = unit(b - a * (a @ b))
+            return np.stack([a, b, np.cross(a, b)], 1)
+
+        fix = {}
+        for b, (long, side_) in life.items():
+            turn = TO_Z_UP @ self.turn[:, self.map[BONES[b][0]]] @ TO_Z_UP.T
+            own = lambda v: np.einsum("nji,nj->i", turn, v)                 # the same direction as the bone itself sees it, summed over the clip: a straight knee says little, a bent one a lot
+            fix[b] = frame(own(unit(long)), own(side_)) @ frame(*ours[b]).T
+        return fix
 
     def pose(self, F: Any, t: float, *, heading: float = 0.0, place: tuple[float, float] = (0.0, 0.0)) -> tuple[dict, dict]:
         """Our figure's bone turns and joint positions at `t` seconds. `heading` turns the whole clip (degrees); `place` moves it."""
