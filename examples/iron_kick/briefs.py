@@ -3,11 +3,12 @@ import json
 from pathlib import Path
 
 # The sun stands still and the camera goes round, so each view sees it from elsewhere (world.py: LowSun at 150 degrees, camera.json gives the view).
+# Never write that the sun is behind us: the painter then paints a sun. Say what the light falls on.
 # With one sentence for all, the painter put the sun behind him every time, as if it followed the camera.
 _BACK = "one low golden sun ahead at the left rims hair, shoulders and cloth, and the side toward us is cool and soft. Pale gold sky, thin high cloud. "
-_LEFT = "one low golden sun behind us at the left shines full on him and on the houses, and shadows fall away to the right. Soft blue morning sky, warm near the hills, thin high cloud. "
+_LEFT = "warm low morning light falls flat and full on his front, on the house walls and on the hills, and every shadow is short and lies behind things to the right. Soft blue morning sky, warm near the hills, thin high cloud. "
 _RIGHT = "one low golden sun at the right lights the right side of everything, the left side is cool and soft, and long shadows fall to the left. Soft blue morning sky, warm near the hills, thin high cloud. "
-SUN = {"f1": "one low golden sun behind us at the right shines full on his back and on the houses, and his one long shadow falls away to the left. Soft blue morning sky, warm near the hills, thin high cloud. ",
+SUN = {"f1": "warm low morning light falls flat and full on his back, on the house walls and on the hills, and his single shadow stretches ahead of him to the left. Soft blue morning sky, warm near the hills, thin high cloud. ",
        "f37": _LEFT, "f84": _BACK, "f112": _BACK, "f168": _RIGHT, "f222": _RIGHT, "f297": _RIGHT}
 LIGHT = "Just after sunrise, on location, anamorphic lens: {sun}"
 PLACE = "a wide beaten-earth pitch in a poor mountain village, old low timber houses with worn grey tiled roofs, green hills and blue mountains fading into haze"
