@@ -36,6 +36,7 @@ As of December 2026. **Check here before searching.** Search again only for some
 | [MOSS Image Edit](https://github.com/OpenMOSS/MOSS-Image) | Another painter for layouts, untested | Apache-2.0, inside WanGP. (klein 9B is non-commercial) |
 | [FlashVSR](https://github.com/OpenImagingLab/FlashVSR), [SeedVR2](https://github.com/ByteDance-Seed/SeedVR) | Final enlargement | Apache-2.0, inside WanGP. SeedVR2 can over-sharpen AI video |
 | [SAM 3D Body](https://github.com/facebookresearch/sam-3d-body) | Body pose from a photo, frame by frame from video | SAM License: no commercial ban, no weapons or military use. Gated |
+| [SOMA-X](https://github.com/NVlabs/SOMA-X), [MHR](https://github.com/facebookresearch/MHR) | Bodies whose flesh reshapes as joints bend; SOMA-X is the one MotionBricks and Kimodo move | Apache 2.0 both; SMPL files they can also load are not free. Untested. Anny (Apache 2.0) is the MakeHuman body again |
 | [Physika](https://github.com/voyager-so/physika) | Collapses, liquids, cloth, smoke for Blender 4.5+ | MIT or Apache engine, GPL add-on. First to try for big destruction |
 | [WorldCast](https://github.com/PixCtrol/WorldCast) | 360 degree orbit round one character | Apache-2.0, about 48 GB, output 480x832 |
 | [redetail](https://github.com/Bambushu/redetail) | Detail pass after rendering | MIT, 24 GB or more |

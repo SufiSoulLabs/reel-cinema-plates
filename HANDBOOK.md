@@ -56,6 +56,8 @@ Stages 2 to 4 are free and take seconds to minutes; stages 5 to 7 cost about 12 
 | Everything looks deformed | The 3D body is not a true body, or the painter is the wrong one | The painting beside its 3D frame; then the same input through another painter |
 | "What is that thing?" | Its shape does not explain itself | The stranger test, side view in clear air |
 | A small prop looks huge, toy-like or lost | Close to a wide lens, or no contrast | `check_props(beside=)`; a faint glow, never a bigger prop; lay it over the film |
+| A ball or prop dips or jumps in the first moments | The painted first picture has it somewhere else than the layout; the film slides it back | Compare each small thing's place with the layout; move it in the picture by hand, then film |
+| An arm, ball or background melts while the camera whips round | The picture changes too much between two frames | Film that stretch 4 times slower, pinned at both ends, like a fast limb |
 
 ## 2. The quality floor
 
@@ -120,7 +122,7 @@ Two approved films set the minimum. New work must match or beat them.
 8. **Always pass explicit `--frames N --chunk-size N`** (the default is 75).
 9. **The stranger test, before any painting.** Crop each key thing in the grey frame. If a stranger could not name it, the painter will guess, and guess differently each time. The bullets, the water ring, the feet and the splash were all this one mistake. Do three things:
    - Run `RCP_BLENDER["check_props"]({"bullets": [...]}, frame)`: it flags anything too small, covered up or pointing at the lens.
-   - Give small things a marker colour, `tag_clay_role(obj, "hero", tint=(.72, .34, .16))`, and tell the painter what it is. **Use the thing's true colour:** draft colours often survive ([research](references/ideas.md)). Copper bullets marked copper came out right; clear rain marked pale blue came out as glowing blue beads. Mark water light grey.
+   - Give small things a marker colour, `tag_clay_role(obj, "hero", tint=(.72, .34, .16))`, and tell the painter what it is. **Use the thing's true colour:** draft colours often survive ([research](references/evidence.md)). Copper bullets marked copper came out right; clear rain marked pale blue came out as glowing blue beads. Mark water light grey.
    - **Colour the big things too: each garment, skin, hair.** Left the same grey, *Monsoon*'s cape and dress were smeared into each other in three paintings running, whatever the prompt said. Tinted, they came out clean first time. Whatever is left grey, the painter guesses.
    - **True size is not enough; it must look true beside the person.** Life-size bullets 1 m from the lens, with her at 2.7 m, looked three times too big, because a painted still is sharp all over. Pass `beside=` (her head or hand) to `check_props`: it flags anything that looks over 1.5 times too big.
    - **Look at every object, not only the person.** While hands were being counted, lantern cords built as separate bars were painted as sticks, and blank eyeballs as a lost gaze. Cords are one curve; people get eyes with `look=` (a point to rest on).
@@ -156,7 +158,7 @@ Every technical check had passed on a film whose story did not read. `scripts/st
 
 The painter copies the body it is given and **invents whatever it cannot see.** Work in this order; each step has cost us a round of deformed pictures.
 
-1. **A true body in plain colours:** [`scripts/blocks.py`](scripts/blocks.py), real hands and bare feet, each garment its own colour, clothes without folds. Tube bodies came back as deformed people ([why](references/what_ai_gets_wrong.md)). Never give LTX a block person without a painted first picture: that made a puppet.
+1. **A true body in plain colours:** [`scripts/blocks.py`](scripts/blocks.py), real hands and bare feet, each garment its own colour, clothes without folds. Tube bodies came back as deformed people ([why](references/evidence.md)). Never give LTX a block person without a painted first picture: that made a puppet.
 2. **Movement from a real person.** 45 kicks, blows, flips, vaults and falls are ready: `Move("back").pose(F, t)` in [`scripts/mocap.py`](scripts/mocap.py), list and required credits in [`references/motion`](references/motion/README.md). Any BVH clip works too (`Clip`; ACCAD is CC BY 3.0). `mix` joins two for what nobody recorded, `look` turns the face to what matters. Pose by hand only what is left, with [`poses.md`](references/anatomy/poses.md) open: one long line, weight on one leg, no two limbs alike.
    **Then check the movement, not only the poses.** `movement_check.review(F, poses)` over the whole run, one step per frame: joint limits, hips against chest (no more than about 60 degrees), and a knee or elbow that changes its mind within a quarter second. *Iron Kick*'s leap went to the owner twice with legs that changed in the air. First the back leg folded, opened and folded where run met kick; then the recording's hips turned out to be back to front, so the legs swapped sides while every knee bent correctly. Both times a **sample** of frames had looked fine. Where two recordings join, let a limb make one smooth movement across the join, and check that the leg nearest the camera stays nearest.
 3. **Hands from animators:** `mocap.hands(F, body, shape="open"|"loose"|"fist"|"reach")`. It also limits recorded wrists, which are often bent back double. For a flat palm to the camera, fan the fingers (`sl`, `sr`) and stand the thumb out (`tl`, `tr`, about 28), or it points at the lens and vanishes. **When the camera circles a person, close the hands into fists.** *Iron Kick*'s open hands came edge-on, and five paintings had five different wrong hands. Look at **both** hands enlarged before calling a picture good; one was missed that way and the owner found it.
@@ -302,7 +304,7 @@ The picture recipe is in section 5. Anything seen more than once (person, animal
 
 ### What we work with
 
-Full list with licences, plus everything tried and **rejected**: [`carry-forward/.../sources.md`](carry-forward/skills/carry-forward/references/sources.md). **Read it before searching for anything.** Ideas not yet tested, and the research behind our rules: [`references/ideas.md`](references/ideas.md).
+Full list with licences, plus everything tried and **rejected**: [`carry-forward/.../sources.md`](carry-forward/skills/carry-forward/references/sources.md). **Read it before searching for anything.** Ideas not yet tested, and the research behind our rules: [`references/evidence.md`](references/evidence.md).
 
 | Job | We use | Verdict |
 | :--- | :--- | :--- |
@@ -353,9 +355,9 @@ The owner chose four films, in this order. Each folder's README holds its story 
 1. ***Monsoon* is finished for now,** with sound (`sound.json`, `mix.py`). The mix was balanced by its loudness, not by ear, so ask the owner how it sounds. The owner said to move on.
 2. ***Iron Kick* is being filmed.** The owner approved its timing, dropped the casting shortlist for now, and said to finish one great film first. Follow *The order of work* from stage 6. Words: `briefs.py`. Close-ups need a head-and-shoulders reference: with a full-body one the painter zoomed out and once added a second head.
 3. **Held on a second, unlike film:** the picture recipe, slowed moments, one take with pins. **Still to prove:** casting, `face_light`, `face_reads`, `arrives=`, and the enlarger test.
-4. **Test the main bottleneck early in that film:** the face is drawn too small. Read [`hero_shot_bottleneck.md`](references/hero_shot_bottleneck.md) for targets and light, then follow the **build sheet for this film** in [`fixing_the_faults.md`](references/fixing_the_faults.md): kick timing frame by frame, casting, the face window, four cheap drafts, repairs, licence traps and one test order. Untested so far; move what works into the rules above.
-5. **Craft to apply:** [`references/hero_shot_craft.md`](references/hero_shot_craft.md). First the speed curve: real speed, then the drop.
-6. **Paid models.** The owner may spend up to Rs 1,000 a month. Gemini Omni Flash 1.2 repaints a whole clip; in Google Flow everyone gets 50 credits a day, and 10 s at 720p costs 30 ([Google's table](https://support.google.com/flow/answer/16526234)). Try it free first, on our own rough film. Muse Video 2 is the other candidate. Test both on the same three seconds of *Iron Kick*: test 4b in [`fixing_the_faults.md`](references/fixing_the_faults.md). Ask before spending.
+4. **Test the main bottleneck early in that film:** the face is drawn too small. Targets, light, casting and kick timing are in [`craft.md`](references/craft.md); open tests, in order, in [`evidence.md`](references/evidence.md). Move what works into the rules above.
+5. **Craft to apply:** [`references/craft.md`](references/craft.md). First the speed curve: real speed, then the drop.
+6. **Paid models.** The owner may spend up to Rs 1,000 a month. Gemini Omni Flash 1.2 repaints a whole clip; in Google Flow everyone gets 50 credits a day, and 10 s at 720p costs 30 ([Google's table](https://support.google.com/flow/answer/16526234)). Try it free first, on our own rough film. Muse Video 2 is the other candidate. Test both on the same three seconds of *Iron Kick*: test 4b in [`evidence.md`](references/evidence.md). Ask before spending.
 
 **Always:**
 
