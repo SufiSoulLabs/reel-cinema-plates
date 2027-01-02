@@ -6,6 +6,7 @@
     python scripts/colab_film.py send k1.png clay.mp4     # pictures and layouts, several at once
     python scripts/colab_film.py queue 10_leap.json       # a job list (format: scripts/colab_jobs.py); send its files first
     python scripts/colab_film.py fetch OUTDIR leap_s7 leap_s42   # waits for each result and downloads it at once
+    python scripts/colab_film.py sound sound.json         # the film's sound effects, made after the last film job; then fetch snd_<name> (about 2.5 minutes each)
     python scripts/colab_film.py status | stop
 
 Set COLAB to the command to use if it is not `colab`. Everything on the machine is lost when it stops: fetch first.
@@ -116,6 +117,19 @@ def official(links: Path) -> int:
     return 0
 
 
+def sound(plan: Path) -> int:
+    names = ["snd_" + k for k, v in json.loads(plan.read_text())["sounds"].items() if "prompt" in v]
+    run("import os; os.makedirs('/content/snd', exist_ok=True)")
+    with tempfile.TemporaryDirectory() as room:
+        (Path(room) / "sound.json").write_text(plan.read_text())
+        if lost := send([Path(room) / "sound.json", ROOT / "scripts/colab_sound.py"], "/content/snd/"):
+            print("not sent:", lost)
+            return 1
+    out = run("import subprocess\nsubprocess.Popen('nohup nice python3 -u /content/snd/colab_sound.py > /content/snd/log.txt 2>&1 &', shell=True, start_new_session=True)\nprint('SOUNDING')")
+    print("started; fetch:", *names) if "SOUNDING" in out else print(out[-600:])
+    return 0 if "SOUNDING" in out else 1
+
+
 def states(log: str) -> dict[str, str]:
     out = {}
     for line in log.splitlines():
@@ -140,7 +154,7 @@ def fetch(folder: Path, names: list[str], every: float = 15, hours: float = 4) -
                 left.remove(n)
                 bad = 1
             elif state == "DONE":
-                for end_ in (".mp4", ".png", ".jpg", ".jpeg", ".webp"):
+                for end_ in (".mp4", ".png", ".jpg", ".jpeg", ".webp", ".wav"):
                     to = folder / (n + end_)
                     colab("download", "-s", NAME, f"/content/fj/out/{n}{end_}", str(to), wait=200)
                     if to.is_file() and to.stat().st_size:
@@ -162,6 +176,7 @@ def main() -> int:
     for name in ("boot", "status", "stop"):
         sub.add_parser(name)
     sub.add_parser("official").add_argument("links", type=Path)
+    sub.add_parser("sound").add_argument("plan", type=Path)
     for name in ("send", "queue"):
         sub.add_parser(name).add_argument("files", type=Path, nargs="+")
     q = sub.add_parser("fetch")
@@ -174,6 +189,8 @@ def main() -> int:
         return boot()
     if o.do == "official":
         return official(o.links)
+    if o.do == "sound":
+        return sound(o.plan)
     if o.do in ("send", "queue"):
         if o.do == "queue":
             for f in o.files:

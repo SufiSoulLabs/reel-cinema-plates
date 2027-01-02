@@ -181,6 +181,8 @@ for o, black in ((football, False), (spots, True)):                     # twelve
         p.use_smooth = True
 tag(football, "hero", LEATHER)
 tag(spots, "hero", (.05, .045, .04))
+if os.environ.get("BALL_OVER"):                                        # render mode `overlay`: our ball, to lay over the run to the goal, where the film AI loses it
+    R["mark_overlay"]([football, spots])
 PUSH = A(*T["cook"]["push"])
 
 
@@ -240,6 +242,8 @@ EYES = []                                                               # a lump
 
 
 def update(scene, *_):
+    if os.environ.get("BALL_OVER"):
+        scene.render.use_motion_blur = False                                  # blurred, it all but disappears
     f = min(n, max(1, scene.frame_current))
     w = world(f)
     p = ball_points(f)

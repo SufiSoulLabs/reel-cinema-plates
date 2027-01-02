@@ -43,7 +43,7 @@ Stages 2 to 4 are free and take seconds to minutes; stages 5 to 7 cost about 12 
 | A leg or arm changes in mid-air | Two recordings joined badly, or hips turned against the chest | `movement_check.review()`, every-frame sheet; fix the 3D, never the prompt |
 | A limb smears or doubles in fast movement | Too fast for the video model | Film that stretch 4x slower, put it back |
 | Two of something | It was named in the words although the layout shows it | Delete every mention |
-| The thing we follow vanishes | Under about 48 pixels, or hidden as it leaves | Camera closer, its own key picture |
+| The thing we follow vanishes | Under about 48 pixels, or it leaves too fast | Camera closer, its own key picture; still lost: lay our 3D one over those frames, `lay_stretch.py` |
 | The sun jumps, or there are two shadows | One light sentence used for every view | Say what the light falls on, per view |
 | Extra or wrong hands | Hands open and edge-on, or hidden | Fists, or turn the body |
 | A person slides at a key picture | The picture sits beside its outline | `layout_fit.py`; repaint |
@@ -185,7 +185,7 @@ Tested on one film. Without a person, layout and words are enough; for a thing s
 
 **Around the recipe**
 - **Light the layout itself:** `tag_clay_role(..., glow=)` for lamps, `scene["clay_sky"]` for the sky, real lamps and a sun. The video model follows the layout too.
-- **Small hard things are laid over the film, never painted.** Mark them with `RCP_BLENDER["mark_overlay"]([...])`: they leave every layout, render with mode `overlay`, and go on with `scripts/lay_over.sh` before `phone_finish.sh`. Take them out of every brief too. Use it for anything under about 32 pixels and most shiny props. Hard to see on a phone? Raise the brightness (sixth value of `lay_over.sh`, 1.7 on *Monsoon*), not the size. Render fast ones with 32 samples or more, or their blur turns to dots.
+- **Small hard things are laid over the film, never painted.** Mark them with `RCP_BLENDER["mark_overlay"]([...])`: they leave every layout, render with mode `overlay`, and go on with `scripts/lay_over.sh` before `phone_finish.sh`. For part of a film only, a ball lost as it is kicked away, use `scripts/lay_stretch.py`. Take them out of every brief too. Use it for anything under about 32 pixels and most shiny props. Hard to see on a phone? Raise the brightness (sixth value of `lay_over.sh`, 1.7 on *Monsoon*), not the size. Render fast ones with 32 samples or more, or their blur turns to dots.
 - **Show every key element in the first frame.** What the video model has not seen, it invents. Never start on a frozen splash: begin just before the event.
 - **Never repaint a painted picture:** crusty freckles, posterised cloth. Go back to the clay and put every wish in one brief. Changing only the light works as a second pass, but can dull metal.
 - **Take out what the painter invented** with [`scripts/strays.py`](scripts/strays.py): it learns the colour, size and shape of any tinted small thing from the layout, numbers the extras, and erases the ones you name. Colourless things such as rain are beyond it.
@@ -365,5 +365,5 @@ The owner chose four films, in this order. Each folder's README holds its story 
 - **When the owner names a film scene,** repeat back what happens in it, in one sentence, before building. *Curve* was built from a misread request and retired.
 - **Range test** ([`examples/range`](examples/range)): whale over a city (the owner cares about this one), floating islands, dune jump and exploded watch. The dune jump proved `stage_kit.spray()` works beyond water. The watch's numerals are still scrambled.
 - **GPU reality:** Colab has refused A100 and L4 and given a T4. Plan for a T4: about 70 seconds a picture once warm. In a cloud session every new GPU has a new web address the owner must allow, so finish the layouts first, then open it, set a timer that stops it, and stop it yourself when done.
-- **Making effects on a T4:** MOSS takes about 2.5 minutes a sound, needs its own Python 3.12 environment (`uv pip install --python ENV/bin/python`; protobuf below 6 in a separate step) and saves each sound as it is made.
+- **Making effects on a T4:** `colab_film.py sound FILM/sound.json`, then `fetch OUT snd_<name> ...`. It installs itself while films are running and starts after the last one. About 2.5 minutes a sound.
 - **Budget:** up to 1,000 Colab units approved.

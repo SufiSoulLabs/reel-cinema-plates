@@ -1,0 +1,206 @@
+{
+ "note": "Made with MOSS-SoundEffect-v2.0 (Apache 2.0): colab_film.py sound. mix: seconds of the finished 12.4 s film. Strike 1.42, release 7.54, broom 8.88.",
+ "sounds": {
+  "village": {
+   "duration": 10,
+   "seed": 7,
+   "prompt": "A quiet poor mountain village just after sunrise, a few small birds far away, a soft breeze over dry ground, calm and wide stereo"
+  },
+  "run": {
+   "duration": 2,
+   "seed": 7,
+   "prompt": "A barefoot man sprints three heavy steps on dry beaten earth and pushes off hard, loose cotton cloth flapping, close"
+  },
+  "leg": {
+   "duration": 1.5,
+   "seed": 7,
+   "prompt": "One very fast powerful kick cutting through air, a short sharp cloth snap and whoosh, close"
+  },
+  "hit": {
+   "duration": 2,
+   "seed": 7,
+   "prompt": "One single massive slam of a foot into a hard leather football, deep body and a loud sharp leather crack, huge impact"
+  },
+  "drop": {
+   "duration": 3,
+   "seed": 7,
+   "prompt": "A deep falling whoosh that slows down and sinks into a very low bass rumble, dramatic slow motion"
+  },
+  "hush": {
+   "duration": 8,
+   "seed": 7,
+   "prompt": "Near silence high in the open air, a very faint low hum and a thin slow breath of wind"
+  },
+  "creak": {
+   "duration": 4,
+   "seed": 7,
+   "prompt": "Old thick leather creaking and stretching slowly under enormous pressure, very close, tense, quiet room"
+  },
+  "grains": {
+   "duration": 4,
+   "seed": 7,
+   "prompt": "A few tiny grains of dry sand and small crumbs of earth ticking softly against each other in the air, very close, delicate"
+  },
+  "rise": {
+   "duration": 2,
+   "seed": 7,
+   "prompt": "A fast rising rush of wind growing quickly to a peak"
+  },
+  "burst": {
+   "duration": 2,
+   "seed": 7,
+   "prompt": "A cannon shot of air, one sharp crack and a deep boom as a ball is blasted away, outdoors"
+  },
+  "plough": {
+   "duration": 3,
+   "seed": 7,
+   "prompt": "Dry ground being torn open at great speed, a roaring rush of earth, stones and clods flying, powerful and close"
+  },
+  "broom": {
+   "duration": 1.5,
+   "seed": 7,
+   "prompt": "One short dry soft pat of a twig broom stopping a ball, straw crunch, close"
+  },
+  "settle": {
+   "duration": 4,
+   "seed": 7,
+   "prompt": "Small clods and pebbles pattering down onto dry earth, fewer and fewer, then nothing, dust settling"
+  },
+  "sweep": {
+   "duration": 5,
+   "seed": 7,
+   "prompt": "An old twig broom slowly sweeping dry ground outdoors, unhurried separate strokes, scratchy, calm"
+  },
+  "hen": {
+   "duration": 2,
+   "seed": 7,
+   "prompt": "One single sleepy chicken cluck in a quiet village yard"
+  }
+ },
+ "mix": [
+  {
+   "sound": "village",
+   "start_s": 0,
+   "dur": 1.5,
+   "gain": 0.5,
+   "fade_out_s": 0.3
+  },
+  {
+   "sound": "run",
+   "start_s": 0,
+   "dur": 1.3,
+   "gain": 0.8
+  },
+  {
+   "sound": "leg",
+   "start_s": 1.0,
+   "dur": 0.6,
+   "gain": 0.9
+  },
+  {
+   "sound": "hit",
+   "start_s": 1.42,
+   "dur": 1.6,
+   "gain": 1.5
+  },
+  {
+   "sound": "drop",
+   "start_s": 1.5,
+   "dur": 2.8,
+   "gain": 0.45,
+   "fade_out_s": 1.2
+  },
+  {
+   "sound": "hush",
+   "start_s": 2.2,
+   "dur": 5.1,
+   "gain": 0.4,
+   "fade_in_s": 1,
+   "fade_out_s": 0.2
+  },
+  {
+   "sound": "creak",
+   "start_s": 2.9,
+   "dur": 3,
+   "gain": 0.35,
+   "fade_in_s": 0.3,
+   "fade_out_s": 0.6
+  },
+  {
+   "sound": "grains",
+   "start_s": 3.9,
+   "dur": 3.2,
+   "gain": 0.25,
+   "pan": -0.4,
+   "fade_in_s": 0.3,
+   "fade_out_s": 0.5
+  },
+  {
+   "sound": "creak",
+   "start_s": 5.5,
+   "dur": 1.8,
+   "gain": 0.45,
+   "pan": 0.2,
+   "fade_in_s": 0.2,
+   "fade_out_s": 0.1
+  },
+  {
+   "sound": "rise",
+   "start_s": 6.4,
+   "dur": 1.0,
+   "gain": 0.4,
+   "fade_in_s": 0.2,
+   "fade_out_s": 0.04
+  },
+  {
+   "sound": "burst",
+   "start_s": 7.54,
+   "dur": 1.3,
+   "gain": 1.5
+  },
+  {
+   "sound": "plough",
+   "start_s": 7.66,
+   "dur": 1.22,
+   "gain": 1.1,
+   "fade_in_s": 0.05,
+   "fade_out_s": 0.03
+  },
+  {
+   "sound": "broom",
+   "start_s": 8.88,
+   "dur": 0.8,
+   "gain": 0.6
+  },
+  {
+   "sound": "settle",
+   "start_s": 9.1,
+   "dur": 2.4,
+   "gain": 0.3,
+   "fade_out_s": 0.8
+  },
+  {
+   "sound": "village",
+   "start_s": 9.9,
+   "dur": 2.47,
+   "gain": 0.4,
+   "fade_in_s": 1.2,
+   "fade_out_s": 0.1
+  },
+  {
+   "sound": "sweep",
+   "start_s": 10.1,
+   "dur": 2.27,
+   "gain": 0.55,
+   "fade_in_s": 0.2,
+   "fade_out_s": 0.1
+  },
+  {
+   "sound": "hen",
+   "start_s": 11.1,
+   "dur": 1.0,
+   "gain": 0.35,
+   "pan": 0.6
+  }
+ ]
+}

@@ -78,3 +78,20 @@ def test_the_worker_builds_both_kinds_of_job(tmp_path):
     film = build(dict(kind="video", name="v", prompt="A man runs.", clay="c.mp4", hero="a.png", end="b.png", frames=49, w=576, h=1024), tmp_path)
     assert still["num_inference_steps"] == 4 and str(tmp_path / "k.png") in json.dumps(still)
     assert str(tmp_path / "c.mp4") in json.dumps(film) and film["video_length"] == 49
+
+
+def test_sounds_wait_for_every_film_job(tmp_path):
+    from scripts import colab_sound as M
+    (tmp_path / "1.json").write_text('[{"name": "a"}, {"name": "b"}]')
+    assert M.waiting(tmp_path) == {"a", "b"}
+    (tmp_path / "log.txt").write_text("=== DONE a 60\n=== START b\n")
+    assert M.waiting(tmp_path) == {"b"}
+    (tmp_path / "log.txt").write_text("=== DONE a 60\n=== FAILED b\n")
+    assert not M.waiting(tmp_path)
+
+
+def test_sound_names_only_what_is_made_new(fake, capsys):
+    (fake / "log").write_text("SOUNDING")
+    (fake / "s.json").write_text('{"sounds": {"hit": {"prompt": "x"}, "far": {"from": "hit", "speed": 0.5}}}')
+    assert K.sound(fake / "s.json") == 0
+    assert "snd_hit" in (o := capsys.readouterr().out) and "far" not in o
