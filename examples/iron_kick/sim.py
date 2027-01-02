@@ -84,8 +84,30 @@ if WHO == "cook":
         late = max(0., w - FREE)
         return A(0, -AIR * (min(w, FREE) + 8 * (1 - math.exp(-late / 8))), max(.93, TOP - .5 * G * w * w))
 
+    # An arm that points at the lens, or a sleeve whose hand is hidden, cannot be read from one picture: painted, a second arm came out of his ribs and later a third hand.
+    # So for each stretch of the orbit the near arm lies across the view and the far one behind his body. They move while out of view, or in the rush of the kick.
+    # side, film frames over which it goes there, film frames over which it goes back, upper arm, forearm
+    ARMS = (("r", (30, 36), (50, 64), A(-.27, .76, -.58), A(-.31, .85, -.42)), ("l", (28, 37), (50, 62), A(.50, -.30, -.81), A(.84, -.10, .30)),
+            ("l", (141, 155), None, A(-.56, .37, -.62), A(-.62, .55, -.42)), ("r", (143, 156), None, A(-.40, -.35, -.75), A(-.25, -.10, -.95)))
+
+    def rearm(R, w):
+        for s, go, back, upper, fore in ARMS:
+            u = sm((w - world(go[0])) / (world(go[1]) - world(go[0]))) * (1 - (sm((w - world(back[0])) / (world(back[1]) - world(back[0]))) if back else 0))
+            if u <= 0:
+                continue
+            for moved, part, child, to in ((("upperarm", "lowerarm", "hand", "thumb", "index", "middle", "ring", "pinky"), "upperarm_", "lowerarm_", upper),
+                                           (("lowerarm", "hand", "thumb", "index", "middle", "ring", "pinky"), "lowerarm_", "hand_", fore)):
+                v = R[part + s] @ (F.H[child + s] - F.H[part + s])
+                v, to = v / np.linalg.norm(v), to / np.linalg.norm(to)
+                axis = np.cross(v, to)
+                T = turn_about(axis / np.linalg.norm(axis), u * math.degrees(math.acos(np.clip(v @ to, -1, 1))))
+                for k in F.order:
+                    if k.endswith("_" + s) and k.split("_")[0] in moved:
+                        R[k] = T @ R[k]
+        return R
+
     def body(w):
-        R, at = raw(w), place(w)
+        R, at = rearm(raw(w), w), place(w)
         P = chain(R, at)
         R, P = look(F, (R, P), ball(w) if w < FREE + 1 else at + A(.2, -12, -.3), u=.85)
         return hands(F, (R, P), shape="fist", limit=20)      # closed fists: open hands came edge-on to the camera, so the painter guessed the fingers, wrongly
@@ -250,4 +272,9 @@ if WHO == "cook":                                        # the build sheet's che
     print("KICK gap sole to ball surface at contact", round(float(np.linalg.norm(ball(0) - sole(0)[0]) - BALL * (1 - squash(0))) * 100, 2), "cm")
     slide = [body(w)[1]["ball_l"] for w in np.arange(OFF - 4, OFF, .5)]
     print("KICK planted foot slides", round(float(np.ptp(np.array(slide)[:, :2], 0).max()) * 100, 1), "cm")
+    if (OUT / "camera.json").exists():                   # world.py writes it, so from the second round on
+        from scripts.skeleton import arms_hard_to_read
+        cam = json.loads((OUT / "camera.json").read_text())
+        for part, fs in arms_hard_to_read(F, poses[:GONE], *zip(*cam["at"][:GONE]), cam["lens"], (576, 1024)).items():
+            print("ARMS", part, "points at or away from the camera: look at film frames", fs)
 print("OK", WHO, round(time.time() - t0), "s", "finite", all(np.isfinite(np.asarray(v)).all() for v in out.values()))

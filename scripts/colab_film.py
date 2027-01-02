@@ -117,6 +117,17 @@ def official(links: Path) -> int:
     return 0
 
 
+def missing(jobs: list[dict]) -> list[str]:
+    """Files the jobs name that are not on the machine."""
+    want = set()
+    for j in jobs:
+        for x in [j.get("clay"), j.get("hero"), j.get("end"), *j.get("refs", []), *(j.get("over") or {}).get("image_refs", [])]:
+            if x:
+                want.add(x if str(x).startswith("/") else f"/content/fj/{x}")
+    out = run(f"import os\nprint('GONE', [x for x in {sorted(want)!r} if not os.path.exists(x)])")
+    return [x for x in sorted(want) if "GONE" in out and f"'{x}'" in out.split("GONE")[-1]]
+
+
 def sound(plan: Path) -> int:
     names = ["snd_" + k for k, v in json.loads(plan.read_text())["sounds"].items() if "prompt" in v]
     run("import os; os.makedirs('/content/snd', exist_ok=True)")
@@ -193,8 +204,10 @@ def main() -> int:
         return sound(o.plan)
     if o.do in ("send", "queue"):
         if o.do == "queue":
-            for f in o.files:
-                json.loads(f.read_text())
+            jobs = [j for f in o.files for j in json.loads(f.read_text())]
+            if gone := missing(jobs):
+                print("not queued; send these first:", *gone)
+                return 1
         lost = send(o.files)
         print("not sent: " + ", ".join(lost) if lost else f"sent {len(o.files)}")
         return 1 if lost else 0

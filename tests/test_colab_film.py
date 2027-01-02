@@ -88,6 +88,8 @@ def test_sounds_wait_for_every_film_job(tmp_path):
     assert M.waiting(tmp_path) == {"b"}
     (tmp_path / "log.txt").write_text("=== DONE a 60\n=== FAILED b\n")
     assert not M.waiting(tmp_path)
+    (tmp_path / "2.json").write_text('[{"name": "b"}]')                # queued again after it failed
+    assert M.waiting(tmp_path) == {"b"}
 
 
 def test_sound_names_only_what_is_made_new(fake, capsys):
@@ -95,3 +97,10 @@ def test_sound_names_only_what_is_made_new(fake, capsys):
     (fake / "s.json").write_text('{"sounds": {"hit": {"prompt": "x"}, "far": {"from": "hit", "speed": 0.5}}}')
     assert K.sound(fake / "s.json") == 0
     assert "snd_hit" in (o := capsys.readouterr().out) and "far" not in o
+
+
+def test_a_job_whose_picture_is_not_there_is_not_queued(fake):
+    (fake / "log").write_text("GONE ['/content/fj/end.png']")
+    assert K.missing([{"clay": "c.mp4", "hero": "a.png", "end": "end.png"}]) == ["/content/fj/end.png"]
+    (fake / "log").write_text("GONE []")
+    assert K.missing([{"clay": "c.mp4", "hero": "a.png", "end": "end.png"}]) == []

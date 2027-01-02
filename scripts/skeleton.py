@@ -52,9 +52,12 @@ def out_of_picture(F: Any, pose: Any, eye: Any, at: Any, lens: float, size: tupl
     return [k for k, c in zip(ENDS, cut) if c]
 
 
-def draw(F: Any, pose: Any, eye: Any, at: Any, lens: float, size: tuple[int, int], turn: Any = None) -> Image.Image:
+def draw(F: Any, pose: Any, eye: Any, at: Any, lens: float, size: tuple[int, int], turn: Any = None, hidden: tuple[str, ...] = ()) -> Image.Image:
+    """`hidden`: names from ENDS. A limb behind the body is left out from the elbow or knee on; drawn through the body, it gets painted in front as a third hand."""
     where = [None if p is None else project([p], eye, at, lens, size)[0] for p in points(F, pose, eye, turn)]
     where = [None if p is None or p[2] <= .02 else p[:2] for p in where]
+    for k in hidden:
+        where[ENDS[k]] = where[ENDS[k] - 1] = None
     im, thick = Image.new("RGB", size), max(3, round(max(size) / 160))
     d = ImageDraw.Draw(im)
     for (a, b), c in zip(LIMBS, COLOURS):
@@ -64,3 +67,21 @@ def draw(F: Any, pose: Any, eye: Any, at: Any, lens: float, size: tuple[int, int
         if p is not None:
             d.ellipse([p[0] - thick, p[1] - thick, p[0] + thick, p[1] + thick], fill=c)
     return im
+
+
+def arms_hard_to_read(F: Any, poses: Any, eyes: Any, ats: Any, lens: float, size: tuple[int, int], turn: Any = None, least: float = .5) -> dict[str, list[int]]:
+    """Frames (from 1) in which an arm in the picture points so much toward or away from the camera that less than `least` of its length shows.
+    Painted from such a view, the folded part comes out as an extra arm or hand. Turn the arm across the view, or put it wholly behind the body: this cannot tell
+    whether the body hides it, so look at the frames it names."""
+    bad: dict[str, list[int]] = {}
+    for n, (pose, eye, at) in enumerate(zip(poses, eyes, ats), 1):
+        P, eye = points(F, pose, eye, turn), np.asarray(eye, float)
+        for side, i in (("right", 2), ("left", 5)):
+            for part, a, b in (("upper arm", i, i + 1), ("forearm", i + 1, i + 2)):
+                p = project([P[a], P[b]], eye, at, lens, size)
+                if any(q[2] <= .02 or not (0 <= q[0] <= size[0] and 0 <= q[1] <= size[1]) for q in p):
+                    continue
+                v, look = P[b] - P[a], (P[a] + P[b]) / 2 - eye
+                if np.linalg.norm(np.cross(v, look)) / (np.linalg.norm(v) * np.linalg.norm(look)) < least:
+                    bad.setdefault(f"{side} {part}", []).append(n)
+    return bad

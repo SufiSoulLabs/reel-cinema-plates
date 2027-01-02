@@ -78,3 +78,15 @@ def test_the_view_says_which_hands_and_feet_it_cuts_off():
     assert {"right foot", "left foot"} <= set(close) and "head" not in close
     beside = out_of_picture(F, pose, (.9, -3, 1.0), (.9, 0, 1.0), 25, (384, 672))      # the camera slides to her left: her right side leaves first
     assert "right hand" in beside and "left hand" not in beside
+
+
+def test_an_arm_that_points_at_the_camera_is_named_and_a_hidden_hand_is_not_drawn():
+    from scripts.skeleton import arms_hard_to_read, draw
+    F, (R, P) = _figure()
+    at_us = R, P | {"hand_l": P["lowerarm_l"] + [0, -.25, 0]}
+    eye, at, rest = (0, -3, 1.2), (0, 0, 1.2), (25, (384, 672))
+    assert arms_hard_to_read(F, [(R, P), at_us], [eye] * 2, [at] * 2, *rest) == {"left forearm": [2]}
+    assert arms_hard_to_read(F, [at_us], [(3, 0, 1.2)], [at], *rest) == {}                     # from the side the same arm is plain to see
+    def painted(im):
+        return int((np.asarray(im).max(2) > 0).sum())
+    assert painted(draw(F, (R, P), eye, at, *rest, hidden=("right hand",))) < painted(draw(F, (R, P), eye, at, *rest))

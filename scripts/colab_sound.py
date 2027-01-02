@@ -8,6 +8,7 @@ import os
 import subprocess
 import sys
 import time
+from collections import Counter
 from pathlib import Path
 
 DROP, HERE, ENV = Path("/content/fj"), Path("/content/snd"), Path("/content/mossenv")
@@ -33,19 +34,19 @@ def install() -> None:
 
 
 def waiting(drop: Path) -> set[str]:
-    """Film jobs that were asked for and are not finished."""
-    asked, state = set(), {}
+    """Film jobs that were asked for and are not finished. Counted, because a job that failed is often queued again under the same name."""
+    asked, over = Counter(), Counter()
     for f in drop.glob("*.json"):
         try:
-            asked |= {t["name"] for t in json.loads(f.read_text())}
+            asked.update(t["name"] for t in json.loads(f.read_text()))
         except (ValueError, TypeError, KeyError):
             continue
     log = drop / "log.txt"
     for line in (log.read_text(errors="replace") if log.exists() else "").splitlines():
         w = line.split()
-        if len(w) > 2 and w[0] == "===" and w[1] in ("START", "DONE", "FAILED"):
-            state[w[2]] = w[1]
-    return {n for n in asked if state.get(n) not in ("DONE", "FAILED")}
+        if len(w) > 2 and w[0] == "===" and w[1] in ("DONE", "FAILED"):
+            over[w[2]] += 1
+    return {n for n in asked if over[n] < asked[n]}
 
 
 def make() -> None:
@@ -55,7 +56,7 @@ def make() -> None:
     import soundfile as sf
 
     import scripts.soundstage as S
-    cues = [{"key": k, **v} for k, v in json.loads((HERE / "sound.json").read_text())["sounds"].items() if "prompt" in v]
+    cues = [{"key": k, **v} for k, v in json.loads((HERE / "sound.json").read_text())["sounds"].items() if "prompt" in v and not (DROP / "out" / f"snd_{k}.wav").exists()]      # started again, it goes on where it stopped; delete a sound to remake it
     say = lambda *a: print("===", *a, file=open(DROP / "log.txt", "a"), flush=True)
     write, todo = sf.write, iter(cues)
 
