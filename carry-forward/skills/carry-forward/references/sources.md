@@ -65,7 +65,9 @@ As of December 2026. **Check here before searching.** Search again only for some
 | LTX Ingredients adapter (face sheet) | Gated, needs 32 GB, not documented to work with a 3D layout |
 | Qwen-Image-2.1 | Research licence: no commercial use. Newer than our painter, but not ours to use |
 | [MiniMax-H3-Image](https://huggingface.co/MiniMaxAI/MiniMax-H3-Image) | Reported top open model for editing, but 69 GB and its own community licence, unchecked |
-| FLUX.3 klein | Gated; commercial pictures only for users under $5M a year. Owner has not accepted the terms |
+| FLUX.3 klein | Gated; commercial pictures only for users under $5M a year. Owner has not accepted the terms. Worth a side-by-side with our painter if they do; early reports of bad anatomy were partly a wrong workflow |
+| MAGI-2 in WanGP (from 31 December 2026, said to fit 12 GB) | Commercial use needs an agreement with its makers |
+| Loxi-Edit 1.3B in WanGP (from 27 December 2026; swaps a performer for a reference person) | Not tried; licence unchecked. A fallback if a chosen lead drifts |
 | Boogu-Image Edit | Apache-2.0, but its makers say keeping a layout is "still not stable enough" |
 | MiniMax-H3 | Licence excludes the US, EU and UK |
 | Depth-warping a single picture for camera moves | Flattens the hero on real orbits |

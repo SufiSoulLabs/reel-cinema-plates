@@ -2,6 +2,20 @@
 
 Kung fu football with original people, place and story. A noodle cook leaps on a village pitch and strikes the ball. Time stops while it is pressed flat against the foot and the dust jumps off the whole pitch. It tears a furrow to the goal, where a tiny grandmother stops it dead with her broom and goes on sweeping. Awe first, then the laugh.
 
-State: the strike is painted (`stills/the_strike.jpg`). Follow the build sheet in [`fixing_the_faults.md`](../../references/fixing_the_faults.md): time the kick in grey, then the owner chooses the cook; then the run-up, the frozen strike with an orbit, the ball's flight and the stop.
+State: a rough moving 3D film of the whole shot exists (12.4 s, one unbroken camera), waiting for the owner's verdict on its timing. 24 different cooks are written for casting, none painted yet. The strike was painted earlier as a test (`stills/the_strike.jpg`, made by `stills/first_stills.py`). Follow the build sheet in [`fixing_the_faults.md`](../../references/fixing_the_faults.md).
 
-Run with `MOMENT=strike` or `MOMENT=stop`, `MOCAP` (the unpacked ACCAD `Male2_bvh.zip`; movement credit: Open Motion Project by ACCAD/The Ohio State University, CC BY 3.0), and `MPFB_DATA` as in [`examples/monsoon`](../monsoon). Wording is in [`look_briefs.json`](look_briefs.json).
+| File | What it does |
+| :--- | :--- |
+| `clock.py` | All the timing: when he leaves the ground, when he hits, how slowly time runs, where the camera is on its circle. Change the rhythm here |
+| `sim.py` | Moves the cook (`WHO=cook`) and the grandmother (`WHO=gran`), with apron and skirt. About 2 minutes each; run both at once |
+| `world.py` | The pitch, village, ball, dust, broom, light and camera. Loads what `sim.py` saved |
+| `casting.py` | Writes the 24 cooks to `cast_briefs.json` |
+
+```bash
+export IRON_DIR=/tmp/iron MPFB_DATA=... MOCAP=...     # MPFB_DATA as in ../monsoon; MOCAP is the unpacked ACCAD Male2_bvh.zip
+WHO=cook python sim.py & WHO=gran python sim.py & wait
+```
+
+Then render `world.py` the way [`examples/monsoon`](../monsoon) does. Movement credit: Open Motion Project by ACCAD/The Ohio State University, CC BY 3.0.
+
+**How it was built.** The run and leap are a real recording. In the air it blends into a real recorded flying side kick, timed so the foot lands at full speed. The flight follows gravity. Time slows at the instant of contact, not before.

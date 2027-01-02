@@ -8,7 +8,7 @@ import numpy as np
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-from scripts.mocap import Clip, look, mix
+from scripts.mocap import Clip, _between, look, mix
 
 SPINE = [("Hips", None, (0, 90, 0)), ("Spine", "Hips", (0, 10, 0)), ("Spine1", "Spine", (0, 20, 0)), ("Neck", "Spine1", (0, 20, 0)), ("Head", "Neck", (0, 10, 0))]
 LIMBS = [(s + n, s + p if p in ("Shoulder", "Arm", "ForeArm", "UpLeg", "Leg", "Foot") else p, tuple(np.array(o) * [k, 1, 1])) for s, k in (("Left", 1), ("Right", -1)) for n, p, o in (
@@ -72,6 +72,18 @@ def test_a_front_kick_goes_forward_and_in_between_times_are_smooth(tmp_path):
     assert end["pelvis"][1] == pytest.approx(-.1)                # 20 recorded cm forward is 10 of ours
     turned = clip.pose(F, .5, heading=90, place=(2, 0))[1]
     assert turned["foot_r"][0] - turned["thigh_r"][0] > .4 and turned["pelvis"][0] == pytest.approx(2.1)
+
+
+@pytest.mark.parametrize("short", [0, 1e-13, 1e-9, 1e-6, 1e-4, 2e-3])
+def test_halfway_between_opposite_turns_is_still_a_turn(short):
+    for axis in np.vstack([np.eye(3), [[.6, .48, .64]]]):
+        k = np.array([[0, -axis[2], axis[1]], [axis[2], 0, -axis[0]], [-axis[1], axis[0], 0]])
+        turn = lambda a: np.eye(3) + np.sin(a) * k + (1 - np.cos(a)) * k @ k
+        full = np.pi - short
+        for u in (.25, .5, 1):
+            got = _between(np.eye(3), turn(full), u)
+            assert np.allclose(got @ got.T, np.eye(3), atol=1e-6)
+            assert min(np.abs(got - turn(full * u)).max(), np.abs(got - turn(-full * u)).max()) < 2e-3
 
 
 def test_broken_files_are_refused(tmp_path):

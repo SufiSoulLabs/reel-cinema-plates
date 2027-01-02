@@ -81,4 +81,8 @@ def skin(p,idx):
         if m.any(): out[m]+=w[m,None]*((v[m]-H[b])@R[b].T+P[b])
     return out,R,P
 def pc2(path,A):
-    A=np.asarray(A,'<f4'); open(path,'wb').write(struct.pack('<12siiffi',b'POINTCACHE2\0',1,A.shape[1],0.,1.,A.shape[0])+A.tobytes())
+    A=np.asarray(A,'<f4')
+    reach=np.abs(A-np.median(A,1,keepdims=True)).max((1,2)); usual=float(np.nanmedian(reach))
+    bad=np.flatnonzero(~(reach<=4*max(usual,1e-3)))      # a broken pose or cloth blows up for a few frames and fills the sky; catch it before hours of drawing
+    if len(bad): raise ValueError(f"{path}: the shape blows up in {len(bad)} frame(s), first at frame {bad[0]+1}")
+    open(path,'wb').write(struct.pack('<12siiffi',b'POINTCACHE2\0',1,A.shape[1],0.,1.,A.shape[0])+A.tobytes())

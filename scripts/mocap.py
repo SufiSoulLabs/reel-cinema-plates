@@ -57,7 +57,14 @@ def _between(a: np.ndarray, b: np.ndarray, u: float) -> np.ndarray:
     ang = math.acos(max(-1.0, min(1.0, (np.trace(d) - 1) / 2)))
     if ang < 1e-6 or u <= 0:
         return a
-    w = np.array([d[2, 1] - d[1, 2], d[0, 2] - d[2, 0], d[1, 0] - d[0, 1]]) / (2 * math.sin(ang) + 1e-12)
+    if u >= 1:
+        return b
+    w = np.array([d[2, 1] - d[1, 2], d[0, 2] - d[2, 0], d[1, 0] - d[0, 1]])
+    if ang > math.pi - 1e-3:                             # exactly opposite: that difference is all rounding error, and it once blew an arm up to fill the sky
+        s = (d + d.T) / 2 + np.eye(3)
+        axis = s[:, int(np.argmax(np.diag(s)))]
+        w = axis if axis @ w >= 0 else -axis
+    w = w / np.linalg.norm(w)
     k = np.array([[0, -w[2], w[1]], [w[2], 0, -w[0]], [-w[1], w[0], 0]])
     return a @ (np.eye(3) + math.sin(ang * u) * k + (1 - math.cos(ang * u)) * k @ k)
 

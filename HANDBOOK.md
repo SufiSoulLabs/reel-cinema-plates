@@ -284,7 +284,7 @@ Full list with licences, plus everything tried and **rejected**: [`carry-forward
 
 Anything useful to a different project also goes in [`carry-forward`](carry-forward), a small plugin holding settled lessons, tool verdicts and a starter for new repos. Update it whenever a general lesson is won, raise its version, and save it to the owner's account again. The owner should never pay for the same lesson twice.
 
-## 11. Where the work stands (28 December 2026)
+## 11. Where the work stands (2 January 2027)
 
 **Why this section exists:** so anyone, person or agent, can carry on without the chat. Update it at the end of every working session; delete what is finished.
 
@@ -293,14 +293,14 @@ The owner chose four films, in this order. Each folder's README holds its story 
 | Film | The scene it honours | State | Next |
 | :--- | :--- | :--- | :--- |
 | **1. *Monsoon*** ([folder](examples/monsoon)), 14.6 s | Neo stopping the bullets | Filmed whole. Owner: "a pretty good job, not a ten": she is not aesthetic, her face loses clarity, small timing errors | Film it again with a chosen lead only after these fixes work on *Iron Kick* |
-| **2. *Iron Kick*** ([folder](examples/iron_kick)) | *Shaolin Soccer*: impossible kung fu, awe, then a laugh | Both key pictures work | Animate the leap, the frozen strike with a circling camera, and the broom. Cast him first. Rebuild him on a recorded kick (`Move("kick")`) and check with `body_check.py`; his hands were wrong |
+| **2. *Iron Kick*** ([folder](examples/iron_kick)) | *Shaolin Soccer*: impossible kung fu, awe, then a laugh | Rough moving 3D film of the whole shot, on a real recorded run and kick | Owner judges its timing, then chooses the cook, then the big-face test on Colab |
 | **3. *First Flight*** ([folder](examples/first_flight)) | Superman's first flight. No cape, no emblem | Both key pictures work: real water, flight reads as flight | Close pass on the face, then animate |
 | **4. *One Mile*** ([folder](examples/one_mile)) | The long bullet in *Wanted*: a mile through many things, slow motion, a 360 | Planned | Agree the ending with the owner, then build |
 
 **Carry on from here, in this order:**
 
 1. ***Monsoon* is finished for now,** with sound (`sound.json`, `mix.py`). The mix was balanced by its loudness, not by ear, so ask the owner how it sounds. The owner said to move on.
-2. ***Iron Kick*, casting first:** write 24 different cooks (three are in `cast_briefs.json`), paint them, and let the owner choose, four at a time. **The owner asked to leave this film for next week.** Then the rebuilt kick, checks, a rough moving film for the owner, pictures, film, slowed kick, sound.
+2. ***Iron Kick* is under way.** The rough moving film is made: get the owner's word on its timing before painting anything. Then paint the 24 cooks in `cast_briefs.json` and let the owner choose, four at a time. Then pictures, film, slowed kick, sound.
 3. **That film is the second test** for what so far worked only on *Monsoon*: the picture recipe, the slowed moment, one take with pins. And the first test for casting, `face_light`, `face_reads` and `arrives=`. If they hold, call them proven here.
 4. **Test the main bottleneck early in that film:** the face is drawn too small. Read [`hero_shot_bottleneck.md`](references/hero_shot_bottleneck.md) for targets and light, then follow the **build sheet for this film** in [`fixing_the_faults.md`](references/fixing_the_faults.md): kick timing frame by frame, casting, the face window, four cheap drafts, repairs, licence traps and one test order. Untested so far; move what works into the rules above.
 5. **Craft to apply:** [`references/hero_shot_craft.md`](references/hero_shot_craft.md). First the speed curve: real speed, then the drop.

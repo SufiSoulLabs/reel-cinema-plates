@@ -112,9 +112,10 @@ def _hair(F: Any, pose: tuple[dict, dict]) -> tuple[np.ndarray, list[list[int]]]
     return w + .008 * out / np.linalg.norm(out, axis=1, keepdims=True), [[at[i] for i in f] for f in faces]
 
 
-def person(F: Any, pose: Any, skirt: float = 0.0, bun: bool = False, build: float = 1.0, barefoot: bool = True, look: Any = None, under: bool = False) -> dict[str, tuple[np.ndarray, list[list[int]]]]:
+def person(F: Any, pose: Any, skirt: float = 0.0, bun: bool | str = False, build: float = 1.0, barefoot: bool = True, look: Any = None, under: bool = False) -> dict[str, tuple[np.ndarray, list[list[int]]]]:
     """`skirt` is the hem height in metres (0 for none), let fall as real cloth: about a second a picture. In a film give 0 here and step your own
     `scripts.skirt.Skirt` with `under=True`, so it swings. `build` widens the skirt (the body's own build comes from `posed_figure`).
+    `bun` is a knot on the crown, or "low" for one at the back of the head.
     `look` is the point the eyes rest on, in the same space as the pose; without it they look straight ahead."""
     pose = pose if isinstance(pose, tuple) else F.pose(pose)
     R, P = pose
@@ -122,7 +123,9 @@ def person(F: Any, pose: Any, skirt: float = 0.0, bun: bool = False, build: floa
     top = max(F.V[i][2] for f in F.keep["body"] for i in f)
     hair = [_hair(F, pose)]
     if bun:
-        hair.append(capsule(skull(0, .045, top + .022), skull(0, .047, top + .03), .036, .036))
+        back = max(F.V[i][1] for f in F.keep["body"] if F.order[F.Wm[list(f)].sum(0).argmax()] == "head" for i in f)      # read from this head: a typed place floated over an old woman's
+        y, z = (back + .012, top - .085) if bun == "low" else (back, top + .026)
+        hair.append(capsule(skull(0, y - .001, z - .004), skull(0, y + .001, z + .004), .036, .036))
     shirt = _real(F, pose, (*SHIRT, "pelvis") if skirt or under else SHIRT)
     legs = tuple(n for n in LEGS if not ((skirt or under) and n == "pelvis"))
     out = {"Skin": _real(F, pose, (*SKIN, *FOOT) if barefoot else SKIN), "Hair": _join(hair), "Shirt": (_loose(*shirt), shirt[1]),
