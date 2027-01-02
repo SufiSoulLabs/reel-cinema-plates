@@ -345,7 +345,7 @@ fronts = [(f, px(faces_[f - 1], .235, f)) for f in range(1, LET_GO) if (Vector(e
 seen = [px(BALL[f - 1], .23, f, 1) for f in range(1, n + 1)]
 for w in cause_first(seen, 20, height=1, big=.02, arrives=HIT) + face_reads([p for _, p in fronts]):
     print("STAGING LOOK", w, flush=True)
-run = [seen[f - 1] for f in range(LET_GO, END)]
+run = [1024 * seen[f - 1] for f in range(LET_GO, END)]
 print("BALL on its run: smallest", round(min(run)), "px of 1024 high", "" if min(run) >= 48 else "STAGING LOOK: too small, the film AI will drop it", flush=True)
 big = [(f, p) for f, p in fronts if p >= 200]
 print("FACE widest", round(max(p for _, p in fronts) * .64), "px wide; 128 px or more in", sum(p * .64 >= 128 for _, p in fronts), "of", len(fronts), "frames that show it", flush=True)
