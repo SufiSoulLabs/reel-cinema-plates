@@ -16,6 +16,7 @@ Blender directs the camera and physics in grey clay → look frames set the styl
 | [`references/film_lessons.md`](references/film_lessons.md) | What the owner's words mean; staging, fights, great moments, sound. |
 | [`references/anatomy`](references/anatomy/README.md), [`references/motion`](references/motion/README.md) | True bodies and poses, measured; 45 recorded moves and hand shapes ready to use. |
 | [`references/hero_shot_bottleneck.md`](references/hero_shot_bottleneck.md) | What limits our quality most. |
+| [`references/what_we_miss.md`](references/what_we_miss.md) | What we skip compared with other makers, ranked. The newest advice. |
 | [`references/fixing_the_faults.md`](references/fixing_the_faults.md) | How others fix those faults, and the build sheet for *Iron Kick*. Read before the next film. |
 | [`references/what_ai_gets_wrong.md`](references/what_ai_gets_wrong.md) | Why small, fast and hidden things break, what we tested, and what to try next. |
 | `references/taste_anchors/`, `references/floor_*.jpg` | The 20 approved looks and the two films to match or beat. |

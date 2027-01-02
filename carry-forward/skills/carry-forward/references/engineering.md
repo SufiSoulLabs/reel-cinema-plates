@@ -16,7 +16,7 @@ As of December 2026.
 - Run tests on every push from day one. The first run caught a real fault that passed on the author's machine.
 - Test against the newest version of outside tools as well as the installed one.
 - A session may reach only its own repository. Attach others for reading before trying to download them.
-- Gated Hugging Face models need the owner to accept terms. Look for an ungated host before asking.
+- Gated Hugging Face models need the owner to accept terms. Never go round that with an unofficial copy. Check what a program downloads by itself too: read the addresses in its settings files, and look at the official page again before each film, because open models get gated later.
 
 ## FFmpeg
 - Newest versions removed `-vsync`; use the `fps` filter and leave the option out.
