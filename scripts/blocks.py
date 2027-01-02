@@ -69,6 +69,39 @@ def _loose(v: np.ndarray, faces: list[list[int]], rounds: int = 150) -> np.ndarr
     return v
 
 
+def _ease(F: Any, pose: tuple[dict, dict], part: tuple[np.ndarray, list[list[int]]], rest: np.ndarray, room: float, hang: Any, tuck: float = .9) -> tuple[np.ndarray, list[list[int]]]:
+    """Cut a garment wider than the body: snug at waist and shoulder, `room` metres of air at hem and cuff, sagging toward `hang` (down, or where the air pushes it)."""
+    v, faces = _loose(part[0], part[1], 60), part[1]
+    n = np.zeros_like(v)
+    for f in faces:
+        q = v[f]
+        k = np.cross(q[2] - q[0], q[-1] - q[1])
+        n[f] += k
+    n /= np.linalg.norm(n, axis=1, keepdims=True) + 1e-12
+    wide, low, high = np.abs(rest[:, 0]), rest[:, 2].min(), rest[:, 2].max()
+    down = np.clip((high - rest[:, 2]) / (high - low), 0, 1)
+    sleeve = np.clip((wide - F.H["upperarm_l"][0]) / (wide.max() - F.H["upperarm_l"][0] + 1e-9), 0, 1) if wide.max() > F.H["upperarm_l"][0] * 1.3 else np.zeros(len(v))
+    body_ = .10 + tuck * down * np.clip(1 - 4 * sleeve, 0, 1)
+    give = room * np.maximum(body_, .10 + .90 * sleeve)
+    h = np.asarray(hang, float)
+    under = np.clip(n @ (h / (np.linalg.norm(h) + 1e-9)), 0, 1)
+    return v + n * (give * (.55 + .9 * under))[:, None], faces
+
+
+def band(F: Any, pose: Any, low: float, high: float, room: float = .012) -> tuple[np.ndarray, list[list[int]]]:
+    """A belt, sash or waistband: the real body between two heights (metres, on the standing figure), lifted off the skin."""
+    own = [b.split("_")[0] in ("pelvis", "spine", "thigh") for b in F.order]
+    faces = [f for f in F.keep["body"] if low < F.V[list(f)][:, 2].mean() < high and own[F.Wm[list(f)].sum(0).argmax()]]
+    idx = np.array(sorted({i for f in faces for i in f}))
+    at = {x: j for j, x in enumerate(idx)}
+    v = F.skin(pose, idx)[0]
+    mid = pose[1]["spine_01"]
+    up = pose[0]["spine_01"][:, 2]
+    out = v - mid
+    out = out - (out @ up)[:, None] * up
+    return v + room * out / (np.linalg.norm(out, axis=1, keepdims=True) + 1e-9), [[at[i] for i in f] for f in faces]
+
+
 def _eyes(F: Any, pose: tuple[dict, dict], look: Any, limit: float = 28.0) -> dict[str, tuple[np.ndarray, list[list[int]]]]:
     """White eyeballs and a dark iris turned toward `look`. Blank balls left the painter to guess the gaze, and it guessed badly."""
     R, P = pose
@@ -112,10 +145,11 @@ def _hair(F: Any, pose: tuple[dict, dict]) -> tuple[np.ndarray, list[list[int]]]
     return w + .008 * out / np.linalg.norm(out, axis=1, keepdims=True), [[at[i] for i in f] for f in faces]
 
 
-def person(F: Any, pose: Any, skirt: float = 0.0, bun: bool | str = False, build: float = 1.0, barefoot: bool = True, look: Any = None, under: bool = False) -> dict[str, tuple[np.ndarray, list[list[int]]]]:
+def person(F: Any, pose: Any, skirt: float = 0.0, bun: bool | str = False, build: float = 1.0, barefoot: bool = True, look: Any = None, under: bool = False, loose: float = 0.0, hang: Any = (0, 0, -1)) -> dict[str, tuple[np.ndarray, list[list[int]]]]:
     """`skirt` is the hem height in metres (0 for none), let fall as real cloth: about a second a picture. In a film give 0 here and step your own
     `scripts.skirt.Skirt` with `under=True`, so it swings. `build` widens the skirt (the body's own build comes from `posed_figure`).
     `bun` is a knot on the crown, or "low" for one at the back of the head.
+    `loose` is how many metres wider than the body shirt and trousers are at cuff and hem (.03 a work shirt, .05 wide trousers); `hang` is where they sag to.
     `look` is the point the eyes rest on, in the same space as the pose; without it they look straight ahead."""
     pose = pose if isinstance(pose, tuple) else F.pose(pose)
     R, P = pose
@@ -130,6 +164,10 @@ def person(F: Any, pose: Any, skirt: float = 0.0, bun: bool | str = False, build
     legs = tuple(n for n in LEGS if not ((skirt or under) and n == "pelvis"))
     out = {"Skin": _real(F, pose, (*SKIN, *FOOT) if barefoot else SKIN), "Hair": _join(hair), "Shirt": (_loose(*shirt), shirt[1]),
            "Trousers": _real(F, pose, legs if barefoot else (*legs, *FOOT)), **_eyes(F, pose, look)}
+    if loose:
+        for k, names in (("Shirt", (*SHIRT, "pelvis") if skirt or under else SHIRT), ("Trousers", legs if barefoot else (*legs, *FOOT))):
+            still = _real(F, ({b: np.eye(3) for b in F.order}, F.H), names)[0]
+            out[k] = _ease(F, pose, out[k], still, loose, hang, .25 if k == "Shirt" and not (skirt or under) else .9)
     if skirt:
         cloth = Skirt(F, skirt, flare=.14 * build)
         out["Tunic"] = cloth.settle(pose), cloth.faces()

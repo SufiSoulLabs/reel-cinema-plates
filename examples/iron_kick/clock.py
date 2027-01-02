@@ -63,7 +63,7 @@ def squash(w):
 
 
 # the camera: degrees round him (0 is the side his chest faces, 270 is straight in front of his face, 90 behind him), from film frame to film frame
-ORBIT = [(1, 122, 1.4), (HIT, 188, 1.9), (HIT + 50, 288, 1.5), (HIT + 98, 330, 1.0), (LET_GO - 4, 426, 1.3), (LET_GO + 8, 432, 0)]
+ORBIT = [(1, 122, 1.4), (HIT, 188, 1.9), (HIT + 50, 288, 1.5), (HIT + 98, 330, 1.0), (LET_GO - 4, 434, 1.0), (LET_GO + 8, 440, 0)]
 
 
 def orbit(f):

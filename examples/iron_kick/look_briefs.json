@@ -1,18 +1,75 @@
 [
  {
-  "name": "kick",
+  "name": "f84",
+  "mask": "film/mask_0084.png",
+  "seed": 7,
   "refs": [
-   "kick_clay.png"
+   "sk84.png",
+   "k84.png"
   ],
-  "prompt": "Turn this rough 3D blocking into a real film still, shot on location. Keep the camera, framing, light and colours of image 1, and the exact place, pose, direction and size of everything in it. Just after sunrise: a low golden sun from the right lights the drifting dust and rims his body, everything it misses is cool and soft, blue-green mountains fade into haze. A wiry noodle cook of about thirty-five is high in the air in a flying kick, one leg thrust straight out, the other bent beneath him with the bare foot hanging, at the exact instant of the strike. An old round soccer ball of worn black and white panels, grey-brown with dirt, is pressed against the sole of his bare foot, his toes above it and his heel below. He has a long, weathered, good-humoured face, a broken nose and short uneven black hair wet with sweat, calm and utterly focused, lips closed, eyes on the ball. Both hands are open and relaxed, real human hands: a thumb and four separate fingers each. Natural anatomy, lean muscle. He wears a washed-out indigo work shirt with rolled sleeves pulled by the movement, loose grey cotton trousers flapping in the air, and a long flour-dusted white apron streaming out behind. Below him a beaten-earth pitch in a poor mountain village with low timber houses under worn grey roof tiles; pale dust and lumps of dry earth have jumped off the ground across the whole pitch and are caught in mid-air. Skin with pores, worn damp cloth, natural colours, fine film grain.",
-  "seed": 7
+  "prompt": "refcontrol. Apply pose from image 1 with reference from image 2: turn the rough 3D blocking into a real film still. Keep the camera, framing, light, colours and the exact place, pose, outline and size of everything in image 2. Just after sunrise, on location, anamorphic lens: one low golden sun from the side rims hair, shoulders and cloth; everything it misses is cool and soft. Pale gold sky, thin high cloud. Seen from low down, a man hangs high in the air in a flying kick, open air between him and the ground far below. His right leg is thrust toward us, and an old round leather football with black and white panels, scuffed and dusty, large in front at the left, covers the foot that strikes it from behind. His other leg is folded beneath him, its bare foot hanging. Both arms are spread wide like wings, one to each side, each ending in an open relaxed hand with a thumb and four fingers; only his foot touches the ball. His face is calm, his eyes on the ball, lips closed. He is a real man of about thirty with a lean, sculptural face, high cheekbones, straight dark brows like two brush strokes, calm dark brown eyes, clean-shaven, sun-browned skin with pores and a light sheen of sweat, short black hair cropped close at the sides. He wears a loose washed-indigo cotton work shirt with a small flat collar, buttoned down the front, its short sleeves wide, wide cream cotton trousers to the ankle, a broad rust-red cotton sash wrapped round his waist with two long tails flying behind him, bare feet. Crumbs of dry earth and fine golden dust have jumped off the whole pitch and hang in the air. Behind him a wide beaten-earth pitch in a poor mountain village, old low timber houses with worn grey tiled roofs, green hills and blue mountains fading into haze. Rich shadows, earth brown and indigo, rust red the one strong colour, real worn cloth with soft folds, fine film grain."
  },
  {
-  "name": "gran",
+  "name": "f222",
+  "mask": "film/mask_0222.png",
+  "seed": 7,
   "refs": [
-   "gran_clay.png"
+   "k222.png"
   ],
-  "prompt": "Repaint image 1, a plain 3D layout, as a finished film frame. Keep its camera, framing, and the position, pose, size and separation of everything in it. Everything in the finished frame is already in image 1, and separate things stay separate. a tiny grandmother of about eighty with a deeply lined brown face, thin grey hair pinned back, a patched plum cotton jacket, a long faded grey skirt over dark trousers, barefoot is sweeping the goalmouth with a worn twig broom, bent over her work, mild and unbothered, her eyes on the ground. an old round soccer ball with worn black and white stitched panels, the white gone grey-brown with dirt has just been stopped dead by the bristles of her broom, its near side smoking faintly, dust still settling. A long raw furrow of torn earth, with soil heaped along both edges, runs from the foreground straight to the ball. Behind her is a simple goal made of two crooked wooden poles and a wooden bar; the goal is an open frame. A beaten-earth pitch in a poor mountain village, just after sunrise: low timber houses with worn grey roof tiles, blue-green mountains fading into haze. The low sun comes from the right and lights the drifting dust gold; everything it misses is cool and soft. Finish it like an unretouched frame from a feature film shot on location with one camera. One main light with a clear direction and source; everything it misses falls away into soft, coloured shadow. A restrained palette of two or three related colours, natural saturation, with the strongest colour kept for one small area. Air between near and far. Surfaces show use: wear, damp, dust, uneven edges. Skin keeps its pores, fine hairs and small asymmetries. Focus falls off as it does through a real lens, highlights roll off gently, fine film grain.",
-  "seed": 7
+  "prompt": "Turn the rough 3d blocking into a real film still. keep the camera, framing, light, colours and the exact place, pose, outline and size of everything in image 1. Just after sunrise, on location, anamorphic lens: one low golden sun from the side rims hair, shoulders and cloth; everything it misses is cool and soft. Pale gold sky, thin high cloud. A tiny, sturdy grandmother of about eighty with a deeply lined brown face and soft white hair gathered at the back of her head. She wears a plum-coloured cotton blouse with sleeves to the elbow, a long faded grey cotton skirt, dark leggings and bare feet. She stands in the goal of a village pitch, both hands closed round the long straight wooden handle of her twig broom, one above the other, bent a little over her work, mild and unbothered, her eyes on the ground. The bristles of the broom have just stopped an old round leather football with black and white panels, scuffed and dusty, which rests against them on the ground. A low ridge of freshly ploughed dry earth runs from the front of the picture to the ball. Crumbs of dry earth and fine golden dust fly in the air. Above her is the plain wooden pole of the goal, with its post at the right. Behind her a wide beaten-earth pitch in a poor mountain village, old low timber houses with worn grey tiled roofs, green hills and blue mountains fading into haze. Rich shadows, earth brown and indigo, rust red the one strong colour, real worn cloth with soft folds, fine film grain."
+ },
+ {
+  "name": "f1",
+  "mask": "film/mask_0001.png",
+  "seed": 7,
+  "refs": [
+   "sk1.png",
+   "k1.png",
+   "man.png"
+  ],
+  "prompt": "refcontrol. Apply pose from image 1 with reference from image 2: turn the rough 3D blocking into a real film still. Keep the camera, framing, light, colours and the exact place, pose, outline and size of everything in image 2. Image 3 shows only the man and his clothes on plain grey: take his face and clothes from it and nothing else. Just after sunrise, on location, anamorphic lens: one low golden sun from the side rims hair, shoulders and cloth; everything it misses is cool and soft. Pale gold sky, thin high cloud. Seen from behind and to the side, a man runs across the empty pitch toward an old round leather football with black and white panels, scuffed and dusty, which drops toward him out of the sky, small and far off at the right. He is in the middle of a stride, head lifted, watching it. He wears a loose washed-indigo cotton work shirt with a small flat collar, buttoned down the front, its short sleeves wide, wide cream cotton trousers to the ankle, a broad rust-red cotton sash wrapped round his waist with two long tails flying behind him, bare feet. The pitch is smooth and still, with his long soft shadow on it. Before him a wide beaten-earth pitch in a poor mountain village, old low timber houses with worn grey tiled roofs, green hills and blue mountains fading into haze. Rich shadows, earth brown and indigo, rust red the one strong colour, real worn cloth with soft folds, fine film grain."
+ },
+ {
+  "name": "f37",
+  "mask": "film/mask_0037.png",
+  "seed": 7,
+  "refs": [
+   "sk37.png",
+   "k37.png",
+   "man.png"
+  ],
+  "prompt": "refcontrol. Apply pose from image 1 with reference from image 2: turn the rough 3D blocking into a real film still. Keep the camera, framing, light, colours and the exact place, pose, outline and size of everything in image 2. Image 3 shows only the man and his clothes on plain grey: take his face and clothes from it and nothing else. Just after sunrise, on location, anamorphic lens: one low golden sun from the side rims hair, shoulders and cloth; everything it misses is cool and soft. Pale gold sky, thin high cloud. The instant of the strike, seen from the side: a man high in the air, his right leg stretched out straight and level to the right, the sole of his bare foot pressed flat into an old round leather football with black and white panels, scuffed and dusty, which is dented by the blow. His other leg is folded beneath him, its bare foot hanging. He is a real man of about thirty with a lean, sculptural face, high cheekbones, straight dark brows like two brush strokes, calm dark brown eyes, clean-shaven, sun-browned skin with pores and a light sheen of sweat, short black hair cropped close at the sides. He wears a loose washed-indigo cotton work shirt with a small flat collar, buttoned down the front, its short sleeves wide, wide cream cotton trousers to the ankle, a broad rust-red cotton sash wrapped round his waist with two long tails flying behind him, bare feet. Crumbs of dry earth and fine golden dust have jumped off the whole pitch and hang in the air. Far below and behind him a wide beaten-earth pitch in a poor mountain village, old low timber houses with worn grey tiled roofs, green hills and blue mountains fading into haze. Rich shadows, earth brown and indigo, rust red the one strong colour, real worn cloth with soft folds, fine film grain."
+ },
+ {
+  "name": "f112",
+  "mask": "film/mask_0112.png",
+  "seed": 7,
+  "refs": [
+   "sk112.png",
+   "k112.png",
+   "man.png"
+  ],
+  "prompt": "refcontrol. Apply pose from image 1 with reference from image 2: turn the rough 3D blocking into a real film still. Keep the camera, framing, light, colours and the exact place, pose, outline and size of everything in image 2. Image 3 shows only the man and his clothes on plain grey: take his face and clothes from it and nothing else. Just after sunrise, on location, anamorphic lens: one low golden sun from the side rims hair, shoulders and cloth; everything it misses is cool and soft. Pale gold sky, thin high cloud. A close portrait in the middle of the leap: his head and shoulders against open sky, his shoulders wide, his eyes turned to the left, lips closed, utterly calm. Sharp focus on the eyes, each iris clear, with a small point of sunlight in it. He is a real man of about thirty with a lean, sculptural face, high cheekbones, straight dark brows like two brush strokes, calm dark brown eyes, clean-shaven, sun-browned skin with pores and a light sheen of sweat, short black hair cropped close at the sides. He wears a loose washed-indigo cotton work shirt with a small flat collar, buttoned down the front, its short sleeves wide, wide cream cotton trousers to the ankle, a broad rust-red cotton sash wrapped round his waist with two long tails flying behind him, bare feet. A few specks of golden dust drift in the air. Far behind him and soft, a wide beaten-earth pitch in a poor mountain village, old low timber houses with worn grey tiled roofs, green hills and blue mountains fading into haze. Rich shadows, earth brown and indigo, rust red the one strong colour, real worn cloth with soft folds, fine film grain."
+ },
+ {
+  "name": "f168",
+  "mask": "film/mask_0168.png",
+  "seed": 7,
+  "refs": [
+   "sk168.png",
+   "k168.png",
+   "man.png"
+  ],
+  "prompt": "refcontrol. Apply pose from image 1 with reference from image 2: turn the rough 3D blocking into a real film still. Keep the camera, framing, light, colours and the exact place, pose, outline and size of everything in image 2. Image 3 shows only the man and his clothes on plain grey: take his face and clothes from it and nothing else. Just after sunrise, on location, anamorphic lens: one low golden sun from the side rims hair, shoulders and cloth; everything it misses is cool and soft. Pale gold sky, thin high cloud. Seen from behind and above his shoulder, a man hangs in the air in a flying kick, his back to us, his right leg stretched away from us, the sole of his foot on an old round leather football with black and white panels, scuffed and dusty. Below him is the bare ground of the pitch. He wears a loose washed-indigo cotton work shirt with a small flat collar, buttoned down the front, its short sleeves wide, wide cream cotton trousers to the ankle, a broad rust-red cotton sash wrapped round his waist with two long tails flying behind him, bare feet. Crumbs of dry earth and fine golden dust have jumped off the whole pitch and hang in the air. Beyond him a wide beaten-earth pitch in a poor mountain village, old low timber houses with worn grey tiled roofs, green hills and blue mountains fading into haze. Rich shadows, earth brown and indigo, rust red the one strong colour, real worn cloth with soft folds, fine film grain."
+ },
+ {
+  "name": "f297",
+  "mask": "film/mask_0297.png",
+  "seed": 7,
+  "refs": [
+   "k297.png",
+   "gran.png"
+  ],
+  "prompt": "Turn the rough 3d blocking into a real film still. keep the camera, framing, light, colours and the exact place, pose, outline and size of everything in image 1. Image 2 shows only the grandmother and her broom on plain grey: take her face, clothes and broom from it and nothing else. Just after sunrise, on location, anamorphic lens: one low golden sun from the side rims hair, shoulders and cloth; everything it misses is cool and soft. Pale gold sky, thin high cloud. A tiny, sturdy grandmother of about eighty with a deeply lined brown face and soft white hair gathered at the back of her head. She wears a plum-coloured cotton blouse with sleeves to the elbow, a long faded grey cotton skirt, dark leggings and bare feet. She stands in the goal of a village pitch, both hands closed round the long straight wooden handle of her twig broom, one above the other, and looks at the ground before her, mild and unbothered. An old round leather football with black and white panels, scuffed and dusty lies at rest beside the bristles at the end of a low ridge of freshly ploughed dry earth. The dust has settled; the air is clear and still. Above her is the plain wooden pole of the goal. Behind her a wide beaten-earth pitch in a poor mountain village, old low timber houses with worn grey tiled roofs, green hills and blue mountains fading into haze. Rich shadows, earth brown and indigo, rust red the one strong colour, real worn cloth with soft folds, fine film grain."
  }
 ]

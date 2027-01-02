@@ -5,7 +5,9 @@ His flight follows gravity. The grandmother is posed by hand, as nobody has reco
 """
 import json
 import math
+import multiprocessing
 import os
+import pickle
 import sys
 import time
 from pathlib import Path
@@ -33,12 +35,38 @@ if WHO == "cook":
     RUN, KICK = Clip(Path(os.environ["MOCAP"]) / "Male2_C19_RunToJumpToWalk.bvh"), Move("kick")
     HEAD_RUN, TOE_OFF = -36.7, .47                       # the run turned to go down the pitch (-y); seconds into it when the foot leaves
 
+    def turn_about(axis, deg):
+        k, a = np.array([[0, -axis[2], axis[1]], [axis[2], 0, -axis[0]], [-axis[1], axis[0], 0]]), math.radians(deg)
+        return np.eye(3) + math.sin(a) * k + (1 - math.cos(a)) * k @ k
+
+    def chain(R, at):
+        P = {"pelvis": at}
+        for b in F.order:
+            if b != "pelvis":
+                q = F.PAR[b] if F.PAR[b] in P else "pelvis"
+                P[b] = P[q] + R[q] @ (F.H[b] - F.H[q])
+        return P
+
+    LIFT, SWING = -20, -80                                  # degrees: front arm up, and round to the side
+
     def raw(w):
         """Turns of every bone: the run until he is up, then the kick, joined while both legs are folded."""
         a, _ = RUN.pose(F, TOE_OFF + (w - OFF) / 24, heading=HEAD_RUN)
         b, _ = KICK.pose(F, (3 + (w if w < 0 else .85 * w)) / 24)
         u = sm((w - (OFF + .5)) / 6.2)
-        return {k: _between(a[k], b[k], u) for k in F.order}
+        R = {k: _between(a[k], b[k], u) for k in F.order}
+        arm = R["upperarm_r"] @ (F.H["lowerarm_r"] - F.H["upperarm_r"])
+        side_ = np.cross(arm, A(0, 0, 1))                 # open the front arm like a wing: as recorded, it crossed his face from the side and seemed to hold the ball from the front
+        lift = turn_about(A(0, 0, 1), SWING * u) @ turn_about(side_ / np.linalg.norm(side_), LIFT * u)
+        for b in F.order:
+            if b.endswith("_r") and b.split("_")[0] in ("upperarm", "lowerarm", "hand", "thumb", "index", "middle", "ring", "pinky"):
+                R[b] = lift @ R[b]
+        for s in ("_l", "_r") if w > OFF + 1 else ():     # in the air nothing holds the toes up this far; the recording's ankles read as broken
+            far = body_check.angles(F, (R, chain(R, A(0, 0, 1))))["toes up" + s] - 12
+            if far > 0:
+                side_ = R["calf" + s] @ A(1, 0, 0)
+                R["foot" + s], R["ball" + s] = (turn_about(side_, far) @ R[b + s] for b in ("foot", "ball"))
+        return R
 
     hip = lambda w: RUN.pose(F, TOE_OFF + (w - OFF) / 24, heading=HEAD_RUN)[1]["pelvis"]
     TOP = hip(OFF)[2] + .5 * G * OFF ** 2
@@ -51,11 +79,7 @@ if WHO == "cook":
 
     def body(w):
         R, at = raw(w), place(w)
-        P = {"pelvis": at}
-        for b in F.order:
-            if b != "pelvis":
-                q = F.PAR[b] if F.PAR[b] in P else "pelvis"
-                P[b] = P[q] + R[q] @ (F.H[b] - F.H[q])
+        P = chain(R, at)
         R, P = look(F, (R, P), ball(w) if w < FREE + 1 else at + A(.2, -12, -.3), u=.85)
         return hands(F, (R, P), shape="loose")
 
@@ -84,20 +108,20 @@ if WHO == "cook":
         return A(s[0] * (1 - sm(3 * u)), y, s[2] + (BALL - .015 - s[2]) * down)
 
     from scripts.shot_kit import ClothSheet
-    C, Rw = 21, 24                                       # a long cook's apron, swung round to his left hip: in front, the kicking knee threw it over his face
-    wrap = np.radians(np.linspace(-90 - 18, -90 + 88, C))
-    hip0 = F.H["pelvis"] + A(0, 0, .10)
-    rest = np.array([np.stack([(.175 + .09 * r / Rw) * np.cos(wrap), (.150 + .07 * r / Rw) * np.sin(wrap), np.full(C, -.70 * r / (Rw - 1))], 1) for r in range(Rw)]) + hip0
-    APRON = ClothSheet(rest, pinned_rows=2, floor=.012, crisp=.75, air=.9)
+    C, Rw = 6, 26                                        # a long sash tied at the left hip, two free tails that fly out behind him
+    TAILS = []
+    for x, wide, long in ((.10, .15, 1.30), (-.02, .13, 1.05)):
+        knot = F.H["pelvis"] + A(x, .135, .085)
+        rest = np.array([np.stack([np.linspace(-wide / 2, wide / 2, C) * (.35 + .65 * min(1, r / 5)), np.full(C, .012 * r / Rw), np.full(C, -long * r / (Rw - 1))], 1) for r in range(Rw)]) + knot
+        TAILS.append((rest, ClothSheet(rest, pinned_rows=2, floor=.012, crisp=.92, air=2.6)))
 
     def dress(dt, w):
         R, P = body(w)
-        pins = (rest[:2] - F.H["pelvis"]) @ R["pelvis"].T + P["pelvis"]
-        caps = [(P["thigh_l"], P["thigh_r"], .125), (P["pelvis"], P["spine_01"], .135)]
+        caps = [(P["thigh_l"], P["thigh_r"], .125), (P["pelvis"], P["spine_01"], .140)]
         for s in "lr":
             a, b, c = P["thigh_" + s], P["calf_" + s], P["foot_" + s]
-            caps += [(a + (b - a) * k / 3, a + (b - a) * (k + 1) / 3, .098 - .012 * k) for k in range(3)] + [(b + (c - b) * k / 2, b + (c - b) * (k + 1) / 2, .066 - .010 * k) for k in range(2)]
-        return APRON.step(dt, pins, capsules=caps, wind=(0, .5, 0), ceiling=(P["spine_02"], R["spine_02"] @ A(0, 0, 1))), (R, P)
+            caps += [(a + (b - a) * k / 3, a + (b - a) * (k + 1) / 3, .112 - .012 * k) for k in range(3)] + [(b + (c - b) * k / 2, b + (c - b) * (k + 1) / 2, .085 - .010 * k) for k in range(2)]
+        return [t.step(dt, (rest[:2] - F.H["pelvis"]) @ R["pelvis"].T + P["pelvis"], capsules=caps, wind=(0, .5, 0), ceiling=(P["spine_02"], R["spine_02"] @ A(0, 0, 1))) for rest, t in TAILS], (R, P)
 
     pose_at = body
     eyes = lambda w: ball(w) if w < FREE + 1 else None
@@ -105,7 +129,7 @@ if WHO == "cook":
         cloth, _ = dress(1 / 150, world(1))
 else:
     # she faces -y here and is turned to face the kick in world.py. The broom head sweeps across in front of her feet
-    base = dict(pit=-14, yaw=0, roll=0, sp=-7, tw=0, hp=-14, hy=8, el=A(.8, .2, 0), er=A(-.8, .2, 0), al=A(-.5, -.6, -.1), ar=A(.5, -.6, -.1), fl=A(.12, -.03, .075, 14, 0), fr=A(-.13, .07, .075, -16, 0),
+    base = dict(pit=-9, yaw=0, roll=0, sp=-5, tw=0, hp=-16, hy=8, el=A(.8, .2, 0), er=A(-.8, .2, 0), al=A(-.5, -.6, -.1), ar=A(.5, -.6, -.1), fl=A(.12, -.03, .075, 14, 0), fr=A(-.13, .07, .075, -16, 0),
                 kl=A(.1, -1, 0), kr=A(-.1, -1, 0), cl=62, cr=62)
     BEAT = 30                                            # world frames for one stroke there and back
     SWEEP = 5 * BEAT / 4
@@ -123,38 +147,71 @@ else:
         x, kick = side(w), (.06 * math.exp(-(w - BROOM) * .3) * math.sin((w - BROOM) * .8) if w > BROOM else 0)
         return A(x, -.93 + kick, .10 + .05 * max(0, abs(x) - .2))
 
+    TOP, LOW = A(-.02, -.30, 1.01), .82                   # where the top hand is, and how far up the stick the low hand is
+
     def grip(w):
-        x, late = side(w), side(w - 2)
-        return A(-.10 + .30 * x, -.34, .86), A(.10 + .16 * late, -.36, 1.03)     # low hand, high hand
+        top, end = TOP + A(.14 * side(w - 2), 0, 0), tip(w)                # one straight stick: both hands lie on the line from the twigs to its top
+        return end + (top - end) * LOW, top                                      # low hand, high hand
 
     def body(w):
         lo, hi = grip(w)
         x = side(w - 3)
         p = {**base, "pel": A(.06 * x, 0, .52 * 1.56), "tw": 26 * x, "roll": 4 * x, "hr": lo, "hl": hi, "hy": 8 - 22 * x}
-        return F.pose(p)
+        for _ in range(6 if not NUDGE else 1):           # move the wrists until the palms, not the wrists, are on the stick; she moves slowly, so the last answer nearly fits
+            R, P = hands(F, F.pose({**p, **{k: p[k] + v for k, v in NUDGE.items()}}), shape="fist", limit=75)
+            for key, s, want in (("hr", "r", lo), ("hl", "l", hi)):
+                palm = .5 * (P["hand_" + s] + P["middle_01_" + s]) + R["hand_" + s] @ PALM[s]
+                NUDGE[key] = NUDGE.get(key, 0) + .8 * (want - palm)
+        MISS[:] = [float(np.linalg.norm(v)) for v in (want - palm,)]
+        return R, P
 
+    NUDGE, MISS = {}, [0.]
+    PALM = {s: .030 * (lambda n: n / np.linalg.norm(n))(np.cross(F.H["middle_01_" + s] - F.H["hand_" + s], F.H["index_01_" + s] - F.H["pinky_01_" + s]) * (1 if s == "l" else -1)) for s in "lr"}
     pose_at, eyes = body, tip
     from scripts.skirt import Skirt
     SKIRT = Skirt(F, hem=.34, flare=.12)
     SKIRT.settle(body(world(1)))
 
 out, faces, track = {}, {}, {k: [] for k in ("head", "pelvis", "foot", "ball", "push", "hand", "grip", "tip", "calf")}
-last = world(1)
+last, poses, cloths = world(1), [], []
+GONE = 192                                               # film frame after which the cook is out of sight and need not be worked out
 for f in range(1, N + 1):
     w = world(f)
-    P_ = pose_at(w)
-    if WHO == "cook":
-        ns = max(1, math.ceil((w - last) / 24 * 150)) if f > 1 else 0
-        for j in range(ns):
-            cloth, _ = dress((w - last) / 24 / ns, last + (w - last) * (j + 1) / ns)
-        out.setdefault("Apron", []).append(cloth.reshape(-1, 3).copy())
+    if WHO == "cook" and f > GONE:
+        poses.append(poses[-1])
+        cloths.append(cloths[-1])
     else:
-        ns = max(1, math.ceil((w - last) / 24 * 130)) if f > 1 else 0
+        poses.append(pose_at(w))
+        ns = max(1, math.ceil((w - last) / 24 * (150 if WHO == "cook" else 130))) if f > 1 else 0
         for j in range(ns):
-            SKIRT.step((w - last) / 24 / ns, pose_at(last + (w - last) * (j + 1) / ns))
-        out.setdefault("Skirt", []).append(SKIRT.sheet.x.reshape(-1, 3).copy())
+            at_, dt = last + (w - last) * (j + 1) / ns, (w - last) / 24 / ns
+            if WHO == "cook":
+                cloth, _ = dress(dt, at_)
+            else:
+                SKIRT.step(dt, pose_at(at_))
+        cloths.append(np.concatenate([c.reshape(-1, 3) for c in cloth]) if WHO == "cook" else SKIRT.sheet.x.reshape(-1, 3).copy())
     last = w
-    for m, (v, fc) in blocks.person(F, P_, look=eyes(w), **(dict(under=True, bun="low") if WHO == "gran" else {})).items():
+
+
+def clothe(f):
+    w, P_ = world(f), poses[f - 1]
+    got = blocks.person(F, P_, look=eyes(w), **(dict(under=True, bun="low") if WHO == "gran" else dict(loose=.045, hang=A(0, .5 if w < FREE else 0, -1))))
+    if WHO == "cook":
+        belt = F.H["spine_01"][2]
+        got["Belt"] = blocks.band(F, P_, belt - .055, belt + .050, .032)
+    return got
+
+
+if __name__ == "__main__":
+    show = GONE if WHO == "cook" else N
+    with multiprocessing.get_context("fork").Pool(int(os.environ.get("JOBS", 4))) as pool:
+        drawn = pool.map(clothe, range(1, show + 1), chunksize=6)
+drawn += [drawn[-1]] * (N - len(drawn))
+pickle.dump(poses, open(OUT / f"{WHO}_poses.pkl", "wb"))                                   # for skeleton.py
+out["Sash" if WHO == "cook" else "Skirt"] = cloths
+for f in range(1, N + 1):
+    w, P_ = world(f), poses[f - 1]
+    for m, (v, fc) in drawn[f - 1].items():
         out.setdefault(m, []).append(v)
         faces[m] = fc
     R, P = P_
@@ -167,7 +224,7 @@ for f in range(1, N + 1):
         track["grip"].append([np.round(v, 4).tolist() for v in grip(w)])
         track["tip"].append(np.round(tip(w), 4).tolist())
 if WHO == "cook":
-    faces["Apron"] = [[r * C + c, r * C + c + 1, (r + 1) * C + c + 1, (r + 1) * C + c] for r in range(Rw - 1) for c in range(C - 1)]
+    faces["Sash"] = [[k * C * Rw + i for i in (r * C + c, r * C + c + 1, (r + 1) * C + c + 1, (r + 1) * C + c)] for k in (0, 1) for r in range(Rw - 1) for c in range(C - 1)]
 else:
     faces["Skirt"] = SKIRT.faces()
 for m, v in out.items():

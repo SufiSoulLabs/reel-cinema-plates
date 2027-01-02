@@ -24,7 +24,7 @@ tag = stage.tag = R["tag_clay_role"]
 rnd = random.Random(5)
 A = lambda *v: np.array(v, float)
 EARTH, WOOD, TILE, LEATHER = (.42, .31, .21), (.24, .17, .11), (.20, .21, .23), (.62, .58, .50)
-WEAR = {"cook": dict(Skin=(.55, .36, .25), Hair=(.035, .03, .03), Shirt=(.13, .20, .38), Trousers=(.40, .40, .39), Apron=(.85, .82, .76), Eyes=(.72, .69, .65), Iris=(.035, .02, .012)),
+WEAR = {"cook": dict(Skin=(.55, .36, .25), Hair=(.035, .03, .03), Shirt=(.13, .20, .38), Trousers=(.40, .40, .39), Sash=(.46, .075, .035), Belt=(.46, .075, .035), Eyes=(.72, .69, .65), Iris=(.035, .02, .012)),
         "gran": dict(Skin=(.42, .26, .18), Hair=(.55, .54, .52), Shirt=(.32, .10, .24), Trousers=(.10, .10, .11), Skirt=(.38, .37, .36), Eyes=(.72, .69, .65), Iris=(.035, .02, .012))}
 GRAN_Y = GOAL_Y - 1.06                                                  # she stands so that her broom head is where the ball ends
 turn = Matrix.Translation((0, GRAN_Y, 0)) @ Matrix.Rotation(math.pi, 4, "Z")
@@ -38,7 +38,7 @@ for who in ("cook", "gran"):
         o = mesh(f"{who}_{part}", m["v"], m["f"], "hero", tint=WEAR[who].get(part))
         c = o.modifiers.new("Cache", "MESH_CACHE")
         c.cache_format, c.filepath, c.frame_start = "PC2", str(DATA / f"{who}_{part}.pc2"), 1
-        if part in ("Apron", "Skirt"):
+        if part in ("Sash", "Skirt"):
             s = o.modifiers.new("Thick", "SOLIDIFY")
             s.thickness, s.offset = .006, 0
         s = o.modifiers.new("Sub", "SUBSURF")
@@ -147,17 +147,17 @@ side_faces = lambda m: [[k * 12 + i, k * 12 + (i + 1) % 6, k * 12 + 6 + (i + 1) 
 
 def broom(f):
     (lo, hi), tip = (np.array(T["gran"]["grip"][f - 1]), np.array(T["gran"]["tip"][f - 1]))
-    way = (hi - lo) / np.linalg.norm(hi - lo)
-    neck = tip + (lo - tip) * .40
+    way = (hi - tip) / np.linalg.norm(hi - tip)
+    neck = tip + (hi - tip) * .30
     bend = math.exp(-max(0., world(f) - BROOM) * .25) * (1 if world(f) >= BROOM else 0)
-    handle = [(hi + way * .28, lo, .012), (lo, neck, .013)]
+    handle = [(hi + way * .16, neck, .0125)]
     twigs = [(neck + .022 * A(math.cos(a), math.sin(a), 0), tip + A(.17 * q * math.cos(a), .05 * q * math.sin(a) + .09 * bend, z - .04), .0032) for a, q, z in TWIGS]
     flip = lambda L: [(a * [-1, -1, 1] + [0, GRAN_Y, 0], b * [-1, -1, 1] + [0, GRAN_Y, 0], r) for a, b, r in L]
     return sticks(flip(handle)), sticks(flip(twigs))
 
 
 h0, t0 = broom(1)
-handle, twigs = mesh("Handle", h0, side_faces(2), "hero", tint=(.45, .34, .20)), mesh("Twigs", t0, side_faces(150), "hero", tint=(.33, .24, .13))
+handle, twigs = mesh("Handle", h0, side_faces(1), "hero", tint=(.45, .34, .20)), mesh("Twigs", t0, side_faces(150), "hero", tint=(.33, .24, .13))
 
 # --- the ball: true size, black and white, pressed flat along the push ---
 bpy.ops.mesh.primitive_ico_sphere_add(subdivisions=4, radius=.115)
@@ -211,9 +211,9 @@ def throw(p, v, w, s):
     shape.append(q * [rnd.uniform(.8, 1.5), rnd.uniform(.7, 1.2), rnd.uniform(.5, .9)] @ np.array(Matrix.Rotation(rnd.uniform(0, 6), 3, Vector((rnd.random(), rnd.random(), rnd.random() + .1)).normalized())))
 
 
-for k in range(3600):
+for k in range(7000):
     a, r = rnd.uniform(0, 6.283), .35 + 6.5 * rnd.random() ** .75
-    fine = k > 800
+    fine = k > 1100
     up = (8.2 - .85 * r) * rnd.random() ** (.9 if fine else 1.2) + .5
     throw(SPOT + A(r * math.cos(a), r * math.sin(a), 0), A(.9 * math.cos(a), .9 * math.sin(a), up), r / 2.4, rnd.uniform(.003, .009) if fine else rnd.uniform(.010, .034) * (1.5 if rnd.random() < .06 else 1))
 ran = [(world(f), BALL[f - 1][1]) for f in range(1, n + 1)]
@@ -273,10 +273,10 @@ def cam_state(f):
     eye_line = HEAD[min(f, LET_GO) - 1] + A(.02, -.05, .075)
     hub = mid * (1 - k) + eye_line * k
     r = ramp(f, [(1, 5.0), (23, 4.7), (HIT, 3.15), (HIT + 34, 2.85), (HIT + 68, .78), (HIT + 108, .74), (LET_GO - 2, 2.25)])
-    z = ramp(f, [(1, .75), (HIT, .62), (HIT + 34, 1.25), (HIT + 70, 2.20), (HIT + 106, 2.30), (LET_GO - 2, 2.75)])
+    z = ramp(f, [(1, .75), (HIT, .62), (HIT + 28, .70), (HIT + 50, .92), (HIT + 74, 2.20), (HIT + 106, 2.30), (LET_GO - 2, 2.75)])
     at = A(hub[0] + r * math.cos(a), hub[1] + r * math.sin(a), z)
     aim = hub + A(0, 0, ramp(f, [(1, -.25), (HIT, -.05), (HIT + 72, -.02)]))
-    u = ramp(f, [(LET_GO - 14, 0), (LET_GO + 7, 1)])
+    u = ramp(f, [(LET_GO - 9, 0), (LET_GO + 9, 1)])
     aim = aim * (1 - u) + A(.25, -16, 1.2) * u
     if f > LET_GO - 2:
         q = (f - LET_GO + 2) / (END + 7 - LET_GO + 2)
@@ -292,6 +292,7 @@ def cam_state(f):
 
 
 states = [cam_state(f) for f in range(1, n + 1)]
+(DATA / "camera.json").write_text(json.dumps(dict(lens=LENS, at=[[list(p), list(t)] for p, t in states])))     # for skeleton.py
 EYES.extend(np.array(s[0]) for s in states)
 cam = bpy.data.objects.new("Cam", bpy.data.cameras.new("Cam"))
 sc.collection.objects.link(cam)
