@@ -62,6 +62,15 @@
   "prompt": "refcontrol. Apply pose from image 1 with reference from image 2: turn the rough 3D blocking into a real film still. Keep the camera, framing, light, colours and the exact place, pose, outline and size of everything in image 2. Image 3 shows only the man and his clothes on plain grey: take his face and clothes from it and nothing else. Just after sunrise, on location, anamorphic lens: one low golden sun at the right lights the right side of everything, the left side is cool and soft, and long shadows fall to the left. Soft blue morning sky, warm near the hills, thin high cloud. Seen from behind and above his shoulder, a man hangs in the air in a flying kick, his back to us, his right leg stretched away from us, the sole of his foot on an old round leather football with black and white panels, scuffed and dusty. His near hand is closed in a firm fist beside his shoulder. Below him is the bare ground of the pitch. He wears a loose washed-indigo cotton work shirt with a small flat collar, buttoned down the front, its short sleeves wide, wide cream cotton trousers to the ankle, a broad rust-red cotton sash wrapped round his waist with two long tails flying behind him, bare feet. Crumbs of dry earth and fine golden dust have jumped off the whole pitch and hang in the air. Beyond him a wide beaten-earth pitch in a poor mountain village, old low timber houses with worn grey tiled roofs, green hills and blue mountains fading into haze. Rich shadows, earth brown and indigo, rust red the one strong colour, real worn cloth with soft folds, fine film grain."
  },
  {
+  "name": "f198",
+  "mask": "film/mask_0198.png",
+  "seed": 7,
+  "refs": [
+   "k198.png"
+  ],
+  "prompt": "Turn the rough 3d blocking into a real film still. keep the camera, framing, light, colours and the exact place, pose, outline and size of everything in image 1. Just after sunrise, on location, anamorphic lens: one low golden sun at the right lights the right side of everything, the left side is cool and soft, and long shadows fall to the left. Soft blue morning sky, warm near the hills, thin high cloud. Seen from low behind, an old round leather football with black and white panels, scuffed and dusty, races away from us along the ground, sharp and clear, the brightest thing in the picture. It ploughs a deep furrow through the dry earth: a high torn ridge of dark fresh soil runs from the front of the picture to the ball, and clods, crumbs and golden dust burst up on both sides of it. Far ahead, tiny, a grandmother in a plum-coloured blouse and a long grey skirt stands with a twig broom in the plain wooden goal. Around her a wide beaten-earth pitch in a poor mountain village, old low timber houses with worn grey tiled roofs, green hills and blue mountains fading into haze. Rich shadows, earth brown and indigo, rust red the one strong colour, real worn cloth with soft folds, fine film grain."
+ },
+ {
   "name": "f297",
   "mask": "film/mask_0297.png",
   "seed": 7,

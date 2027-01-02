@@ -266,6 +266,10 @@ LENS = 28
 END = film_end = next(f for f in range(1, n + 1) if world(f) >= BROOM)
 
 
+CHASE = [(d, math.exp(-(d / 2.6) ** 2 / 2)) for d in range(-8, 9)]
+CHASE = [(d, g / sum(h for _, h in CHASE)) for d, g in CHASE]
+
+
 def cam_state(f):
     a = math.radians(orbit(f))
     k = ramp(f, [(HIT + 34, 0), (HIT + 72, 1), (HIT + 108, 1), (LET_GO - 2, .35)])
@@ -277,12 +281,19 @@ def cam_state(f):
     z = ramp(f, [(1, .75), (HIT, .62), (HIT + 28, .70), (HIT + 50, .92), (HIT + 74, 2.20), (HIT + 106, 2.30), (LET_GO - 2, 2.75)])
     at = A(hub[0] + r * math.cos(a), hub[1] + r * math.sin(a), z)
     aim = hub + A(0, 0, ramp(f, [(1, -.25), (HIT, -.05), (HIT + 72, -.02)]))
-    u = ramp(f, [(LET_GO - 9, 0), (LET_GO + 9, 1)])
+    u = ramp(f, [(LET_GO - 1, 0), (LET_GO + 9, 1)])      # the ball must leave his foot in full view before we turn after it
     aim = aim * (1 - u) + A(.25, -16, 1.2) * u
     if f > LET_GO - 2:
         q = (f - LET_GO + 2) / (END + 7 - LET_GO + 2)
         go = .45 * ramp(q, [(0, 0), (1, 1)]) + .55 * ramp(q ** .72, [(0, 0), (1, 1)])
         at = np.array([at[0] * (1 - go) + 1.32 * go + .35 * math.sin(math.pi * min(1, q)), at[1] * (1 - go) + (GRAN_Y + 3.15) * go, at[2] * (1 - go) ** 4 + .62 * (1 - (1 - go) ** 4)])
+        # race close behind the ball: seen from the old distance it was 10 pixels wide, and the film AI left it out
+        near = sum(g * BALL[max(LET_GO - 1, min(n, f - 1 + d)) - 1][1] for d, g in CHASE) + 1.75
+        stay = ramp(f, [(END - 3, 0), (END + 7, 1)])
+        here = ramp(f, [(LET_GO - 2, 0), (LET_GO + 5, 1)]) * (1 - stay)
+        side = BALL[f - 1]
+        at = at * (1 - here) + A(side[0] + 1.05, near, .78) * here
+        aim = aim * (1 - here) + A(side[0] - .75, side[1] - 5, .62) * here
         last = A(.02, GRAN_Y + .25, .86)
         v = ramp(f, [(LET_GO + 6, 0), (END, 1)])
         aim = aim * (1 - v) + last * v
@@ -334,5 +345,7 @@ fronts = [(f, px(faces_[f - 1], .235, f)) for f in range(1, LET_GO) if (Vector(e
 seen = [px(BALL[f - 1], .23, f, 1) for f in range(1, n + 1)]
 for w in cause_first(seen, 20, height=1, big=.02, arrives=HIT) + face_reads([p for _, p in fronts]):
     print("STAGING LOOK", w, flush=True)
+run = [seen[f - 1] for f in range(LET_GO, END)]
+print("BALL on its run: smallest", round(min(run)), "px of 1024 high", "" if min(run) >= 48 else "STAGING LOOK: too small, the film AI will drop it", flush=True)
 big = [(f, p) for f, p in fronts if p >= 200]
 print("FACE widest", round(max(p for _, p in fronts) * .64), "px wide; 128 px or more in", sum(p * .64 >= 128 for _, p in fronts), "of", len(fronts), "frames that show it", flush=True)

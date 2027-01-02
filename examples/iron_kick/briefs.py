@@ -9,7 +9,7 @@ _BACK = "one low golden sun ahead at the left rims hair, shoulders and cloth, an
 _LEFT = "warm low morning light falls flat and full on his front, on the house walls and on the hills, and every shadow is short and lies behind things to the right. Soft blue morning sky, warm near the hills, thin high cloud. "
 _RIGHT = "one low golden sun at the right lights the right side of everything, the left side is cool and soft, and long shadows fall to the left. Soft blue morning sky, warm near the hills, thin high cloud. "
 SUN = {"f1": "warm low morning light falls flat and full on his back, on the house walls and on the hills, and his single shadow stretches ahead of him to the left. Soft blue morning sky, warm near the hills, thin high cloud. ",
-       "f37": _LEFT, "f84": _BACK, "f112": _BACK, "f168": _RIGHT, "f222": _RIGHT, "f297": _RIGHT}
+       "f37": _LEFT, "f84": _BACK, "f112": _BACK, "f168": _RIGHT, "f198": _RIGHT, "f222": _RIGHT, "f297": _RIGHT}
 LIGHT = "Just after sunrise, on location, anamorphic lens: {sun}"
 PLACE = "a wide beaten-earth pitch in a poor mountain village, old low timber houses with worn grey tiled roofs, green hills and blue mountains fading into haze"
 FACE = "a real man of about thirty with a lean, sculptural face, high cheekbones, straight dark brows like two brush strokes, calm dark brown eyes, clean-shaven, sun-browned skin with pores and a light sheen of sweat, short black hair cropped close at the sides"
@@ -40,6 +40,9 @@ BRIEFS = {
                  f"He is {FACE}. He wears a loose washed-indigo cotton work shirt with a small flat collar, buttoned down the front. A few specks of golden dust drift in the air. Far behind him, low and soft, {PLACE}." + END),
     "f168": dict(refs=["sk168.png", "k168.png", "man.png"], prompt=POSE + SAME.format(n=3) + LIGHT + f"Seen from behind and above his shoulder, a man hangs in the air in a flying kick, his back to us, his right leg stretched away from us, the sole of his foot on {BALL}. His near hand is closed in a firm fist beside his shoulder. Below him is the bare ground of the pitch. "
                  f"He wears {WEAR}. {DUST}Beyond him {PLACE}." + END),
+    # without this one the film AI left the ball out of its whole run, and the furrow dug itself
+    "f198": dict(refs=["k198.png"], prompt=TURN.format(n=1).capitalize() + LIGHT + f"Seen from low behind, {BALL}, races away from us along the ground, sharp and clear, the brightest thing in the picture. It ploughs a deep furrow through the dry earth: a high torn ridge of dark fresh soil runs from the front of the picture to the ball, and clods, crumbs and golden dust burst up on both sides of it. "
+                 f"Far ahead, tiny, a grandmother in a plum-coloured blouse and a long grey skirt stands with a twig broom in the plain wooden goal. Around her {PLACE}." + END),
     "f297": dict(refs=["k297.png", "gran.png"], prompt=TURN.format(n=1).capitalize() + "Image 2 shows only the grandmother and her broom on plain grey: take her face, clothes and broom from it and nothing else. " + LIGHT + f"{GRAN[0].upper() + GRAN[1:]}. She stands in the goal of a village pitch, both hands closed round the long straight wooden handle of her twig broom, one above the other, and looks at the ground before her, mild and unbothered. "
                  f"{BALL[0].upper() + BALL[1:]} lies at rest beside the bristles at the end of a low ridge of freshly ploughed dry earth. The dust has settled; the air is clear and still. Above her is the plain wooden pole of the goal. Behind her {PLACE}." + END),
 }
