@@ -53,3 +53,16 @@ def test_the_slow_part_takes_the_colours_of_the_take(tmp_path: Path):
     put(take, slow, 10, 18, out, first=4, slow=4)
     off = lambda c, n: abs(_small(c, [n]) - _small(take, [6])).mean() * 255
     assert off(slow, 16) > 5 and off(out, 10) < off(slow, 16) / 3 and off(out, 6) < 1      # the chart holds pure colours that clip, so it cannot come back whole
+
+
+def test_two_clips_that_differ_in_more_than_colour_are_matched_at_the_joins() -> None:
+    """Iron Kick's rush to his face: matched over the whole stretch against a blurred take, the sky went grey."""
+    import numpy as np
+    from scripts.fast_moment import _fit_joins_best
+    rng = np.random.default_rng(1)
+    sharp = rng.random((9, 72 * 128, 3)) * [.9, .6, .3]
+    tinted = np.clip(sharp * [.9, 1, 1.1] + .05 * sharp[..., [1, 2, 0]] * sharp, 0, 1)
+    assert _fit_joins_best(sharp, tinted)                                   # the same pictures in another tint: pixel by pixel
+    other = rng.random((9, 72 * 128, 3)) * [.9, .6, .3]
+    other[0], other[-1] = sharp[0] * .95, sharp[-1] * .95                   # only the joins show the same thing
+    assert not _fit_joins_best(sharp, other)

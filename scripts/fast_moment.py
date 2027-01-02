@@ -63,9 +63,32 @@ def colour_table(have: np.ndarray, want: np.ndarray, out: Path, n: int = 33) -> 
     return out
 
 
+def end_table(have: np.ndarray, want: np.ndarray, out: Path, n: int = 33) -> Path:
+    """Shift and stretch each colour channel so that one picture of the slow clip gets the take's light. Mild: it cannot go grey."""
+    gain = np.clip(want.std(0) / np.maximum(have.std(0), 1e-3), .8, 1.25)
+    k = np.linspace(0, 1, n)
+    grid = np.stack([g.ravel() for g in np.meshgrid(k, k, k, indexing="ij")][::-1], 1)
+    out.write_text(f"LUT_3D_SIZE {n}\n" + "\n".join("%.5f %.5f %.5f" % tuple(v) for v in np.clip((grid - have.mean(0)) * gain + want.mean(0), 0, 1)) + "\n")
+    return out
+
+
+def _fit_joins_best(have: np.ndarray, want: np.ndarray) -> bool:
+    """Which match looks closest to the take at the two joins, where an eye would catch a jump: pixel by pixel over the whole stretch, or the ends alone?
+    Where the clips differ in more than colour (a blurred take against a sharp one) the first averages out to grey."""
+    x = _terms(have.reshape(-1, 3))
+    fit = np.linalg.solve(x.T @ x + 1e-5 * len(x) * np.eye(x.shape[1]), x.T @ (want - have).reshape(-1, 3))
+    miss = [0., 0.]
+    for e in (0, -1):
+        h, w = have[e], want[e]
+        gain = np.clip(w.std(0) / np.maximum(h.std(0), 1e-3), .8, 1.25)
+        miss[0] += float(np.abs(np.clip(h + _terms(h) @ fit, 0, 1) - w).mean())
+        miss[1] += float(np.abs(np.clip((h - h.mean(0)) * gain + w.mean(0), 0, 1) - w).mean())
+    return miss[0] <= miss[1]
+
+
 def put(take: Path, slow_clip: Path, a: int, b: int, out: Path, first: int = 1, slow: int = 4, match: bool = True, cut: int | None = None) -> None:
     """The frames between a and b come from the slow clip; a and b themselves, and the sound, stay the take's own. No cross-fade: that doubles edges.
-    `match` brings the slow clip to the take's colours. `cut` is the first frame taken from the slow clip, if the two only agree some frames after `a`."""
+    `match` brings the slow clip to the take's colours: pixel by pixel if both show the same picture, else from the two joins alone. `cut` is the first frame taken from the slow clip, if the two only agree some frames after `a`."""
     cut = a + 1 if cut is None else cut
     if not a < cut <= b:
         raise ValueError(f"cut must lie after {a} and not after {b}")
@@ -76,8 +99,14 @@ def put(take: Path, slow_clip: Path, a: int, b: int, out: Path, first: int = 1, 
     tint = "null"
     if match:
         have, want = _small(slow_clip, [(f - a) * slow for f in range(a, b + 1)]), _small(take, [f - first for f in range(a, b + 1)])
-        table = colour_table(have.reshape(-1, 3), want.reshape(-1, 3), Path(room.name) / "match.cube")
-        tint = f"scale=in_color_matrix=bt709:in_range=tv:out_range=pc,format=gbrp,lut3d={table},scale=out_color_matrix=bt709:out_range=tv,format=yuv420p"
+        x, y = have.reshape(-1, 3), want.reshape(-1, 3)
+        into, back = "scale=in_color_matrix=bt709:in_range=tv:out_range=pc,format=gbrp", "scale=out_color_matrix=bt709:out_range=tv,format=yuv420p"
+        if _fit_joins_best(have, want):
+            tint = f"{into},lut3d={colour_table(x, y, Path(room.name) / 'match.cube')},{back}"
+        else:
+            one, two = (end_table(have[e], want[e], Path(room.name) / f"end{e}.cube") for e in (0, -1))
+            tint = f"{into},split=2[p][q];[p]lut3d={one}[p1];[q]lut3d={two}[q1];[p1][q1]blend=all_expr='A+(B-A)*min(1,(N+{cut - a})/{b - a})',{back}"
+            print("colours matched from the two joins only: the clips differ in more than colour")
     _run("-i", str(take), "-i", str(slow_clip), "-filter_complex",
          f"[1:v]select=not(mod(n\\,{slow}))*gte(n\\,{(cut - a) * slow}),setpts=N/FRAME_RATE/TB[s0];[0:v]setsar=1,split=2[x][z];[x]trim=end_frame={i + 1},setpts=PTS-STARTPTS[h];"
          f"[s0]trim=end_frame={b - cut},setpts=PTS-STARTPTS,scale={size}:flags=lanczos,{tint},setsar=1[m];"
