@@ -260,7 +260,7 @@ Full list with licences, plus everything tried and **rejected**: [`carry-forward
 | Real movement | [ACCAD](https://accad.osu.edu/research/motion-lab/mocap-system-and-data) (CC BY 3.0) and the clips in [`references/motion`](references/motion/README.md) | Works. Nothing drawn by hand moves like a person |
 | Painting a still | [FLUX.2 klein 4B](https://huggingface.co/black-forest-labs/FLUX.2-klein-4B) through WanGP | Best free painter so far. Stops reading at 360 words, sometimes adds an arm |
 | Painting, second choice | Qwen-Image-Edit-2511 | Richer light, doll-like people, invents objects |
-| Making the film | [LTX-2.5](https://huggingface.co/Lightricks) layout-to-render through [WanGP](https://github.com/deepbeepmeep/WanGP) | Works. Follows our 3D exactly, limbs whole, and makes sound: 5 s took 24 minutes on a T4. **Hold (2 January 2027):** the official page now asks each user to accept terms, and WanGP downloads its author's converted copy instead. Film nothing new until the owner has decided |
+| Making the film | [LTX-2.5](https://huggingface.co/Lightricks) layout-to-render through [WanGP](https://github.com/deepbeepmeep/WanGP) | Works. Follows our 3D exactly, limbs whole, and makes sound: 5 s took 24 minutes on a T4. **Official files only:** the owner's account has access, and WanGP would fetch its author's copy, so run [`scripts/official_ltx.py`](scripts/official_ltx.py) on each new GPU before the first film |
 | Holding the painter to our depth | [RefControl depth](https://huggingface.co/thedeoxen/refcontrol-FLUX.2-klein-4B-reference-depth-lora), then [Z-Image-Turbo depth](https://huggingface.co/alibaba-pai/Z-Image-Turbo-Fun-Controlnet-Union-2.1) | Untested. The depth version wants the undistilled model and about 50 steps; we use its skeleton sister at 4 steps (section 5) |
 | Score and effects | [ACE-Step](https://github.com/ace-step/ACE-Step-1.5), [MOSS](https://github.com/OpenMOSS/MOSS-TTS) | Built into `soundstage.py` |
 | The machine | Google Colab T4 | Works; bigger ones are usually refused |
@@ -293,7 +293,7 @@ The owner chose four films, in this order. Each folder's README holds its story 
 | Film | The scene it honours | State | Next |
 | :--- | :--- | :--- | :--- |
 | **1. *Monsoon*** ([folder](examples/monsoon)), 14.6 s | Neo stopping the bullets | Filmed whole. Owner: "a pretty good job, not a ten": she is not aesthetic, her face loses clarity, small timing errors | Film it again with a chosen lead only after these fixes work on *Iron Kick* |
-| **2. *Iron Kick*** ([folder](examples/iron_kick)) | *Shaolin Soccer*: impossible kung fu, awe, then a laugh | Timing approved; casting shortlist dropped for now. Key pictures being painted | Owner decides on LTX-2.5's terms; finish the pictures; film the hardest 4 seconds alone first |
+| **2. *Iron Kick*** ([folder](examples/iron_kick)) | *Shaolin Soccer*: impossible kung fu, awe, then a laugh | Timing approved; casting shortlist dropped for now. Key pictures being painted | Finish the pictures; film the hardest 4 seconds alone first |
 | **3. *First Flight*** ([folder](examples/first_flight)) | Superman's first flight. No cape, no emblem | Both key pictures work: real water, flight reads as flight | Close pass on the face, then animate |
 | **4. *One Mile*** ([folder](examples/one_mile)) | The long bullet in *Wanted*: a mile through many things, slow motion, a 360 | Planned | Agree the ending with the owner, then build |
 
