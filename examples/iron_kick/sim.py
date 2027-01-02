@@ -55,6 +55,12 @@ if WHO == "cook":
         b, _ = KICK.pose(F, (3 + (w if w < 0 else .85 * w)) / 24)
         u = sm((w - (OFF + .5)) / 6.2)
         R = {k: _between(a[k], b[k], u) for k in F.order}
+        if OFF < w < 0:                                   # the leg he pushed off with folds once, from take-off to strike. The two recordings together bent, opened, folded and opened it in half a second
+            x = w - OFF
+            c, d, v = RUN.pose(F, TOE_OFF + min(x, 2.5 * (1 - math.exp(-x / 2.5))) / 24, heading=HEAD_RUN)[0], KICK.pose(F, 3 / 24)[0], sm(x / -OFF)
+            for b in ("thigh_l", "calf_l", "foot_l", "ball_l"):
+                q = F.PAR[b]
+                R[b] = R[q] @ _between(c[q].T @ c[b], d[q].T @ d[b], v)
         arm = R["upperarm_r"] @ (F.H["lowerarm_r"] - F.H["upperarm_r"])
         side_ = np.cross(arm, A(0, 0, 1))                 # open the front arm like a wing: as recorded, it crossed his face from the side and seemed to hold the ball from the front
         lift = turn_about(A(0, 0, 1), SWING * u) @ turn_about(side_ / np.linalg.norm(side_), LIFT * u)
@@ -234,6 +240,8 @@ for w in (-18, -12, -7, -3, 0, 4, 30, 40) if WHO == "cook" else (BROOM - 20, BRO
     for line in body_check.joints(F, pose_at(w)):
         print("BODY CHECK world", round(w, 1), line)
 if WHO == "cook":                                        # the build sheet's checks, on the numbers
+    for line in body_check.dithers(F, [pose_at(w) for w in range(-19, 5)]):
+        print("BODY CHECK step 0 is world -19:", line)
     at = {round(w, 1): (sole(w)[0], ball(w)) for w in np.arange(-10, 6, .5)}
     speed = {w: np.linalg.norm(sole(w)[0] - sole(w - .5)[0]) * 48 for w in np.arange(-6, 4, .5)}
     fast = max(speed, key=speed.get)

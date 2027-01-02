@@ -5,6 +5,7 @@
     joints(F, pose)                      # joints bent further than people can
     balance(F, pose)                     # metres the weight lies outside the feet (0 = stands). For a held pose; a leap or a fast spin may be outside
     moving(F, [pose, pose, ...], turns)  # standing feet that slide or sink over a run of frames
+    dithers(F, [pose, pose, ...], fps)   # a knee or elbow that changes its mind: bends, opens and bends again within a quarter second
 
 The painter copies a wrong body faithfully, so it has to be right here. Numbers and sources: `references/anatomy/README.md`.
 It tells what is unusual, not what is ugly: a chosen oddity is fine, write it down.
@@ -164,4 +165,33 @@ def moving(F: Any, poses: list, turns: list | None = None, slide: float = .02, s
             if down and s in last and np.linalg.norm(q[:2] - last[s][:2]) > slide:
                 out.append(f"frame {n}: standing foot{s} slid {np.linalg.norm(q[:2] - last[s][:2]):.2f} m")
             last = {**last, s: q} if down else {k: v for k, v in last.items() if k != s}
+    return out
+
+
+def dithers(F: Any, poses: list, fps: float = 24, size: float = 8, within: float = .25) -> list[str]:
+    """Knees and elbows that turn back three times within a quarter second, each time by `size` degrees or more.
+
+    Every single pose can be fine and the movement still wrong: where two recordings are joined, a leg may fold, open and fold again. Give it
+    poses one even step of WORLD time apart (`fps` of them a second), or a slow-motion passage hides it.
+    """
+    seen = [angles(F, p) for p in poses]
+    return [line for k in seen[0] if k.startswith(("knee", "elbow")) for line in _turns(k, [a[k] for a in seen], fps, size, within)]
+
+
+def _turns(name: str, v: list[float], fps: float, size: float, within: float) -> list[str]:
+    at, top, way = [], 0, 0                     # frames where it turned back; the last extreme; which way it is going
+    for i, x in enumerate(v):
+        if way == 0:
+            if abs(x - v[0]) >= size:
+                way, top = (1 if x > v[0] else -1), i
+        elif (x - v[top]) * way > 0:
+            top = i
+        elif (v[top] - x) * way >= size:
+            at.append(top)
+            way, top = -way, i
+    out = []
+    for a, c in zip(at, at[2:]):
+        if (c - a) / fps <= within + 1e-9 and (not out or a > last):
+            out.append(f"{name} turns back three times in {(c - a) / fps:.2f} s, from step {a} to {c}: {', '.join(f'{v[i]:.0f}' for i in at if a <= i <= c)} degrees")
+            last = c
     return out
