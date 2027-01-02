@@ -304,7 +304,7 @@ The owner chose four films, in this order. Each folder's README holds its story 
 3. **That film is the second test** for what so far worked only on *Monsoon*: the picture recipe, the slowed moment, one take with pins. And the first test for casting, `face_light`, `face_reads` and `arrives=`. If they hold, call them proven here.
 4. **Test the main bottleneck early in that film:** the face is drawn too small. Read [`hero_shot_bottleneck.md`](references/hero_shot_bottleneck.md) for targets and light, then follow the **build sheet for this film** in [`fixing_the_faults.md`](references/fixing_the_faults.md): kick timing frame by frame, casting, the face window, four cheap drafts, repairs, licence traps and one test order. Untested so far; move what works into the rules above.
 5. **Craft to apply:** [`references/hero_shot_craft.md`](references/hero_shot_craft.md). First the speed curve: real speed, then the drop.
-6. **Paid models.** The owner may spend up to Rs 1,000 a month. Gemini Omni Flash 1.2 repaints a whole clip; in Google Flow everyone gets 50 credits a day, and 10 s at 720p costs 30 ([Google's table](https://support.google.com/flow/answer/16526234)). Try it free first, on our own rough film. Ask before spending.
+6. **Paid models.** The owner may spend up to Rs 1,000 a month. Gemini Omni Flash 1.2 repaints a whole clip; in Google Flow everyone gets 50 credits a day, and 10 s at 720p costs 30 ([Google's table](https://support.google.com/flow/answer/16526234)). Try it free first, on our own rough film. Muse Video 2 is the other candidate. Test both on the same three seconds of *Iron Kick*: test 4b in [`fixing_the_faults.md`](references/fixing_the_faults.md). Ask before spending.
 
 **Always:**
 

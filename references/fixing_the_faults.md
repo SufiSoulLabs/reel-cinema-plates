@@ -215,6 +215,8 @@ The head fills about 300 pixels of window height, which makes the face roughly *
 - **[LBM relighting](https://huggingface.co/jasperai/LBM_relighting):** non-commercial. **[FlashRelight](https://github.com/vivoCameraResearch/FlashRelight):** no licence found.
 - **[LTX-Best-Face-ID](https://huggingface.co/Alissonerdx/LTX-Best-Face-ID/discussions/20):** commercial status unanswered.
 - **[QuantFunc](https://github.com/QuantFunc/ComfyUI-QuantFunc/blob/main/LICENSE):** closed engine with separate terms. Avoid.
+- **[NeDO](https://github.com/zhojyu/nedo)** (learned cloth, works with Blender): the code is Apache 2.0, but its trained files are [reportedly research only](https://huggingface.co/darkaIO/nedo-full-cpu). Use Blender's own cloth until that is cleared.
+- **[MAGI-2](https://runtimewire.com/article/sand-ai-magi-2-base-model-weights-license):** commercial use needs a written agreement, and it needs eight very large graphics cards.
 
 ### 8. One test order
 
@@ -226,6 +228,7 @@ Units are our estimates for the 16 GB T4 at about 1.3 an hour, with some loading
 | **2. Big face, same 3 seconds** (gate) | See below | 2 to 3 |
 | **3. Casting** | One cook picked gladly, and still himself in the stress test | 3 to 10 |
 | **4. Strike, 4x slow** | Whole foot, ball flat at C, blow within 2 played frames of the grey film | 1 to 2 |
+| **4b. Muse and Omni**, same 3 seconds as our own tool | See below. **Ask the owner before spending** | 0 (about Rs 50) |
 | **5. Draft match** | Draft and full take share poses and timing; draft under 15 minutes | 1 to 1.5 |
 | **6. Four drafts, finish best and worst** | Owner still prefers the same one | 2 to 3 |
 | **7. Patch repair**, up to three faults | Owner cannot find the edge in 4 of 5 looks; same person | 1 to 3 |
@@ -239,6 +242,16 @@ Units are our estimates for the 16 GB T4 at about 1.3 an hour, with some loading
 - **If the face is clear but does not fit,** keep the closer framing and drop the window. Try starting the window from the enlarged wide film.
 
 **Inside test 4,** use two random starts at stated speeds of 24 and 48 frames a second. Give the grey guide matching time. Then try C at mid-block by starting one frame earlier, at C−21. Leave out the words "slow motion" as a separate comparison.
+
+**Test 4b asks whether a stronger paid video AI should replace our painting step.** Added 2 January 2027; the owner approved the test, not the spending.
+
+- **Before paying,** check the tool's own page for three things: does it take a guide video, does it output vertical, and what does it charge for input? Our figures come from other sites. Try the same clip with Google Flow's free daily credits first, if it accepts one.
+- **Give each the same things:** three seconds of grey film (72 frames: C−20 to C at full speed, then the freeze and the start of the orbit), the chosen cook's picture, the same words, vertical, 720p. Paint the same 72 frames with LTX to compare.
+- **[Omni 1.2 Flash](https://braindetox.kr/en/posts/gemini_omni_1_2_flash_video_api_price.html):** about $0.07 a second, clips of 3 to 15 seconds. Motion clips it follows are reportedly limited to [three seconds](https://letsdatascience.com/news/google-launches-gemini-omni-12-flash-with-15-second-video-ch-678ef595), so it may not follow a whole film of ours.
+- **[Muse Video 2](https://www.digitalapplied.com/blog/meta-muse-video-2-image-2-price-length-access):** about $0.08 a second, clips of 4 to 30 seconds. Resellers list [a video-editing mode](https://www.pixazo.ai/models/muse-video). Nobody has confirmed that it keeps an exact camera and timing. Judge only the first three seconds.
+- **Pass, both parts:** (1) contact within 2 frames of the grey film, a true freeze, the same camera path, and the right limbs; (2) the owner prefers it to ours, unlabelled.
+- **Then:** passes both, try it on a second, unlike subject before changing the method. Looks better but ignores the guide, use it only for shots that need no exact control. Otherwise drop it.
+- **Cost:** one try each is about $0.53, plus any minimum top-up or charge for input. One clip proves little; ask again before more tries.
 
 **If test 5 fails,** stop bad takes from the live preview after the first pass instead.
 
