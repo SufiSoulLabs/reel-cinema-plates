@@ -8,6 +8,8 @@ As of December 2026.
 - Do everything possible on the CPU first. Queue GPU jobs so it never sits idle.
 - Load big models once and feed them jobs from a watched folder. First load takes minutes and shows 0% GPU use while weights move into memory; that is not a hang.
 - The Colab command line needs a one-time Google sign-in by the owner. In a network-restricted cloud session each new machine address needs allowing (the first upload fails with 403), so do all the GPU work on one machine; A100 and L4 are often refused and a T4 is the realistic plan.
+- Never cut a Colab command off half way: a rental still starts and bills without a name, and a status call jams the console until `restart-kernel`. `scripts/colab_film.py` in reel-cinema-plates handles renting, retries, a stop timer and bringing results home; copy it to any GPU project.
+- Tools written during a job belong in the repo with a test before the job ends. Session machines are wiped.
 - Upload straight into `/content/`. Confirm every upload and download, and fetch results as soon as they finish.
 - Keep a tool with difficult dependencies in its own Python environment. WanGP and Blender 4.5 (`bpy`) both use Python 3.11.
 

@@ -1,7 +1,7 @@
 # `reel-cinema-plates` handbook
 
 > The rules. Each one is stated once, here. Steps are in [`SKILL.md`](SKILL.md), planning and Blender craft in [`references/directing_playbook.md`](references/directing_playbook.md), retired ideas and versions in [`references/history.md`](references/history.md).
-> **New here? Read sections 1 to 3, then section 11 for where the work stands.** Everything needed to carry on should be in this repo; if you learned it in a chat, write it here.
+> **New here? Read section 1, *The order of work* below it, sections 2 and 3, then section 11 for where the work stands.** Everything needed to carry on should be in this repo; if you learned it in a chat, write it here.
 > When a rule changes, change it here and enforce it in code or a test where possible.
 
 ## 1. What this repo is for
@@ -15,6 +15,40 @@
 - **Range:** make wildly different worlds. Never settle into a few recycled templates.
 - **Fix causes permanently:** a lesson belongs in a validator, a test or this file, not in a promise to try harder.
 - **Say it plainly:** describe shots by what the viewer sees and hears, show pictures, give one clear recommendation, and say honestly when a beat needs another take.
+
+### The order of work: one film, start to finish
+
+Every stage ends at a gate. **Do not start the next stage until the gate is passed:** most are here because skipping them cost us a round of painting or filming. Numbers in brackets are the sections with the details.
+
+| Stage | Do | Gate: what must be true |
+| :--- | :--- | :--- |
+| **1. The moment** | Say the scene back to the owner in one sentence: what happens, what it feels like, what the last second is | The owner says yes |
+| **2. Rough 3D: story and timing** | Whole film in grey, one camera, real speeds [4] | `staging_check.py` is clean; **the owner has watched it move** and likes the timing |
+| **3. Movement of bodies** | Recorded movement, joined. `movement_check.review()` on the whole run, then `movement_check.py sheet`, **every frame** | No fault left unexplained. **The owner has seen the rough leap, blow or landing** (`movement_check.py clip`: twice at real speed, then slowly) |
+| **4. Layout fit for painting** | True colours, lit by the film's own light; what we follow at least 48 pixels wide, faces 96 tall; fists when the camera circles; both arms and legs in view at key pictures [4] | The stranger test. **Now freeze the 3D.** Any later change to a body means repainting every key picture it touches |
+| **5. Key pictures** | One for the first frame, the big event, each side of an orbit, the run of whatever we follow, and the last frame [5]. The sun's place worked out per view | Each fits its layout. **All laid side by side: same ground, same light, same person.** Two rounds at most, then film |
+| **6. The hardest seconds** | Film the fastest stretch alone, four times slower, from one key picture to the next [6, *Fast limbs*] | `movement_check.py sheet OUT LAYOUT FILM`: every frame agrees with its layout. Same fault twice? Change the 3D or the picture, not the words |
+| **7. The whole film** | One long take with pictures pinned, then the slow stretches put in with `fast_moment.py put` | Both sides of every join looked at: same colours, no jump |
+| **8. Repair** | List faults with their times, worst first; refilm only that stretch | Nothing on the list that a viewer would notice at real speed on a phone |
+| **9. Finish and sound** | `lay_over.sh`, `phone_finish.sh`, sound from the picture [7] | `tempo_gate.py --require-audio` passes, and it was watched with sound |
+| **10. Close** | Fetch everything, stop the GPU [8] | Film, pictures and job lists saved in the film's folder; a new lesson became a check, a test or one rule here |
+
+Stages 2 to 4 are free and take seconds to minutes; stages 5 to 7 cost about 12 minutes of GPU for each 6 seconds tried. So the cheap stages carry the hard questions. The order is drawn from what worked and what failed on *Monsoon* and *Iron Kick*. *First Flight* will be the first film to follow it from stage 1, so correct it there.
+
+**When something looks wrong, start here**
+
+| You see | Usual cause | Look at, then do |
+| :--- | :--- | :--- |
+| A leg or arm changes in mid-air | Two recordings joined badly, or hips turned against the chest | `movement_check.review()`, every-frame sheet; fix the 3D, never the prompt |
+| A limb smears or doubles in fast movement | Too fast for the video model | Film that stretch 4x slower, put it back |
+| Two of something | It was named in the words although the layout shows it | Delete every mention |
+| The thing we follow vanishes | Under about 48 pixels, or hidden as it leaves | Camera closer, its own key picture |
+| The sun jumps, or there are two shadows | One light sentence used for every view | Say what the light falls on, per view |
+| Extra or wrong hands | Hands open and edge-on, or hidden | Fists, or turn the body |
+| A person slides at a key picture | The picture sits beside its outline | `layout_fit.py`; repaint |
+| A jump in colour where a slow stretch starts or ends | The two clips differ in more than colour | `fast_moment.py put` handles it; look at both joins |
+| The ground or the houses change between views | Pictures chosen one at a time | Lay all key pictures side by side before filming |
+| The camera move is not felt | The hero turns as well | Hold the hero still, move the world (`orbit_reads`) |
 
 ## 2. The quality floor
 
@@ -117,7 +151,8 @@ The painter copies the body it is given and **invents whatever it cannot see.** 
 
 1. **A true body in plain colours:** [`scripts/blocks.py`](scripts/blocks.py), real hands and bare feet, each garment its own colour, clothes without folds. Tube bodies came back as deformed people ([why](references/what_ai_gets_wrong.md)). Never give LTX a block person without a painted first picture: that made a puppet.
 2. **Movement from a real person.** 45 kicks, blows, flips, vaults and falls are ready: `Move("back").pose(F, t)` in [`scripts/mocap.py`](scripts/mocap.py), list and required credits in [`references/motion`](references/motion/README.md). Any BVH clip works too (`Clip`; ACCAD is CC BY 3.0). `mix` joins two for what nobody recorded, `look` turns the face to what matters. Pose by hand only what is left, with [`poses.md`](references/anatomy/poses.md) open: one long line, weight on one leg, no two limbs alike.
-3. **Hands from animators:** `mocap.hands(F, body, shape="open"|"loose"|"fist"|"reach")`. It also limits recorded wrists, which are often bent back double. For a flat palm to the camera, fan the fingers (`sl`, `sr`) and stand the thumb out (`tl`, `tr`, about 28), or it points at the lens and vanishes. **When the camera circles a person, close the hands into fists.** *Iron Kick*'s open hands came edge-on, and five paintings had five different wrong hands. Look at **both** hands enlarged before calling a picture good; one was missed that way and the owner found it. **Where two recordings join, check the movement as well as the poses.** In *Iron Kick*'s first leap the back leg bent, opened, folded and opened again within a quarter second; each pose was fine, so the joint check passed, and the owner saw it at once. `body_check.dithers(F, poses)` now finds it. The cure was one smooth fold from take-off to strike for that leg alone. That was only half of it, and the owner saw that too: the raw recording's hips were on back to front, so the two legs **swapped sides** where it met the kick. Every knee bent correctly, so no check noticed. The reader (`mocap.Clip`) is fixed for all such recordings, and `body_check.joints` now reports hips twisted against the chest. **Judge a leap by every single frame beside its layout, never by a sample, and send the owner the rough 3D movement before filming it.**
+   **Then check the movement, not only the poses.** `movement_check.review(F, poses)` over the whole run, one step per frame: joint limits, hips against chest (no more than about 60 degrees), and a knee or elbow that changes its mind within a quarter second. *Iron Kick*'s leap went to the owner twice with legs that changed in the air. First the back leg folded, opened and folded where run met kick; then the recording's hips turned out to be back to front, so the legs swapped sides while every knee bent correctly. Both times a **sample** of frames had looked fine. Where two recordings join, let a limb make one smooth movement across the join, and check that the leg nearest the camera stays nearest.
+3. **Hands from animators:** `mocap.hands(F, body, shape="open"|"loose"|"fist"|"reach")`. It also limits recorded wrists, which are often bent back double. For a flat palm to the camera, fan the fingers (`sl`, `sr`) and stand the thumb out (`tl`, `tr`, about 28), or it points at the lens and vanishes. **When the camera circles a person, close the hands into fists.** *Iron Kick*'s open hands came edge-on, and five paintings had five different wrong hands. Look at **both** hands enlarged before calling a picture good; one was missed that way and the owner found it.
 4. **Face, both arms and both legs in sight of the camera, at every key picture.** *Monsoon*'s duck was seen from behind under a cape: the painter gave her three hands once and sat her up the next time, whatever the words said. So we turned her to face us and opened the cape behind her. Draw the pose from seven angles in one small sheet first (seconds), then change the turn, the camera or the clothes. A skirt that balloons or a cape that falls across the front hides limbs too. Keep whole feet inside the frame.
 5. **Numbers before paint:** [`scripts/body_check.py`](scripts/body_check.py) `build` (sizes), `joints`, `balance`, `overlaps` (limbs through each other), `moving` (sliding feet). On its first run it found small hands and feet, a 37 degree ankle and a 79 degree wrist that no eye had named. The facts behind it: [`references/anatomy`](references/anatomy/README.md).
 6. **Say where both arms and hands are,** also a half-hidden one, or a third may be added.
@@ -200,7 +235,7 @@ Tested on one film. Without a person, layout and words are enough; for a thing s
 **Read positions from the body, never type them.** The bullets were meant to stop before her palm, at a point typed in by hand. The pose changed later, her hand rose, and they stopped at her elbow; every size and count check still passed. `sim.py` now saves the palm (as it does feet and head) and `world.py` reads it. The same goes for a ball and a foot, a rein and a hand, smoke and an exhaust.
 
 ### Fast limbs: film them slowly
-A hand that crosses the picture in under a second smears in LTX, at normal size and at full size alike; so does a face the camera rushes at. Blender knows every moment in between, so film that stretch four times slower and put it back at full speed with [`scripts/fast_moment.py`](scripts/fast_moment.py): `plan`, `ends`, render with `slow=4`, film between the two clean pictures, `put`. On *Monsoon* the dropping hand, broken in every earlier take, came out whole with five fingers. `put` matches the colours by itself. Then look at the join: if the two versions disagree just after it, move it with `--cut`. Slow a little more than the broken stretch, and trim a stray blink at the end. Proven on one hand and one face; try it on a kick next. On *Iron Kick* (2 January 2027) the whole leap was a smear at normal speed and readable at every step when filmed four times slower; if the fast part starts near the first picture, film from the first picture to the strike picture in one go, so there is no extra join.
+A hand that crosses the picture in under a second smears in LTX, at normal size and at full size alike; so does a face the camera rushes at. Blender knows every moment in between, so film that stretch four times slower and put it back at full speed with [`scripts/fast_moment.py`](scripts/fast_moment.py): `plan`, `ends`, render with `slow=4`, film between the two clean pictures, `put`. On *Monsoon* the dropping hand, broken in every earlier take, came out whole with five fingers. `put` matches the colours by itself. Then look at the join: if the two versions disagree just after it, move it with `--cut`. Slow a little more than the broken stretch, and trim a stray blink at the end. Proven on a hand, a face, a whole leap and a rush up to a face. Film from one key picture to the next, so there is no extra join.
 
 **The sun stays put while the camera goes round.** Work out from the 3D light where it is from each key picture's camera, and give each picture its own light sentence (`SUN` in [`briefs.py`](examples/iron_kick/briefs.py)). With one sentence for all, the painter put the sun behind him in every view. Never write "the sun is behind us": it paints a sun in front. Write what the light falls on, such as "warm low light falls flat on his back and on the house walls".
 
@@ -221,8 +256,11 @@ The picture recipe is in section 5. Anything seen more than once (person, animal
 
 ## 8. Colab and cloud
 
+- **Use [`scripts/colab_film.py`](scripts/colab_film.py):** `rent`, `boot`, `official`, `send`, `queue`, `fetch`, `stop`. It carries the lessons below: one machine only, a timer that stops it, retries, results brought home as they finish. The worker on the machine is [`scripts/colab_jobs.py`](scripts/colab_jobs.py), which also describes a job list.
+- **Never cut a command off half way.** A rental cut off early still starts and bills, without a name (`colab sessions` shows it as `[?]`). A status call cut off jams the console until `restart-kernel`; the painting carries on meanwhile.
+- **Have the layouts, pictures and job lists ready before renting,** and put the next film in the queue while you look at the last one.
 - Upload straight to `/content/`; missing subfolders give HTTP 500.
-- On HTTP 503 (no capacity), try another GPU: A100, then L4, then T4 `--high-mem`.
+- Ask for a T4 `--high-mem` first: the bigger ones are usually refused, after minutes of waiting, and everything here is timed for the T4.
 - **One machine for everything.** The account gets one GPU at a time and big ones are often refused, so keep the machine you get: paint the stills and render the video in the same session.
 - **Every new machine has a new web address.** In a cloud session with limited network, the first upload fails with `403 ... no rule`. Ask the owner to allow that exact address and drop the old one.
 - Check the log after 5 minutes. On `Connection was lost`, run `restart-kernel` and start again.
@@ -252,6 +290,8 @@ The picture recipe is in section 5. Anything seen more than once (person, animal
 6. **Try variants tiny, all at once.** Four cape cuts drawn small side by side took two minutes, far less than four full renders.
 7. **The owner's eye outranks every checker,** ours included. Short blunt remarks have been right each time: trace them to the cause.
 8. **Show the plain 3D before painting, and say what is still weak.**
+9. **Never call something fixed from a sample.** Say what was looked at: every frame, or only some. Label every comparison sheet with file names; an unlabelled one once led to the wrong picture being chosen and described.
+10. **Tools made during a film go into `scripts/` with a test before the film ends.** The machine we work on is wiped.
 
 ### What we work with
 
@@ -297,15 +337,15 @@ The owner chose four films, in this order. Each folder's README holds its story 
 | Film | The scene it honours | State | Next |
 | :--- | :--- | :--- | :--- |
 | **1. *Monsoon*** ([folder](examples/monsoon)), 14.6 s | Neo stopping the bullets | Filmed whole. Owner: "a pretty good job, not a ten": she is not aesthetic, her face loses clarity, small timing errors | Film it again with a chosen lead only after these fixes work on *Iron Kick* |
-| **2. *Iron Kick*** ([folder](examples/iron_kick)) | *Shaolin Soccer*: impossible kung fu, awe, then a laugh | Timing approved; casting shortlist dropped for now. Key pictures being painted | Finish the pictures; film the hardest 4 seconds alone first |
+| **2. *Iron Kick*** ([folder](examples/iron_kick)) | *Shaolin Soccer*: impossible kung fu, awe, then a laugh | At stage 6 to 7. All key pictures chosen ([stills](examples/iron_kick/stills)); whole film taken once; rush to his face refilmed and good | Refilm the leap with the corrected hips, film the ball's run, join, repair, finish, sound |
 | **3. *First Flight*** ([folder](examples/first_flight)) | Superman's first flight. No cape, no emblem | Both key pictures work: real water, flight reads as flight | Close pass on the face, then animate |
 | **4. *One Mile*** ([folder](examples/one_mile)) | The long bullet in *Wanted*: a mile through many things, slow motion, a 360 | Planned | Agree the ending with the owner, then build |
 
 **Carry on from here, in this order:**
 
 1. ***Monsoon* is finished for now,** with sound (`sound.json`, `mix.py`). The mix was balanced by its loudness, not by ear, so ask the owner how it sounds. The owner said to move on.
-2. ***Iron Kick* is under way.** The owner approved its timing and said to finish one great film before shortlisting faces. Words for the key pictures: `briefs.py`. Close-ups need a head-and-shoulders reference: with a full-body one the painter zoomed out and once added a second head. Then follow the order in [`what_we_miss.md`](references/what_we_miss.md): reaction and light checks, one finished frame, the hardest seconds alone, drafts, choice, repair, enlarger test, sound.
-3. **That film is the second test** for what so far worked only on *Monsoon*: the picture recipe, the slowed moment, one take with pins. And the first test for casting, `face_light`, `face_reads` and `arrives=`. If they hold, call them proven here.
+2. ***Iron Kick* is being filmed.** The owner approved its timing, dropped the casting shortlist for now, and said to finish one great film first. Follow *The order of work* from stage 6. Words: `briefs.py`. Close-ups need a head-and-shoulders reference: with a full-body one the painter zoomed out and once added a second head.
+3. **Held on a second, unlike film:** the picture recipe, slowed moments, one take with pins. **Still to prove:** casting, `face_light`, `face_reads`, `arrives=`, and the enlarger test.
 4. **Test the main bottleneck early in that film:** the face is drawn too small. Read [`hero_shot_bottleneck.md`](references/hero_shot_bottleneck.md) for targets and light, then follow the **build sheet for this film** in [`fixing_the_faults.md`](references/fixing_the_faults.md): kick timing frame by frame, casting, the face window, four cheap drafts, repairs, licence traps and one test order. Untested so far; move what works into the rules above.
 5. **Craft to apply:** [`references/hero_shot_craft.md`](references/hero_shot_craft.md). First the speed curve: real speed, then the drop.
 6. **Paid models.** The owner may spend up to Rs 1,000 a month. Gemini Omni Flash 1.2 repaints a whole clip; in Google Flow everyone gets 50 credits a day, and 10 s at 720p costs 30 ([Google's table](https://support.google.com/flow/answer/16526234)). Try it free first, on our own rough film. Muse Video 2 is the other candidate. Test both on the same three seconds of *Iron Kick*: test 4b in [`fixing_the_faults.md`](references/fixing_the_faults.md). Ask before spending.

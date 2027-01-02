@@ -24,6 +24,7 @@ import scripts.posed_figure as F
 from clock import AIR, BROOM, FREE, G, N, OFF, ball_run, ramp, sm, squash, world
 from scripts import blocks, body_check
 from scripts.mocap import Clip, Move, _between, hands, look
+from scripts.movement_check import review
 
 OUT = Path(os.environ["IRON_DIR"])
 OUT.mkdir(parents=True, exist_ok=True)
@@ -236,12 +237,10 @@ else:
 for m, v in out.items():
     F.pc2(str(OUT / f"{WHO}_{m}.pc2"), v)
 json.dump(dict(mesh={m: dict(v=np.asarray(out[m][0]).tolist(), f=faces[m]) for m in out}, **track), open(OUT / f"{WHO}.json", "w"))
-for w in (-18, -12, -7, -3, 0, 4, 30, 40) if WHO == "cook" else (BROOM - 20, BROOM - 8, BROOM, BROOM + 20):
-    for line in body_check.joints(F, pose_at(w)):
-        print("BODY CHECK world", round(w, 1), line)
+START, END = (-19, 41) if WHO == "cook" else (int(BROOM) - 20, int(BROOM) + 20)
+for line in review(F, [pose_at(w) for w in range(START, END)]):
+    print("BODY CHECK step 0 is world", START, "|", line)
 if WHO == "cook":                                        # the build sheet's checks, on the numbers
-    for line in body_check.dithers(F, [pose_at(w) for w in range(-19, 5)]):
-        print("BODY CHECK step 0 is world -19:", line)
     at = {round(w, 1): (sole(w)[0], ball(w)) for w in np.arange(-10, 6, .5)}
     speed = {w: np.linalg.norm(sole(w)[0] - sole(w - .5)[0]) * 48 for w in np.arange(-6, 4, .5)}
     fast = max(speed, key=speed.get)
