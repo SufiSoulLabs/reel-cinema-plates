@@ -17,7 +17,7 @@ from mathutils import Matrix, Vector, noise
 import scripts.stage_kit as stage
 from clock import BROOM, FLAT_Y, FREE, GOAL_Y, HIT, LET_GO, orbit, ramp, squash, world
 from scripts.stage_kit import grid, mesh, rod
-from scripts.staging_check import cause_first, face_reads
+from scripts.staging_check import cause_first, face_reads, orbit_reads
 
 R, n, sc = RCP_BLENDER, NUM_FRAMES, bpy.context.scene                  # noqa: F821
 tag = stage.tag = R["tag_clay_role"]
@@ -343,7 +343,10 @@ def px(p, size, f, tall=1024):
 
 fronts = [(f, px(faces_[f - 1], .235, f)) for f in range(1, LET_GO) if (Vector(eyes_[f - 1]) - Vector(faces_[f - 1])).normalized().dot(Vector((.35, -.93, 0))) > .35]
 seen = [px(BALL[f - 1], .23, f, 1) for f in range(1, n + 1)]
-for w in cause_first(seen, 20, height=1, big=.02, arrives=HIT) + face_reads([p for _, p in fronts]):
+circle = range(HIT, LET_GO - 2)                          # the frozen moment: the camera goes round, he must not
+round_ = lambda a: np.degrees(np.unwrap(np.radians(a))).tolist()
+turns = orbit_reads(round_([math.degrees(math.atan2(eyes_[f - 1][1] - faces_[f - 1][1], eyes_[f - 1][0] - faces_[f - 1][0])) for f in circle]), round_([T["cook"]["facing"][f - 1] for f in circle]))
+for w in turns + cause_first(seen, 20, height=1, big=.02, arrives=HIT) + face_reads([p for _, p in fronts]):
     print("STAGING LOOK", w, flush=True)
 run = [1024 * seen[f - 1] for f in range(LET_GO, END)]
 print("BALL on its run: smallest", round(min(run)), "px of 1024 high", "" if min(run) >= 48 else "STAGING LOOK: too small, the film AI will drop it", flush=True)

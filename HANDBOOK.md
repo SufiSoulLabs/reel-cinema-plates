@@ -22,10 +22,11 @@ Every stage ends at a gate. **Do not start the next stage until the gate is pass
 
 | Stage | Do | Gate: what must be true |
 | :--- | :--- | :--- |
-| **1. The moment** | Say the scene back to the owner in one sentence: what happens, what it feels like, what the last second is | The owner says yes |
-| **2. Rough 3D: story and timing** | Whole film in grey, one camera, real speeds [4] | `staging_check.py` is clean; **the owner has watched it move** and likes the timing |
+| **1. The moment** | Say the scene back to the owner in one sentence: what happens, what it feels like, what the last second is | The owner says yes. Someone is in danger or does the impossible; objects alone have failed |
+| **1b. The lead** | Three or four different leads in costume and in the film's light [4, *Casting*] | **The owner picks one,** or says to skip it. *Monsoon* skipped this without asking, and "she's not aesthetic" was the first thing said about the finished film |
+| **2. Rough 3D: story and timing** | Whole film in grey, one camera, real speeds [4] | `staging_check.py` is clean: the camera's circle is felt, the danger is seen before the answer, the answer starts before the thing arrives, the face is big enough. **The owner has watched it move** and likes the timing |
 | **3. Movement of bodies** | Recorded movement, joined. `movement_check.review()` on the whole run, then `movement_check.py sheet`, **every frame** | No fault left unexplained. **The owner has seen the rough leap, blow or landing** (`movement_check.py clip`: twice at real speed, then slowly) |
-| **4. Layout fit for painting** | True colours, lit by the film's own light; what we follow at least 48 pixels wide, faces 96 tall; fists when the camera circles; both arms and legs in view at key pictures [4] | The stranger test. **Now freeze the 3D.** Any later change to a body means repainting every key picture it touches |
+| **4. Layout fit for painting** | True colours, lit by the film's own light; what we follow at least 48 pixels wide, faces 96 tall and lit from the camera's side; small things life size; fists when the camera circles; both arms and legs in view at key pictures [4] | The stranger test. **Now freeze the 3D.** Any later change to a body means repainting every key picture it touches |
 | **5. Key pictures** | One for the first frame, the big event, each side of an orbit, the run of whatever we follow, and the last frame [5]. The sun's place worked out per view | Each fits its layout. **All laid side by side: same ground, same light, same person.** Two rounds at most, then film |
 | **6. The hardest seconds** | Film the fastest stretch alone, four times slower, from one key picture to the next [6, *Fast limbs*] | `movement_check.py sheet OUT LAYOUT FILM`: every frame agrees with its layout. Same fault twice? Change the 3D or the picture, not the words |
 | **7. The whole film** | One long take with pictures pinned, then the slow stretches put in with `fast_moment.py put` | Both sides of every join looked at: same colours, no jump |
@@ -49,6 +50,12 @@ Stages 2 to 4 are free and take seconds to minutes; stages 5 to 7 cost about 12 
 | A jump in colour where a slow stretch starts or ends | The two clips differ in more than colour | `fast_moment.py put` handles it; look at both joins |
 | The ground or the houses change between views | Pictures chosen one at a time | Lay all key pictures side by side before filming |
 | The camera move is not felt | The hero turns as well | Hold the hero still, move the world (`orbit_reads`) |
+| The danger feels like an afterthought | It arrives after the person has reacted, or nothing around it reacts | `cause_first(..., arrives=)`; shadow, air and water or dust move first |
+| The lead is plain or not aesthetic | Nobody chose them; light only from behind | Casting; `face_light()`; clothes that make the line of the body |
+| The face goes soft or changes | Under 96 pixels tall in the film | `face_reads`; come closer, or film that stretch slowly |
+| Everything looks deformed | The 3D body is not a true body, or the painter is the wrong one | The painting beside its 3D frame; then the same input through another painter |
+| "What is that thing?" | Its shape does not explain itself | The stranger test, side view in clear air |
+| A small prop looks huge, toy-like or lost | Close to a wide lens, or no contrast | `check_props(beside=)`; a faint glow, never a bigger prop; lay it over the film |
 
 ## 2. The quality floor
 

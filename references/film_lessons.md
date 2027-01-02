@@ -21,6 +21,25 @@ They see that something is wrong before they can say why, and are nearly always 
 | "more aesthetic" (light, cloth) | thick shapes with an outline, flat cloth | thin veils, clear in the middle; pleats and satin |
 | "technically the opposite" | the picture showed the reverse of the story | say who does what to whom, turn every sign round |
 
+## What the owner said about our films
+
+Read before planning the next one. "Held" means it also worked on a second, unlike film.
+
+| Film | They said | The cause | Where it lives now | State |
+|---|---|---|---|---|
+| *Monsoon* | "She's the one moving and not the camera around her" | she turned while the camera circled | `staging_check.orbit_reads` | held: in *Iron Kick* the camera goes 205 degrees round him and he turns less than 1 |
+| *Monsoon* | the bullets "come later like an after thought" | she ducked before or after the danger, never because of it | `staging_check.cause_first`, `arrives=` | to prove |
+| *Monsoon* | "She's not aesthetic" | the lead was never chosen; lit from behind | Casting and `face_light`, handbook section 4 | to prove; the owner put casting off for *Iron Kick* |
+| *Monsoon* | "Her face loses clarity" | about 45 pixels tall in the film | `staging_check.face_reads`; slow filming of a close face | slow filming held on *Iron Kick* |
+| *Monsoon* | "Some minor timing errors" | the first bullets passed 0.4 s before she ducked | `arrives=` | to prove |
+| *Monsoon* | "every picture model is deforming the pics" | tube bodies, then the wrong painter | true bodies (`blocks.py`), klein, `body_check`, `limb_check` | held |
+| *Monsoon* | "she actually has another hand showing" | the text named a hand outside the frame; nobody traced the limbs | `out_of_picture`; look enlarged at every limb | held |
+| *Iron Kick* | "Her broom is bent" | a thin prop painted by guess | look at every object, not only the person | held since |
+| *Iron Kick* | "His hand is messed up" | open hands edge-on to a circling camera | fists; both hands enlarged | held in this film |
+| *Iron Kick* | "His leg changes multiple times" | two recordings joined badly; hips back to front | `movement_check.review`, every frame, rough clip to the owner | being refilmed |
+
+Add a line the day they say it, in their words.
+
 ## Every shot
 
 - One sentence: what must the viewer learn or feel? Two shots that say the same: cut one. **The story is clear with the sound off.**

@@ -13,7 +13,7 @@ Follow the steps in order, and pass each gate in *The order of work* (handbook, 
 - **No GPU left running.** Confirm `Usage rate: 0.00/hr` and `Active assignments: 0`.
 
 ## 1. Find the shot
-1. Read handbook sections 1 to 4 and [`references/directing_playbook.md`](references/directing_playbook.md) section 1. Open `references/taste_anchors/*.jpg` and both `references/floor_*.jpg`.
+1. Read handbook sections 1 to 4, *What the owner said about our films* in [`references/film_lessons.md`](references/film_lessons.md) and [`references/directing_playbook.md`](references/directing_playbook.md) section 1. Open `references/taste_anchors/*.jpg` and both `references/floor_*.jpg`.
 2. Name the one instant that gives chills. Tell the owner in plain words what is seen and heard, and agree it before building.
 3. Pick a pattern from [`references/cinematography_patterns.json`](references/cinematography_patterns.json) and write the beat table: job, length, framing, move, direction, three details, sound.
 4. **Cast the lead** (handbook section 4, *Casting*): three or four different ones, in costume and light. The owner picks.

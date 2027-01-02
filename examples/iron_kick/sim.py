@@ -179,7 +179,7 @@ else:
     SKIRT = Skirt(F, hem=.34, flare=.12)
     SKIRT.settle(body(world(1)))
 
-out, faces, track = {}, {}, {k: [] for k in ("head", "pelvis", "foot", "ball", "push", "hand", "grip", "tip", "calf")}
+out, faces, track = {}, {}, {k: [] for k in ("head", "pelvis", "foot", "ball", "push", "hand", "grip", "tip", "calf", "facing")}
 last, poses, cloths = world(1), [], []
 GONE = 192                                               # film frame after which the cook is out of sight and need not be worked out
 for f in range(1, N + 1):
@@ -225,6 +225,8 @@ for f in range(1, N + 1):
     for k, v in dict(head=P["head"], pelvis=P["pelvis"], foot=P["foot_r"], hand=P["hand_r"], calf=P["calf_r"]).items():
         track[k].append(np.round(v, 4).tolist())
     if WHO == "cook":
+        way = body(w)[0]["pelvis"] @ A(0, -1, 0)
+        track["facing"].append(round(math.degrees(math.atan2(way[1], way[0])), 2))
         track["ball"].append(np.round(ball(w), 4).tolist())
         track["push"] = PUSH.tolist()
     else:
