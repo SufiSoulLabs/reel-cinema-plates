@@ -221,6 +221,7 @@ for k in range(2200):
     y, s = rnd.uniform(GOAL_Y + .5, FLAT_Y), rnd.choice((-1, 1))
     w = float(np.interp(-y, [-b for _, b in ran], [a for a, _ in ran]))
     throw(A(s * rnd.uniform(.05, .3), y, 0), A(s * rnd.uniform(.3, 2.4), -rnd.uniform(.5, 5), rnd.uniform(.8, 4.2)), w, rnd.uniform(.005, .016) if k > 420 else rnd.uniform(.014, .045))
+size = [min(z, .013) if p[1] < GOAL_Y + 5 else z for z, p in zip(size, start)]   # near her, big lumps are seen close and get painted as wooden blocks
 size, start, speed, when, shape = np.array(size), np.array(start), np.array(speed), np.array(when), np.array(shape)
 m = len(LUMP)
 earth = mesh("Lumps", (start[:, None] + shape * size[:, None, None]).reshape(-1, 3), [[i * m + j for j in q] for i in range(len(size)) for q in LF], "mid", tint=(.36, .26, .17))
