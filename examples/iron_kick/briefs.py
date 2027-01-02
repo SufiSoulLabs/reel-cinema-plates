@@ -2,7 +2,14 @@
 import json
 from pathlib import Path
 
-LIGHT = "Just after sunrise, on location, anamorphic lens: one low golden sun from the side rims hair, shoulders and cloth; everything it misses is cool and soft. Pale gold sky, thin high cloud. "
+# The sun stands still and the camera goes round, so each view sees it from elsewhere (world.py: LowSun at 150 degrees, camera.json gives the view).
+# With one sentence for all, the painter put the sun behind him every time, as if it followed the camera.
+_BACK = "one low golden sun ahead at the left rims hair, shoulders and cloth, and the side toward us is cool and soft. Pale gold sky, thin high cloud. "
+_LEFT = "one low golden sun behind us at the left shines full on him and on the houses, and shadows fall away to the right. Soft blue morning sky, warm near the hills, thin high cloud. "
+_RIGHT = "one low golden sun at the right lights the right side of everything, the left side is cool and soft, and long shadows fall to the left. Soft blue morning sky, warm near the hills, thin high cloud. "
+SUN = {"f1": "one low golden sun behind us at the right shines full on his back and on the houses, and his one long shadow falls away to the left. Soft blue morning sky, warm near the hills, thin high cloud. ",
+       "f37": _LEFT, "f84": _BACK, "f112": _BACK, "f168": _RIGHT, "f222": _RIGHT, "f297": _RIGHT}
+LIGHT = "Just after sunrise, on location, anamorphic lens: {sun}"
 PLACE = "a wide beaten-earth pitch in a poor mountain village, old low timber houses with worn grey tiled roofs, green hills and blue mountains fading into haze"
 FACE = "a real man of about thirty with a lean, sculptural face, high cheekbones, straight dark brows like two brush strokes, calm dark brown eyes, clean-shaven, sun-browned skin with pores and a light sheen of sweat, short black hair cropped close at the sides"
 WEAR = "a loose washed-indigo cotton work shirt with a small flat collar, buttoned down the front, its short sleeves wide, wide cream cotton trousers to the ankle, a broad rust-red cotton sash wrapped round his waist with two long tails flying behind him, bare feet"
@@ -24,7 +31,7 @@ BRIEFS = {
                  f"Above her is the plain wooden pole of the goal, with its post at the right. Behind her {PLACE}." + END),
     # the rest borrow the man from the best f84, cut out on grey (man.png), and the grandmother from the best f222 (gran.png)
     "f1": dict(refs=["sk1.png", "k1.png", "man.png"], prompt=POSE + SAME.format(n=3) + LIGHT + f"Seen from behind and to the side, a man runs across the empty pitch toward {BALL}, which drops toward him out of the sky, small and far off at the right. He is in the middle of a stride, head lifted, watching it. "
-               f"He wears {WEAR}. The pitch is smooth and still, with his long soft shadow on it. Before him {PLACE}." + END),
+               f"He wears {WEAR}. The pitch is smooth and still. Before him {PLACE}." + END),
     "f37": dict(refs=["sk37.png", "k37.png", "man.png"], prompt=POSE + SAME.format(n=3) + LIGHT + f"The instant of the strike, seen from the side: a man high in the air, his right leg stretched out straight and level to the right, the sole of his bare foot pressed flat into {BALL}, which is dented by the blow. His other leg is folded beneath him, its bare foot hanging. His near arm is drawn back at his side, the hand closed in a firm fist. "
                 f"He is {FACE}. He wears {WEAR}. {DUST}Far below and behind him {PLACE}." + END),
     # no skeleton and no full figure here: with them the painter stepped back to show the whole man, once with a second head
@@ -37,6 +44,6 @@ BRIEFS = {
 }
 
 if __name__ == "__main__":
-    out = [{"name": k, "mask": f"film/mask_{int(k[1:]):04d}.png", "seed": 7, **v} for k, v in BRIEFS.items()]
+    out = [{"name": k, "mask": f"film/mask_{int(k[1:]):04d}.png", "seed": 7, **v, "prompt": v["prompt"].replace("{sun}", SUN[k])} for k, v in BRIEFS.items()]
     Path(__file__).with_name("look_briefs.json").write_text(json.dumps(out, indent=1) + "\n")
     print({b["name"]: len(b["prompt"].split()) for b in out})
