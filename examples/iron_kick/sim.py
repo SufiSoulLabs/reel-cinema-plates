@@ -47,7 +47,7 @@ if WHO == "cook":
                 P[b] = P[q] + R[q] @ (F.H[b] - F.H[q])
         return P
 
-    LIFT, SWING = -20, -80                                  # degrees: front arm up, and round to the side
+    LIFT, SWING = -50, -100                                  # degrees: front arm up, and round to the side
 
     def raw(w):
         """Turns of every bone: the run until he is up, then the kick, joined while both legs are folded."""
@@ -81,7 +81,7 @@ if WHO == "cook":
         R, at = raw(w), place(w)
         P = chain(R, at)
         R, P = look(F, (R, P), ball(w) if w < FREE + 1 else at + A(.2, -12, -.3), u=.85)
-        return hands(F, (R, P), shape="loose")
+        return hands(F, (R, P), shape="fist", limit=20)      # closed fists: open hands came edge-on to the camera, so the painter guessed the fingers, wrongly
 
     def sole(w):                                         # where the middle of the ball sits when the sole presses it
         R, at = raw(w), place(w)

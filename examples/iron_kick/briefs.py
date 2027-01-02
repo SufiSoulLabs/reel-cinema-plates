@@ -17,7 +17,7 @@ GRAN = ("a tiny, sturdy grandmother of about eighty with a deeply lined brown fa
 
 BRIEFS = {
     "f84": dict(refs=["sk84.png", "k84.png"], prompt=POSE + LIGHT + f"Seen from low down, a man hangs high in the air in a flying kick, open air between him and the ground far below. His right leg is thrust toward us, and {BALL}, large in front at the left, covers the foot that strikes it from behind. His other leg is folded beneath him, its bare foot hanging. "
-                "Both arms are spread wide like wings, one to each side, each ending in an open relaxed hand with a thumb and four fingers; only his foot touches the ball. His face is calm, his eyes on the ball, lips closed. "
+                "One arm sweeps down and back at the left, the other is thrown out to the right for balance, each hand closed in a firm fist, four fingers curled in and the thumb folded across them; only his foot touches the ball. His face is calm, his eyes on the ball, lips closed. "
                 f"He is {FACE}. He wears {WEAR}. {DUST}Behind him {PLACE}." + END),
     "f222": dict(refs=["k222.png"], prompt=TURN.format(n=1).capitalize() + LIGHT + f"{GRAN[0].upper() + GRAN[1:]}. She stands in the goal of a village pitch, both hands closed round the long straight wooden handle of her twig broom, one above the other, bent a little over her work, mild and unbothered, her eyes on the ground. "
                  f"The bristles of the broom have just stopped {BALL}, which rests against them on the ground. A low ridge of freshly ploughed dry earth runs from the front of the picture to the ball. Crumbs of dry earth and fine golden dust fly in the air. "
